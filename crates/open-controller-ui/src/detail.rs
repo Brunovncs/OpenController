@@ -534,8 +534,9 @@ impl MainView {
             Section::Info => self.info_section(pad, text, cx),
         };
         let unknown = report::rating_of(pad) == Rating::Unknown;
-        // A gamepad SDL has no layout for: its owner can map it here.
-        let mappable = pad.role == Role::Unmapped && !pad.form.left_as_is() && pad.raw.is_some() && !pad.guid.is_empty();
+        let needs_layout = report::needs_layout(pad);
+        // A gamepad without a layout: its owner can map it here.
+        let mappable = needs_layout && !pad.form.left_as_is() && pad.raw.is_some() && !pad.guid.is_empty();
         // A flight stick or a wheel SDL has no layout for: left to the games made for it, and
         // given an Xbox layout once its details come.
         let (notice_title, notice_body) = match pad.form {
@@ -543,15 +544,18 @@ impl MainView {
             Form::FlightStick => (text.flight_stick_title, text.not_gamepad_body),
             Form::Throttle => (text.throttle_title, text.not_gamepad_body),
             Form::Wheel => (text.wheel_title, text.not_gamepad_body),
-            Form::Gamepad => (text.unknown_title, text.unknown_body),
+            Form::Gamepad if unknown => (text.unknown_title, text.unknown_body),
+            Form::Gamepad => (text.no_layout_title, text.unknown_body),
         };
 
         // No virtual controller can be made: said here too, where its owner would otherwise try
-        // every switch of the page to no effect.
+        // every switch of the page to no effect. Kept while the gamepad is in native mode, the
+        // only way games see it then, so the switch below does not jump as the notice comes and
+        // goes.
         let snap = &self.model.read(cx).snapshot;
-        let missing = (pad.role == Role::Unavailable && !matches!(snap.vigem, Driver::Ready { .. }))
-            .then(|| crate::requirements::attention(snap, text))
-            .flatten();
+        let needs_bus = pad.role == Role::Unavailable || pad.role == Role::KeptNative && !pad.form.left_as_is();
+        let missing =
+            (needs_bus && !matches!(snap.vigem, Driver::Ready { .. })).then(|| crate::requirements::attention(snap, text)).flatten();
         let blocked = missing.map(|message| {
             let see = button("requirements", text.see_requirements, Kind::Standard, &t)
                 .on_click(cx.listener(|this, _, _, cx| this.settings(cx)))
@@ -565,8 +569,8 @@ impl MainView {
             .child(header)
             .children(blocked)
             .when(matches!(key, PadKey::Slot(_)) && pad.store.is_some(), |d| d.child(self.native_row(pad, text, cx)))
-            .when(unknown && mappable, |d| d.child(self.learn_block(pad, text, cx)))
-            .when(unknown && !mappable, |d| {
+            .when(mappable, |d| d.child(self.learn_block(pad, text, cx)))
+            .when((unknown || needs_layout) && !mappable, |d| {
                 d.child(
                     div()
                         .flex()

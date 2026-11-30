@@ -208,6 +208,15 @@ pub fn snapshot(real: &Snapshot, edits: &HashMap<String, Profiles>, swaps: &[(Pa
             pads[ib].role = role;
         }
     }
+    // Without the virtual controller driver, as the engine does: no controller gets one.
+    let no_bus = std::env::var_os("OPEN_CONTROLLER_DEMO_NO_BUS").is_some();
+    if no_bus {
+        for p in &mut pads {
+            if matches!(p.role, Role::Virtual { .. } | Role::Waiting { .. }) {
+                (p.role, p.hidden) = (Role::Unavailable, false);
+            }
+        }
+    }
     pads.sort_by_key(|p| match p.role {
         Role::Virtual { player: Some(n) } | Role::Waiting { player: Some(n), .. } | Role::Native { player: Some(n) } => u32::from(n),
         _ => 100,
@@ -223,7 +232,7 @@ pub fn snapshot(real: &Snapshot, edits: &HashMap<String, Profiles>, swaps: &[(Pa
     }
     Snapshot {
         pads,
-        vigem: Driver::Ready { version: Some("1.22.0".into()) },
+        vigem: if no_bus { Driver::Missing } else { Driver::Ready { version: Some("1.22.0".into()) } },
         hidhide: Driver::Ready { version: None },
         hiding: true,
         sdl_version: real.sdl_version.clone(),

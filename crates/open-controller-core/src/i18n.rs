@@ -414,6 +414,8 @@ pub struct Text {
     pub unknown_title: &'static str,
     pub unknown_body: &'static str,
     pub unknown_send: &'static str,
+    /// A gamepad on the list without a layout now: SDL has none, or its owner set it aside.
+    pub no_layout_title: &'static str,
     /// A device that is not a gamepad, by what it is, for the notice on its page.
     pub flight_stick_title: &'static str,
     pub throttle_title: &'static str,
@@ -882,6 +884,7 @@ pub const EN: Text = Text {
     rating_unknown_hint: "Most controllers like this one work anyway. Sending its details helps add it.",
     report_problem: "Report a problem",
     unknown_title: "This controller is not on the list yet",
+    no_layout_title: "No button layout for this controller",
     unknown_body: "It may work anyway.",
     unknown_send: "Send its details",
     flight_stick_title: "This is a flight stick",
@@ -1362,6 +1365,7 @@ pub const PT: Text = Text {
     rating_unknown_hint: "A maioria dos controles assim funciona mesmo assim. Enviar os dados dele ajuda a incluí-lo.",
     report_problem: "Reportar um problema",
     unknown_title: "Este controle ainda não está na lista",
+    no_layout_title: "Este controle está sem layout de botões",
     unknown_body: "Ele pode funcionar mesmo assim.",
     unknown_send: "Enviar dados",
     flight_stick_title: "Este é um manche",

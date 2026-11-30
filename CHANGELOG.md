@@ -3,6 +3,11 @@
 Each release's section here is its release notes on GitHub. It says what changed for someone who
 plays with OpenController, and whether settings carry over.
 
+## Unreleased
+
+- A known controller without a button layout no longer shows as not on the list.
+- Without ViGEmBus, the warning stays on a controller's page in native mode too.
+
 ## 0.9.11
 
 - Flydigi Apex 2: every button and stick on the 2.4 GHz receiver while Flydigi's app is open.

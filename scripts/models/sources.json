@@ -3261,12 +3261,14 @@
    "models": [
     "Retro-bit Official Sega Saturn Bluetooth Control Pad",
     "Redragon Ceres G812",
-    "GuliKit / ZD / Manba misc budget and enthusiast pads"
+    "GuliKit / ZD / Manba misc budget and enthusiast pads",
+    "ShanWan BM-763 KAP-G7"
    ],
    "reported": [
     "GamePad",
     "Manba One",
-    "Redragon G812"
+    "Redragon G812",
+    "ShanWan_BM-763 KAP-G7"
    ],
    "modes": [
     "bluetooth",
@@ -3279,7 +3281,8 @@
    "sources": [
     "https://github.com/libretro/retroarch-joypad-autoconfig/blob/master/dinput/Retro-Bit%20Saturn%20Bluetooth%20Controller.cfg",
     "https://github.com/mdqinc/SDL_GameControllerDB/blob/master/gamecontrollerdb.txt",
-    "https://github.com/ndeadly/MissionControl/issues/974"
+    "https://github.com/ndeadly/MissionControl/issues/974",
+    "A user's report from OpenController 0.9.11 on Windows 11 (November 2026): 1949:0402 over Bluetooth LE as ShanWan_BM-763 KAP-G7, GUID 0300e7b3491900000204000000000000, 6 axes, 15 buttons, 1 hat, taken by SDL's Ipega PG9023 line"
    ]
   },
   {

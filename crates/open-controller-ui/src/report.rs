@@ -86,7 +86,7 @@ pub enum Stage {
 
 pub struct Report {
     pub key: PadKey,
-    /// Opened from the notice of a controller that is not on the list.
+    /// Opened from the notice of a controller that is not on the list or has no layout.
     pub unknown: bool,
     pub model: Entity<TextField>,
     pub message: Entity<TextField>,
@@ -279,11 +279,15 @@ pub fn rating_hint(text: &Text, r: Rating) -> &'static str {
     }
 }
 
+/// The grade of its model, layout or not: a known model whose layout SDL lacks or its owner set
+/// aside is still on the list.
 pub fn rating_of(pad: &PadView) -> Rating {
-    if pad.role == Role::Unmapped && rating::rating(pad.vendor, pad.product, pad.family, pad.hint) != Rating::Unsupported {
-        return Rating::Unknown;
-    }
     rating::rating(pad.vendor, pad.product, pad.family, pad.hint)
+}
+
+/// Without a button layout now, and not for being a model that cannot work.
+pub fn needs_layout(pad: &PadView) -> bool {
+    pad.role == Role::Unmapped && rating_of(pad) != Rating::Unsupported
 }
 
 /// The grade as a chip: green verified, the accent for compatible, amber for a note, red for not
@@ -385,7 +389,12 @@ pub fn compose(r: &Report, diagnosis: Option<&Diagnosis>, snapshot: &Snapshot, l
         r.system.as_deref().unwrap_or("system unknown"),
         snapshot.sdl_version
     );
-    let _ = writeln!(s, "Why: {}", if r.unknown { "controller not on the list" } else { "problem reported by the user" });
+    let why = match r.unknown {
+        true if rating_of(p) == Rating::Unknown => "controller not on the list",
+        true => "controller on the list, without a button layout",
+        false => "problem reported by the user",
+    };
+    let _ = writeln!(s, "Why: {why}");
     let _ = writeln!(s, "\n== As OpenController sees it");
     let _ = writeln!(s, "Name: {}", p.name);
     if let Some(m) = &p.profiles.model {

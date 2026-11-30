@@ -1,6 +1,7 @@
 //! Mapping a joystick SDL has no layout for, on its page: each part asked for in turn and shown
 //! held in the drawing, and the mapping made from what it sent kept by the resident process.
 
+use crate::report;
 use crate::theme::{icon as glyph, radius};
 use crate::ui::MainView;
 use crate::widgets::{Kind, body, button, caption, icon, strong};
@@ -10,6 +11,7 @@ use open_controller_core::i18n::{Text, fill};
 use open_controller_core::ipc::ToTray;
 use open_controller_core::learn::{Learning, STEPS, Show, Want};
 use open_controller_core::mapping::PadState;
+use open_controller_core::rating::Rating;
 use open_controller_core::{PadKey, PadView, Role};
 use std::time::{Duration, Instant};
 
@@ -113,7 +115,10 @@ impl MainView {
                             .flex_col()
                             .flex_1()
                             .min_w(px(240.))
-                            .child(strong(text.unknown_title, t.text))
+                            .child(strong(
+                                if report::rating_of(pad) == Rating::Unknown { text.unknown_title } else { text.no_layout_title },
+                                t.text,
+                            ))
                             .child(caption(text.learn_offer, t.text2)),
                     )
                     .child(button("learn", text.learn_start, Kind::Primary, &t).on_click(cx.listener(move |this, _, _, cx| {

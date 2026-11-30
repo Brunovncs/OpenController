@@ -390,6 +390,7 @@ pub const ZH: Text = Text {
     rating_unknown_hint: "多数同类手柄仍可使用，发送设备信息有助于添加支持。",
     report_problem: "报告问题",
     unknown_title: "此手柄尚未收录",
+    no_layout_title: "此手柄暂无按键布局",
     unknown_body: "它可能仍可正常使用。",
     unknown_send: "发送设备信息",
     flight_stick_title: "这是飞行摇杆",
