@@ -3,10 +3,12 @@
 Each release's section here is its release notes on GitHub. It says what changed for someone who
 plays with OpenController, and whether settings carry over.
 
-## Unreleased
+## 0.9.12
 
 - A known controller without a button layout no longer shows as not on the list.
 - Without ViGEmBus, the warning stays on a controller's page in native mode too.
+
+Settings carry over.
 
 ## 0.9.11
 
