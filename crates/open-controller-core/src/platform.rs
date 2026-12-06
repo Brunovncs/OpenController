@@ -21,12 +21,19 @@ pub use crate::{
 #[cfg(target_os = "linux")]
 pub use crate::linux::{
     bluetooth, devnode,
-    grab::{Cloak, CloakError, JOURNAL_FILE},
+    grab::{Cloak, CloakError, JOURNAL_FILE, own_open},
     uinput::{Bus, BusError, Feedback, Io},
 };
 
 #[cfg(target_os = "macos")]
 pub use crate::macos::{Bus, BusError, Cloak, CloakError, Feedback, Io, JOURNAL_FILE, bluetooth, devnode};
+
+/// Runs OpenController's own opening of a controller's HID device. Only Linux closes a hidden
+/// controller's device to every program, OpenController included, and opens it for that moment.
+#[cfg(not(target_os = "linux"))]
+pub fn own_open<T>(_: &str, open: impl FnOnce() -> T) -> T {
+    open()
+}
 
 /// Whether this system lets a program create game controllers. Without it every controller is
 /// left to games as it is, and OpenController only types keys and sets lights for it.

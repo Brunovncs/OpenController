@@ -393,13 +393,13 @@ impl Apex2 {
 pub struct Port(*mut SDL_hid_device);
 
 impl Port {
-    pub fn open(path: &str) -> Option<Port> {
-        let path = CString::new(path).ok()?;
+    pub fn open(node: &str) -> Option<Port> {
+        let path = CString::new(node).ok()?;
         unsafe {
             if SDL_hid_init() != 0 {
                 return None;
             }
-            let dev = SDL_hid_open_path(path.as_ptr());
+            let dev = crate::platform::own_open(node, || SDL_hid_open_path(path.as_ptr()));
             if dev.is_null() {
                 SDL_hid_exit();
                 return None;

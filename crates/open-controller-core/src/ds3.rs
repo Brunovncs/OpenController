@@ -185,13 +185,13 @@ pub struct Sixaxis {
 
 impl Sixaxis {
     /// Opens the controller at SDL's device path for it.
-    pub fn open(path: &str) -> Result<Sixaxis, String> {
-        let path = CString::new(path).map_err(|e| e.to_string())?;
+    pub fn open(node: &str) -> Result<Sixaxis, String> {
+        let path = CString::new(node).map_err(|e| e.to_string())?;
         unsafe {
             if SDL_hid_init() != 0 {
                 return Err(crate::sdl::error());
             }
-            let dev = SDL_hid_open_path(path.as_ptr());
+            let dev = crate::platform::own_open(node, || SDL_hid_open_path(path.as_ptr()));
             if dev.is_null() {
                 let e = crate::sdl::error();
                 SDL_hid_exit();

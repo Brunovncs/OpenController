@@ -178,8 +178,8 @@ fn trouble(text: &Text, pad: &PadView) -> Option<(&'static str, &'static str)> {
     native(pad).then_some((text.extras_missing, text.extras_missing_xinput))
 }
 
-/// On Linux, games may read PlayStation and Nintendo controllers through `hidraw` (the device rule
-/// lets them, as Steam's does), which hiding cannot reach.
+/// On Linux, Steam Input reads PlayStation and Nintendo controllers through `hidraw` and has it
+/// open before hiding closes it to the programs that come after.
 fn read_directly(pad: &PadView) -> bool {
     cfg!(target_os = "linux") && matches!(pad.vendor, 0x054C | 0x057E) && matches!(pad.role, Role::Virtual { .. } | Role::Waiting { .. })
 }

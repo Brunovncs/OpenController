@@ -75,9 +75,9 @@ impl HidTap {
     }
 }
 
-fn open_path(path: &str) -> Option<*mut SDL_hid_device> {
-    let path = CString::new(path).ok()?;
-    let dev = unsafe { SDL_hid_open_path(path.as_ptr()) };
+fn open_path(node: &str) -> Option<*mut SDL_hid_device> {
+    let path = CString::new(node).ok()?;
+    let dev = crate::platform::own_open(node, || unsafe { SDL_hid_open_path(path.as_ptr()) });
     (!dev.is_null()).then_some(dev)
 }
 

@@ -36,6 +36,14 @@ pub fn event_nodes(hid_device: &str) -> Vec<PathBuf> {
     out
 }
 
+/// The `hidraw` nodes of a HID device: one, unless the kernel made none.
+pub fn hidraw_nodes(hid_device: &str) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(Path::new(hid_device).join("hidraw")) else { return Vec::new() };
+    let mut out: Vec<PathBuf> = entries.flatten().map(|e| PathBuf::from("/dev").join(e.file_name())).collect();
+    out.sort();
+    out
+}
+
 fn read(path: impl AsRef<Path>) -> Option<String> {
     std::fs::read_to_string(path).ok().map(|s| s.trim().to_string())
 }

@@ -249,7 +249,7 @@ pub const ZH: Text = Text {
     flydigi_android: "切换到安卓模式",
     hint_flydigi_app: "飞智的应用已打开。在其中点击“应用”会把手柄切到 360 模式，此时无法读取额外按键。游戏时请关闭它，或同时按住配对键和 Select 键 3 秒切回。",
     hint_switch2: "暂不支持 Switch 2 手柄。",
-    linux_direct_read: "Linux 上的 Steam Input 和许多 SDL 游戏会同时识别原始手柄和模拟的 Xbox 手柄，可能出现重复输入。遇到此情况，请在 Steam 手柄设置中关闭 PlayStation 和任天堂手柄支持。",
+    linux_direct_read: "Linux 上的 Steam Input 会直接读取此手柄，同时识别原始手柄和模拟的 Xbox 手柄，可能出现重复输入。遇到此情况，请在 Steam 手柄设置中关闭 PlayStation 和任天堂手柄支持。",
     trackpad_left: "左触摸板按下",
     trackpad_right: "右触摸板按下",
     stick_touch_left: "左摇杆触摸",
