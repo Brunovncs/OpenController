@@ -3,6 +3,12 @@
 Each release's section here is its release notes on GitHub. It says what changed for someone who
 plays with OpenController, and whether settings carry over.
 
+## 0.9.13
+
+- Linux: SDL games, such as TowerFall, no longer see a hidden controller next to its Xbox one. OpenController asks for your password once to update its device rule.
+
+Settings carry over.
+
 ## 0.9.12
 
 - A known controller without a button layout no longer shows as not on the list.
