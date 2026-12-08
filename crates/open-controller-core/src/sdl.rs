@@ -24,6 +24,11 @@ static MAPPINGS: &str = include_str!("../assets/gamecontrollerdb.txt");
 /// A rumble request that takes this long means a controller that hardly answers (one behind a
 /// stuck uinput driver takes 30 s): it gets no more, so it cannot hold SDL up again.
 const RUMBLE_STALL: Duration = Duration::from_secs(5);
+/// The shortest time between two rumble changes sent to a controller. SDL queues every change
+/// for its HID controllers without dropping any, and reads none of the controller's input while
+/// it writes one: a game that changes rumble every frame, faster than a receiver takes it, kept
+/// a Flydigi Vader 5 Pro from sending input for seconds.
+const RUMBLE_GAP: Duration = Duration::from_millis(50);
 /// Rumble threads of closed controllers, which must be done before SDL quits, and how long
 /// quitting waits for them.
 static LEAVING: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
@@ -344,25 +349,38 @@ impl Rumbler {
         let (lock, wake) = shared;
         let mut route = Route::of(path);
         let mut stalled = false;
+        let mut sent: Option<Instant> = None;
         loop {
-            let (low, high, ms) = {
-                let Ok(mut r) = lock.lock() else { return };
+            let take = || {
+                let Ok(mut r) = lock.lock() else { return None };
                 loop {
                     if let Some(w) = r.want.take() {
-                        break w;
+                        return Some(w);
                     }
                     if r.stop {
-                        return;
+                        return None;
                     }
-                    let Ok(next) = wake.wait(r) else { return };
+                    let Ok(next) = wake.wait(r) else { return None };
                     r = next;
                 }
             };
+            let Some(mut want) = take() else { return };
+            if let Some(wait) = sent.map(|at| RUMBLE_GAP.saturating_sub(at.elapsed())).filter(|w| !w.is_zero()) {
+                std::thread::sleep(wait);
+                // What was asked for meanwhile replaces it.
+                if let Ok(mut r) = lock.lock()
+                    && let Some(w) = r.want.take()
+                {
+                    want = w;
+                }
+            }
             if stalled {
                 continue;
             }
+            let (low, high, ms) = want;
             let asked = Instant::now();
             route.send(id, low, high, ms);
+            sent = Some(asked);
             stalled = asked.elapsed() >= RUMBLE_STALL;
         }
     }

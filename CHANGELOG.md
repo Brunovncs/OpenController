@@ -6,6 +6,7 @@ plays with OpenController, and whether settings carry over.
 ## Unreleased
 
 - Flydigi Vader 5 Pro and Apex 5: no longer listed twice when Flydigi Space Station lets third-party apps in, and games no longer read buttons stuck down through the second listing.
+- Flydigi Vader 5 Pro: no longer freezes for a few seconds in games that change rumble all the time.
 
 Settings carry over.
 
