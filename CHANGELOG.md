@@ -3,6 +3,12 @@
 Each release's section here is its release notes on GitHub. It says what changed for someone who
 plays with OpenController, and whether settings carry over.
 
+## Unreleased
+
+- Flydigi Vader 5 Pro and Apex 5: no longer listed twice when Flydigi Space Station lets third-party apps in, and games no longer read buttons stuck down through the second listing.
+
+Settings carry over.
+
 ## 0.9.13
 
 - Linux: SDL games, such as TowerFall, no longer see a hidden controller next to its Xbox one. OpenController asks for your password once to update its device rule.

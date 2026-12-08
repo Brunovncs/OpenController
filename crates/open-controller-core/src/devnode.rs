@@ -245,22 +245,32 @@ const XINPUT_DEVICES_MAX: usize = 8;
 /// a controller read through XInput: XInput gives no device path to look up and, for many pads
 /// licensed for Xbox, not even their ids (`045e:02ff`). One of these is that controller.
 pub fn xinput_devices() -> Vec<String> {
+    let mut out: Vec<String> = xinput_nodes().map(|(node, id)| describe(node, &id)).collect();
+    out.sort();
+    out.dedup();
+    out.truncate(XINPUT_DEVICES_MAX);
+    out
+}
+
+/// The instance ids of the present devices with these USB ids that XInput's drivers run, for
+/// HidHide to hide: XInput gives no device path to find them by.
+pub fn xinput_instances(vendor: u16, product: u16) -> Vec<String> {
+    let ids = format!("VID_{vendor:04X}&PID_{product:04X}");
+    xinput_nodes().map(|(_, id)| id).filter(|id| id.to_ascii_uppercase().contains(&ids)).collect()
+}
+
+/// The present devices XInput's drivers run, virtual controllers left out.
+fn xinput_nodes() -> impl Iterator<Item = (u32, String)> {
     let drives = |node: u32| {
         let service = string_property(node, &DEVPKEY_Device_Service).unwrap_or_default();
         let filters = [multi_sz_property(node, &DEVPKEY_Device_UpperFilters), multi_sz_property(node, &DEVPKEY_Device_LowerFilters)];
         XINPUT_DRIVERS.iter().any(|d| service.eq_ignore_ascii_case(d) || filters.iter().flatten().any(|f| f.eq_ignore_ascii_case(d)))
     };
-    let mut out: Vec<String> = present_ids(None)
+    present_ids(None)
         .into_iter()
         .filter_map(|id| Some((locate(&id)?, id)))
-        .filter(|(node, _)| drives(*node))
+        .filter(move |(node, _)| drives(*node))
         .filter(|(_, id)| !is_virtual_instance(id))
-        .map(|(node, id)| describe(node, &id))
-        .collect();
-    out.sort();
-    out.dedup();
-    out.truncate(XINPUT_DEVICES_MAX);
-    out
 }
 
 #[cfg(test)]

@@ -149,6 +149,10 @@ pub mod devnode {
     pub fn xinput_devices() -> Vec<String> {
         Vec::new()
     }
+
+    pub fn xinput_instances(_: u16, _: u16) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 pub mod bluetooth {

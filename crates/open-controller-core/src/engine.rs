@@ -1774,7 +1774,7 @@ impl Core {
                 .unwrap_or_else(|| device::identity(vendor, product, None, &path)),
             None => device::identity(vendor, product, pad.serial().as_deref(), &path),
         };
-        let instances: Vec<String> = real.iter().filter_map(|p| devnode::instance_id(p)).collect();
+        let mut instances: Vec<String> = real.iter().filter_map(|p| devnode::instance_id(p)).collect();
         let half = matches!(pad.pad_type(), device::PadType::JoyConLeft | device::PadType::JoyConRight).then(|| device::half(&path));
         // One controller cannot be connected twice the same way. Two devices with one serial and
         // one kind of link are two controllers that share a serial, as some clones do.
@@ -1792,6 +1792,23 @@ impl Core {
         {
             identity = first.identity.clone();
             twin_of = Some(first_id);
+        }
+        // A newer Flydigi that SDL reads with its own driver is listed through XInput too, on
+        // purpose (`HIDAPI_IsDevicePresent`): silent while Flydigi's app lets third-party apps in,
+        // the pad itself otherwise. It shares the pad's slot and is hidden with it, so games never
+        // read a button XInput left held from before.
+        let xinput = device::is_xinput_path(&path);
+        if vendor == flydigi::V2_VENDOR
+            && xinput
+            && twin_of.is_none()
+            && let Some((&first_id, first)) = self
+                .phys
+                .iter()
+                .find(|(_, p)| (p.model.vendor, p.model.product) == (vendor, product) && !device::is_xinput_path(&p.path) && !p.twin)
+        {
+            identity = first.identity.clone();
+            twin_of = Some(first_id);
+            instances = devnode::xinput_instances(vendor, product);
         }
         let mut name = pad.name();
         // Looked up each time: a second device with the same ids may have come since, and then the
@@ -1877,6 +1894,13 @@ impl Core {
             model.extras = extras::HANDHELD[..m.buttons.len()].to_vec();
             model.store = format!("handheld:{}", m.name);
         }
+        // XInput gives the Flydigi's other listing no name of its own: it goes by the pad's.
+        if xinput && let Some(first) = twin_of.and_then(|f| self.phys.get(&f)) {
+            model.name = first.model.name.clone();
+            model.family = first.model.family;
+            model.art = first.model.art;
+            model.hint = first.model.hint;
+        }
         if apex2 && v1.is_some() {
             model.extras = flydigi::extras(&model.extras, false);
             model.features.motion = true;
@@ -1924,7 +1948,7 @@ impl Core {
         let xbox = matches!(p.pad.pad_type(), device::PadType::Xbox360 | device::PadType::XboxOne);
         p.kind = if devnode::is_virtual(&p.path) {
             Kind::Own
-        } else if device::is_xinput_path(&p.path) {
+        } else if xinput && !p.twin {
             self.classify_xinput(&p.path).unwrap_or(Kind::Pending)
         } else if !VIRTUAL_PADS || devnode::is_native(&p.path, xbox) {
             Kind::Native
@@ -1974,6 +1998,18 @@ impl Core {
         if direct {
             let stale: Vec<String> = self.phys[&id].instances.iter().filter(|i| self.hider.is_hidden(i)).cloned().collect();
             self.hider.reveal(stale);
+        }
+        // The Flydigi's XInput listing came first, as a controller of its own: it joins this one.
+        if vendor == flydigi::V2_VENDOR && !xinput {
+            let early = self.phys.iter().find(|(_, q)| {
+                (q.model.vendor, q.model.product) == (vendor, product)
+                    && device::is_xinput_path(&q.path)
+                    && matches!(q.kind, Kind::Native | Kind::Pending)
+            });
+            if let Some((&d, _)) = early {
+                self.removed(d, Instant::now());
+                self.added(d);
+            }
         }
         self.sync_gyro();
         self.changed = true;
@@ -2078,6 +2114,13 @@ impl Core {
         self.macro_held.remove(&id);
         if let Kind::Slot(s) = p.kind {
             self.roster.detach(id, now);
+            // A twin left alone is a controller like any other, and can take a twin again.
+            if p.twin
+                && let Some(&[other]) = self.roster.get(s).map(|slot| slot.devices.as_slice())
+                && let Some(o) = self.phys.get_mut(&other)
+            {
+                o.twin = false;
+            }
             let empty = self.roster.get(s).is_some_and(|slot| slot.devices.is_empty());
             let turned_off = self.turning_off.iter().any(|&(x, at)| x == id && now.duration_since(at) < TURN_OFF_WAIT);
             self.turning_off.retain(|&(x, at)| x != id && now.duration_since(at) < TURN_OFF_WAIT);
