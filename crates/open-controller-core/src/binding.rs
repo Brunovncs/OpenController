@@ -337,6 +337,12 @@ pub fn repeating(bindings: &Bindings, buttons: u64) -> Buttons {
     bindings.iter().filter(|&(&b, _)| buttons & bit(b) != 0).filter_map(|(_, a)| a.repeated()).fold(Buttons::default(), Buttons::with)
 }
 
+/// The buttons that press Xbox buttons over and over while held: [`repeating`] presses some
+/// exactly when one of these is held.
+pub fn repeats(bindings: &Bindings) -> u64 {
+    bindings.iter().filter(|(_, a)| a.repeated().is_some_and(|x| !x.is_empty())).fold(0, |m, (&b, _)| m | bit(b))
+}
+
 /// Whether repeated buttons are down at `now`, held since `since`: down at once, then up and
 /// down every [`XBOX_TAP_MS`], so games reading once a frame see each press.
 pub fn repeat_on(since: std::time::Instant, now: std::time::Instant) -> bool {
@@ -428,6 +434,13 @@ mod tests {
         assert_eq!(repeating(&b, 1 << extras::LEFT_PADDLE1), Buttons::of(&[XboxButton::A]));
         assert_eq!(repeating(&b, 1 << extras::LEFT_PADDLE1 | 1 << extras::RIGHT_PADDLE1), ab);
         assert!(repeating(&b, 0).is_empty());
+        b.insert(button::SOUTH as u8, Action::Repeat(Buttons::default()));
+        b.insert(button::EAST as u8, Action::Xbox(XboxButton::A));
+        let mask = repeats(&b);
+        assert_eq!(mask, 1 << extras::LEFT_PADDLE1 | 1 << extras::RIGHT_PADDLE1);
+        for held in [0, 1 << button::SOUTH, 1 << button::EAST, 1 << extras::RIGHT_PADDLE1, u64::MAX] {
+            assert_eq!(held & mask != 0, !repeating(&b, held).is_empty());
+        }
         let t = Instant::now();
         let at = |ms: u64| repeat_on(t, t + Duration::from_millis(ms));
         assert!(at(0) && at(49) && !at(50) && !at(99) && at(100) && !at(150));

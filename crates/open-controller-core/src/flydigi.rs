@@ -128,17 +128,120 @@ const AIR_DEGREES: f32 = 1.0;
 pub const ANDROID_KNOCK: [(u16, u16); 4] = [(0xAA00, 0xBB00), (0xBB00, 0xAA00), (0xAA00, 0xBB00), (0, 0)];
 pub const KNOCK_STEP: std::time::Duration = std::time::Duration::from_millis(100);
 
-/// Whether Flydigi's PC app for its older pads is running (FlydigiPcSpace, the Apex 2's), which
-/// switches a pad to its 360 mode whenever a setting is applied there. Its newer Space Station
-/// has no Apex 2.
+/// Flydigi's PC app for its older pads (FlydigiPcSpace, the Apex 2's), which switches a pad to its
+/// 360 mode whenever a setting is applied there. Its newer Space Station has no Apex 2.
+const APP: u8 = 1;
+/// Flydigi's current app: its service starts with Windows and owns the adaptive triggers' port for
+/// mods. Windows lets another program take 127.0.0.1 on a port the service holds for every address,
+/// and the mods' packets would then go to it alone, so OpenController stays off the port while it
+/// runs.
+const STATION: u8 = 2;
+#[cfg(any(windows, test))]
+const PROGRAMS: [(u8, &str); 3] =
+    [(APP, "FlydigiPcSpace.exe"), (STATION, "SpaceStationService.exe"), (STATION, "Flydigi Space Station.exe")];
+/// How often Flydigi's programs are looked for while asked.
 #[cfg(windows)]
-pub fn app_running() -> bool {
-    running("FlydigiPcSpace.exe")
+const PROGRAMS_EVERY: Duration = Duration::from_secs(5);
+
+/// Whether Flydigi's programs run, looked for on a thread of its own: going through every process
+/// is too slow for the input thread. Each is looked for only while asked.
+pub struct Programs {
+    /// The programs last looked for, in the high half, and those of them found, in the low one.
+    #[cfg(windows)]
+    state: std::sync::Arc<std::sync::atomic::AtomicU8>,
+    wanted: u8,
+    #[cfg(windows)]
+    tx: std::sync::mpsc::SyncSender<u8>,
 }
 
-/// Whether a program with this file name is running, whoever runs it.
+impl Programs {
+    pub fn start() -> Programs {
+        #[cfg(windows)]
+        {
+            let state = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0));
+            let (tx, rx) = std::sync::mpsc::sync_channel(8);
+            let shared = state.clone();
+            let _ = std::thread::Builder::new().name("open-controller-flydigi-apps".into()).spawn(move || watch_programs(rx, shared));
+            Programs { state, wanted: 0, tx }
+        }
+        #[cfg(not(windows))]
+        Programs { wanted: 0 }
+    }
+
+    /// Which to look for: Flydigi's app for the older pads, and its Space Station.
+    pub fn watch(&mut self, app: bool, station: bool) {
+        let wanted = if app { APP } else { 0 } | if station { STATION } else { 0 };
+        if wanted == self.wanted {
+            return;
+        }
+        #[cfg(windows)]
+        if self.tx.try_send(wanted).is_err() {
+            return;
+        }
+        self.wanted = wanted;
+    }
+
+    /// Whether Flydigi's app for the older pads runs; `None` until it was looked for.
+    pub fn app(&self) -> Option<bool> {
+        self.found(APP)
+    }
+
+    /// Whether Flydigi's Space Station runs; `None` until it was looked for.
+    pub fn station(&self) -> Option<bool> {
+        self.found(STATION)
+    }
+
+    #[cfg(windows)]
+    fn found(&self, program: u8) -> Option<bool> {
+        let state = self.state.load(std::sync::atomic::Ordering::Acquire);
+        (state >> 4 & program != 0).then_some(state & program != 0)
+    }
+
+    /// Nothing of Flydigi's runs here.
+    #[cfg(not(windows))]
+    fn found(&self, _: u8) -> Option<bool> {
+        Some(false)
+    }
+}
+
 #[cfg(windows)]
-fn running(exe: &str) -> bool {
+fn watch_programs(rx: std::sync::mpsc::Receiver<u8>, state: std::sync::Arc<std::sync::atomic::AtomicU8>) {
+    use std::sync::atomic::Ordering;
+    use std::sync::mpsc::RecvTimeoutError;
+    let mut wanted = 0;
+    loop {
+        if wanted != 0 {
+            state.store(wanted << 4 | running(wanted), Ordering::Release);
+        }
+        // Asked for nothing, it sleeps until asked.
+        let ask = if wanted != 0 { rx.recv_timeout(PROGRAMS_EVERY) } else { rx.recv().map_err(|_| RecvTimeoutError::Disconnected) };
+        match ask {
+            Ok(w) => {
+                wanted = w;
+                if w == 0 {
+                    state.store(0, Ordering::Release);
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+    }
+}
+
+/// Which of the `wanted` programs run, whoever runs them, from one look at every process.
+#[cfg(windows)]
+fn running(wanted: u8) -> u8 {
+    let mut found = 0;
+    each_process(|exe| {
+        found |= named(exe, wanted);
+        found != wanted
+    });
+    found
+}
+
+/// Goes through the file name of every process running, for as long as `more` asks.
+#[cfg(windows)]
+fn each_process(mut more: impl FnMut(&[u16]) -> bool) {
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
@@ -146,39 +249,29 @@ fn running(exe: &str) -> bool {
     unsafe {
         let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if snap == INVALID_HANDLE_VALUE {
-            return false;
+            return;
         }
         let mut e: PROCESSENTRY32W = std::mem::zeroed();
         e.dwSize = size_of::<PROCESSENTRY32W>() as u32;
-        let mut found = false;
-        let mut more = Process32FirstW(snap, &mut e) != 0;
-        while more && !found {
+        let mut next = Process32FirstW(snap, &mut e) != 0;
+        while next {
             let len = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
-            found = String::from_utf16_lossy(&e.szExeFile[..len]).eq_ignore_ascii_case(exe);
-            more = Process32NextW(snap, &mut e) != 0;
+            next = more(&e.szExeFile[..len]) && Process32NextW(snap, &mut e) != 0;
         }
         CloseHandle(snap);
-        found
     }
 }
 
-#[cfg(not(windows))]
-pub fn app_running() -> bool {
-    false
+/// Which of the `wanted` programs a process's file name is.
+#[cfg(any(windows, test))]
+fn named(exe: &[u16], wanted: u8) -> u8 {
+    PROGRAMS.iter().filter(|&&(p, name)| wanted & p != 0 && same_name(exe, name)).fold(0, |m, &(p, _)| m | p)
 }
 
-/// Whether Flydigi's current app runs: its service starts with Windows and owns the adaptive
-/// triggers' port for mods. Windows lets another program take 127.0.0.1 on a port the service holds
-/// for every address, and the mods' packets would then go to it alone, so OpenController stays
-/// off the port while it runs.
-#[cfg(windows)]
-pub fn station_running() -> bool {
-    running("SpaceStationService.exe") || running("Flydigi Space Station.exe")
-}
-
-#[cfg(not(windows))]
-pub fn station_running() -> bool {
-    false
+/// Whether a file name as Windows gives it is `name`, case aside, without making a string of it.
+#[cfg(any(windows, test))]
+fn same_name(exe: &[u16], name: &str) -> bool {
+    exe.len() == name.len() && exe.iter().zip(name.bytes()).all(|(&c, b)| u8::try_from(c).is_ok_and(|c| c.eq_ignore_ascii_case(&b)))
 }
 
 /// Whether a controller is one of the older Flydigi pads that app drives: wired or on its
@@ -732,8 +825,25 @@ mod tests {
     fn a_running_program_is_found_by_its_file_name() {
         let me = std::env::current_exe().unwrap();
         let me = me.file_name().unwrap().to_string_lossy().to_uppercase();
-        assert!(running(&me), "{me}");
-        assert!(!running("no-such-program-here.exe"));
+        let (mut found, mut other) = (false, false);
+        each_process(|exe| {
+            found |= same_name(exe, &me);
+            other |= same_name(exe, "no-such-program-here.exe");
+            !found
+        });
+        assert!(found, "{me}");
+        assert!(!other);
+    }
+
+    #[test]
+    fn flydigi_programs_are_told_by_name_whatever_the_case() {
+        let utf16 = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+        assert_eq!(named(&utf16("flydigipcspace.EXE"), APP | STATION), APP);
+        assert_eq!(named(&utf16("Flydigi Space Station.exe"), APP | STATION), STATION);
+        assert_eq!(named(&utf16("SpaceStationService.exe"), APP), 0, "not asked for");
+        assert_eq!(named(&utf16("FlydigiPcSpace.exe2"), APP), 0);
+        assert!(!same_name(&utf16("FlydigiPcSpacé.exe"), "FlydigiPcSpace.exe"));
+        assert!(!same_name(&[0xD800], "a"), "half a surrogate pair");
     }
 
     #[test]

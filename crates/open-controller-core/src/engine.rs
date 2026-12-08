@@ -66,8 +66,6 @@ const LOG_LINES: usize = 80;
 pub const GRACE: Duration = Duration::from_secs(15);
 /// Poll period while a controller is connected. SDL reads the controllers' reports when polled.
 const ACTIVE_PERIOD: Duration = Duration::from_millis(1);
-/// How often to look whether Flydigi's app is open, while one of its pads is connected.
-const FLYDIGI_APP_EVERY: Duration = Duration::from_secs(5);
 /// Poll period with nothing connected: only hot-plug is watched.
 const IDLE_PERIOD: Duration = Duration::from_millis(20);
 /// How long to look for a new virtual controller's XInput slot. It takes a few milliseconds
@@ -424,11 +422,75 @@ struct Model {
     guid: String,
 }
 
+impl Model {
+    /// What a Flydigi pad's model adds to what SDL said: an Apex 2's drawing, and with its own
+    /// report open (`port`) its extra buttons and air mouse; the triggers of an Apex 3, 4 or 5 it
+    /// can write to; on the receiver, its name.
+    fn apply_flydigi_kind(&mut self, kind: flydigi::Kind, receiver: bool, port: bool) {
+        if kind == flydigi::Kind::Apex2 {
+            self.family = Family::FlydigiApex2;
+            self.art = extras::art(self.family, self.vendor, self.product);
+            if port {
+                self.extras = flydigi::extras(&self.extras, receiver);
+                self.features.motion = true;
+            }
+        }
+        self.features.force_triggers |= kind.force_triggers() && port;
+        if receiver && let Some(n) = kind.name() {
+            self.name = n.to_string();
+        }
+    }
+}
+
+/// What the engine keeps of a slot beside the roster, for as long as the roster has it.
+struct SlotState {
+    /// What its controller is, still shown while it is away.
+    model: Model,
+    /// Its virtual controller, once plugged in.
+    target: Option<Target>,
+    /// When making its virtual controller last failed: it is tried again after `RETRY`.
+    failed_at: Option<Instant>,
+}
+
+impl SlotState {
+    /// Whether its controller is kept native: no virtual controller, not hidden, and nothing
+    /// written to it.
+    fn native(&self, profiles: &HashMap<String, Profiles>) -> bool {
+        native(profiles, &self.model.store, self.model.form)
+    }
+}
+
+/// What a controller's profiles say while they and the program in front stay as they are, worked
+/// out again only when either changes (`Core::resolve_profiles`) rather than at every pass.
+#[derive(Clone, Default)]
+struct Resolved {
+    /// The profile in use; `None` while nothing is saved for the controller.
+    profile: Option<Arc<Profile>>,
+    /// The buttons that repeat Xbox buttons while held (`binding::repeats`).
+    repeats: u64,
+    /// Whether its mic button mutes the microphone: asked for, and given nothing else to do.
+    mic: bool,
+}
+
+impl Resolved {
+    fn of(profiles: Option<&Profiles>, foreground: &str) -> Resolved {
+        let Some(profiles) = profiles else { return Resolved::default() };
+        let profile = profiles.for_program(foreground);
+        Resolved {
+            repeats: binding::repeats(&profile.bindings),
+            mic: profiles.mic_control && !profile.bindings.contains_key(&(mapping::button::MISC1 as u8)),
+            profile: Some(Arc::new(profile.clone())),
+        }
+    }
+}
+
 /// A connected device, as SDL sees it.
 struct Phys {
     tools: Tools,
     pad: Gamepad,
     model: Model,
+    /// What its profiles say now.
+    resolved: Resolved,
     link: Link,
     identity: Identity,
     /// SDL's device path, read once: it never changes while the device is connected.
@@ -442,6 +504,20 @@ struct Phys {
     led: Option<[u8; 3]>,
     /// The colour last sent to a DualShock 4 with the rumble in one report, and when.
     ds4_light: Option<([u8; 3], Instant)>,
+    motion: MotionState,
+    /// Its joystick by its own numbering, read only while a report on it is open.
+    raw: RawInput,
+    /// Since when it holds buttons that repeat Xbox buttons, and whether those were last sent down.
+    repeat: Option<(Instant, bool)>,
+    flydigi: FlydigiLink,
+    /// It has shown it is there. False for a PlayStation 2 adapter's port until a button or stick
+    /// moves (see [`Role::Idle`]).
+    woke: bool,
+}
+
+/// A controller's gyro and accelerometer.
+#[derive(Default)]
+struct MotionState {
     /// Whether its gyro reports are on, whether a toggle turned the gyro on, the gyro's push on
     /// the right stick and when it was last read.
     gyro_on: bool,
@@ -453,10 +529,6 @@ struct Phys {
     /// failed, for reports.
     rate: Option<[f32; 3]>,
     gyro_error: Option<String>,
-    /// Its joystick by its own numbering, read only while a report on it is open.
-    raw: RawInput,
-    /// Since when it holds buttons that repeat Xbox buttons, and whether those were last sent down.
-    repeat: Option<(Instant, bool)>,
     /// The gyro reading the window was last told of, which noise does not move.
     rate_shown: Option<[f32; 3]>,
     /// Whether its accelerometer's reports are on, for a virtual DualShock 4, and their last
@@ -468,15 +540,48 @@ struct Phys {
     sixaxis: Option<Sixaxis>,
     tilt: TiltRate,
     tilt_at: Option<Instant>,
-    /// An older Flydigi pad's own report: its battery for all of them, and for an Apex 2 the
-    /// triggers and extra buttons SDL reads wrong.
-    v1: Option<V1Reader>,
+}
+
+impl MotionState {
+    /// The gyro no longer pushes the right stick.
+    fn stop_aim(&mut self) {
+        self.aim.reset();
+        self.aim_out = (0, 0);
+        self.aim_at = None;
+    }
+
+    /// Its sensors were turned on or off: nothing read before counts.
+    fn reset(&mut self) {
+        self.stop_aim();
+        self.rate = None;
+        self.accel = None;
+        self.tilt = TiltRate::default();
+        self.tilt_at = None;
+    }
+
+    /// What its motion sensors read, for a virtual DualShock 4: at rest when they are off.
+    fn reading(&self) -> Motion {
+        Motion { gyro: self.rate.unwrap_or(Motion::REST.gyro), accel: self.accel.unwrap_or(Motion::REST.accel) }
+    }
+}
+
+/// How OpenController reads and writes a Flydigi pad beside SDL.
+enum FlydigiPort {
+    /// An older pad's own report: its battery for all of them, and for an Apex 2 the triggers and
+    /// extra buttons SDL reads wrong.
+    V1(V1Reader),
     /// An Apex 5's device, for its triggers.
-    v2: Option<flydigi::Port>,
+    V2(flydigi::Port),
+}
+
+/// What OpenController knows of a Flydigi pad, and of the other listing of its one pad.
+#[derive(Default)]
+struct FlydigiLink {
+    port: Option<FlydigiPort>,
     /// Which Flydigi pad it is, once SDL or the pad said.
-    flydigi: Option<flydigi::Kind>,
-    /// What a Flydigi pad's triggers were last told.
-    flydigi_sent: TriggersTold,
+    kind: Option<flydigi::Kind>,
+    /// What its triggers were last told.
+    sent: TriggersTold,
     /// One of the two listings of a receiver's one pad (`flydigi::LISTED_TWICE`). Both read the
     /// pad's own report, so only the one driving the slot puts it in its state and sends trigger
     /// effects: the silent one would otherwise take the slot over with its sticks at rest.
@@ -489,9 +594,15 @@ struct Phys {
     /// A Flydigi pad in its 360 mode being told to switch to Android: since when, and the step of
     /// `flydigi::ANDROID_KNOCK` to send next.
     knock: Option<(Instant, usize)>,
-    /// It has shown it is there. False for a PlayStation 2 adapter's port until a button or stick
-    /// moves (see [`Role::Idle`]).
-    woke: bool,
+}
+
+impl FlydigiLink {
+    fn v1(&self) -> Option<&V1Reader> {
+        match &self.port {
+            Some(FlydigiPort::V1(r)) => Some(r),
+            _ => None,
+        }
+    }
 }
 
 /// What a Flydigi pad's triggers were told, left and right, and when; `None` while they were told
@@ -557,14 +668,14 @@ impl TriggersTold {
 /// Whether OpenController drives this pad's triggers itself: a Flydigi Apex 3, 4 or 5 it has a
 /// way to write to.
 fn flydigi_triggers(p: &Phys) -> bool {
-    p.model.features.force_triggers && p.flydigi.is_some_and(|k| k.force_triggers()) && (p.v1.is_some() || p.v2.is_some())
+    p.model.features.force_triggers && p.flydigi.kind.is_some_and(|k| k.force_triggers()) && p.flydigi.port.is_some()
 }
 
 /// Turns a Flydigi pad's triggers off, should it have been given an effect: one it keeps until it
 /// is turned off otherwise. With `retry`, a refused write is tried once more. Blocks for Flydigi's
 /// gap.
 fn clear_flydigi_triggers(p: &Phys, retry: bool) {
-    if !flydigi_triggers(p) || !p.flydigi_sent.any_on() {
+    if !flydigi_triggers(p) || !p.flydigi.sent.any_on() {
         return;
     }
     for side in 0..2 {
@@ -585,10 +696,10 @@ fn clear_flydigi_triggers(p: &Phys, retry: bool) {
 /// Sends one trigger's effect to a Flydigi pad. Whether it took it.
 fn send_flydigi_trigger(p: &Phys, side: usize, c: trigger::Command) -> bool {
     let n = if side == 0 { trigger::LEFT } else { trigger::RIGHT };
-    match (&p.v2, &p.v1) {
-        (Some(port), _) => port.write(&trigger::v2_report(n, c)),
-        (None, Some(r)) => r.write(&trigger::v1_report(n, c)),
-        (None, None) => false,
+    match &p.flydigi.port {
+        Some(FlydigiPort::V2(port)) => port.write(&trigger::v2_report(n, c)),
+        Some(FlydigiPort::V1(r)) => r.write(&trigger::v1_report(n, c)),
+        None => false,
     }
 }
 
@@ -641,45 +752,41 @@ impl Phys {
     /// wrong. Should its report not open, its triggers are at least released rather than held.
     fn read_pad(&mut self, now: Instant) {
         self.pad.read(&mut self.state);
-        self.sdl_state = self.state;
-        if self.model.family == Family::FlydigiApex2 && self.takes_report {
-            match &self.v1 {
+        self.flydigi.sdl_state = self.state;
+        if self.model.family == Family::FlydigiApex2 && self.flydigi.takes_report {
+            match self.flydigi.v1() {
                 Some(r) => r.apply(&mut self.state, now),
                 None => flydigi::Apex2::default().apply(&mut self.state),
             }
         }
     }
 
-    /// What its motion sensors read, for a virtual DualShock 4: at rest when they are off.
-    fn motion(&self) -> Motion {
-        Motion { gyro: self.rate.unwrap_or(Motion::REST.gyro), accel: self.accel.unwrap_or(Motion::REST.accel) }
-    }
-
     /// Reads the gyro and the accelerometer, while they are on. A DualShock 3's come from its
     /// own report, with the up and down and sideways tilt worked out from the accelerometer
     /// when `tilt` is on.
     fn read_motion(&mut self, now: Instant, tilt: bool) {
-        if let Some(r) = self.v1.as_ref().filter(|_| self.model.family == Family::FlydigiApex2) {
+        let m = &mut self.motion;
+        if let Some(r) = self.flydigi.v1().filter(|_| self.model.family == Family::FlydigiApex2) {
             // An Apex 2's air mouse: no accelerometer, and nothing to tilt by. The silent twin of
             // a receiver stays still, as its sticks do.
-            self.rate = Some(if self.takes_report { flydigi::air_rate(r.air) } else { [0.; 3] });
-            self.accel = None;
+            m.rate = Some(if self.flydigi.takes_report { flydigi::air_rate(r.air) } else { [0.; 3] });
+            m.accel = None;
             return;
         }
-        let Some(sx) = self.sixaxis.as_mut() else {
-            self.rate = self.pad.gyro();
-            self.accel = if self.accel_on { self.pad.accel() } else { None };
+        let Some(sx) = m.sixaxis.as_mut() else {
+            m.rate = self.pad.gyro();
+            m.accel = if m.accel_on { self.pad.accel() } else { None };
             return;
         };
         let Some(r) = sx.read(now) else {
-            (self.rate, self.accel) = (None, None);
+            (m.rate, m.accel) = (None, None);
             return;
         };
-        let dt = self.tilt_at.map_or(0., |t| now.duration_since(t).as_secs_f32());
-        self.tilt_at = Some(now);
-        let [pitch, _, roll] = if tilt { self.tilt.update(r.accel, dt) } else { [0.; 3] };
-        self.rate = Some([pitch, r.yaw, roll]);
-        self.accel = Some(r.accel);
+        let dt = m.tilt_at.map_or(0., |t| now.duration_since(t).as_secs_f32());
+        m.tilt_at = Some(now);
+        let [pitch, _, roll] = if tilt { m.tilt.update(r.accel, dt) } else { [0.; 3] };
+        m.rate = Some([pitch, r.yaw, roll]);
+        m.accel = Some(r.accel);
     }
 }
 
@@ -722,19 +829,7 @@ struct Target {
     serial: u32,
     /// An Xbox 360 controller or a DualShock 4. Only an Xbox one has an XInput slot to find.
     output: Output,
-    player: Option<u8>,
-    /// While its XInput slot is looked for: the marker report it shows meanwhile, and until
-    /// when. Input waits until the slot is found; XInput devices seen meanwhile wait to be
-    /// classified.
-    search: Option<(XusbReport, Instant)>,
-    /// Whether the search is a later look, by a controller already in use without a slot: it
-    /// shows its marker only while the controller is at rest, and is given up once it is not.
-    research: bool,
-    /// When XInput is read for the marker next.
-    next_look: Instant,
-    /// Without a slot, when to look again, and the interval after that.
-    next_search: Instant,
-    backoff: Duration,
+    search: Search,
     /// What the game should see.
     want: Report,
     /// What the bus last took. Right after plugging in, it refuses a report or two until the
@@ -750,12 +845,36 @@ struct Target {
     listener: Option<JoinHandle<()>>,
 }
 
+/// Where a virtual controller stands with its player: the XInput slot games see it in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Search {
+    /// Its player: the XInput slot found, or outside Windows its place in order.
+    Found(u8),
+    /// Its XInput slot is looked for: the marker report it shows meanwhile, until when, and when
+    /// XInput is read for the marker next. Input waits until the slot is found; XInput devices
+    /// seen meanwhile wait to be classified. A later look (`research`), by a controller already in
+    /// use without a slot, shows its marker only while the controller is at rest, and is given up
+    /// once it is not. `backoff` is how long to wait should this look find nothing.
+    Looking { marker: XusbReport, until: Instant, next_look: Instant, research: bool, backoff: Duration },
+    /// No slot (a fifth controller): when to look again, and the interval after that.
+    Waiting { next: Instant, backoff: Duration },
+    /// Nothing to look for: a DualShock 4, or outside Windows, not numbered yet.
+    Unsought,
+}
+
 impl Target {
+    fn player(&self) -> Option<u8> {
+        match self.search {
+            Search::Found(player) => Some(player),
+            _ => None,
+        }
+    }
+
     /// What it should show now: its marker while its slot is looked for, its input otherwise. A
     /// later look never takes the place of input in use.
     fn showing(&self) -> Report {
         match self.search {
-            Some((marker, _)) if !self.research || self.at_rest() => Report::Xusb(marker),
+            Search::Looking { marker, research, .. } if !research || self.at_rest() => Report::Xusb(marker),
             _ => self.want,
         }
     }
@@ -803,28 +922,31 @@ struct Core {
     forgotten: HashSet<String>,
     /// Controllers SDL could not open: when to try again, and the interval after that.
     unopened: Vec<(DeviceId, Instant, Duration)>,
-    targets: HashMap<SlotId, Target>,
-    failed: HashMap<SlotId, Instant>,
+    /// Each slot of the roster's controller and virtual controller.
+    slots: HashMap<SlotId, SlotState>,
     feedback_tx: Sender<Feedback>,
     feedback_rx: Receiver<Feedback>,
     /// Controllers rumbling to be identified, and until when.
     identify: Vec<(DeviceId, Instant)>,
-    /// What each slot's controller is, still shown while it is away.
-    memo: HashMap<SlotId, Model>,
     /// Devices turned off from here: when one leaves and its slot is empty, the virtual
     /// controller is unplugged at once, without the grace period.
     turning_off: Vec<(DeviceId, Instant)>,
     /// Joy-Cons that just left: SDL takes away the two it joins just before the pair comes.
     /// Whether each is a right one, its device path, and when it left.
     gone_halves: Vec<(bool, String, Instant)>,
+    /// Each controller's profiles. Changed only through `set_profiles`, which works out again what
+    /// each controller's say (`Phys::resolved`).
     profiles: HashMap<String, Profiles>,
+    /// Whether a profile in use sends its controller's motion to DSU clients.
+    dsu_enabled: bool,
     keyboard: Keyboard,
     /// Keys held down for extra buttons that are held down, to be let go with them.
     held: Vec<(Owner, u8, Chord)>,
     /// The Xbox buttons a macro holds down right now, by the controller that played it.
     macro_held: HashMap<DeviceId, Buttons>,
     started: Instant,
-    /// The program in front, which can switch profiles.
+    /// The program in front, which can switch profiles. Changed only through `set_foreground`, as
+    /// `profiles` is through `set_profiles`.
     foreground: String,
     /// The handheld PC this is, if any, and what its built-in controller's own buttons hold.
     handheld: Option<&'static handheld::Machine>,
@@ -845,9 +967,10 @@ struct Core {
     /// Its HID device, opened beside SDL's while the report is open; `None` inside when it has
     /// none to open.
     hid_tap: Option<(DeviceId, Option<HidTap>)>,
-    /// Whether Flydigi's app for the older pads is running, and when that was last looked at.
+    /// Flydigi's programs, looked for while one of its pads is connected.
+    flydigi_programs: flydigi::Programs,
+    /// Whether Flydigi's app for the older pads is running, while one of those is here.
     flydigi_app: bool,
-    flydigi_app_at: Instant,
     /// Whether Flydigi's current app runs, while a pad whose triggers OpenController drives is here.
     flydigi_station: bool,
     /// Trigger effects from game mods made for Flydigi's app, while a pad that takes them is here.
@@ -915,14 +1038,13 @@ fn run(config: Config, rx: Receiver<Msg>, shared: Arc<Mutex<Snapshot>>, on_chang
         mappings: config.mappings,
         forgotten: HashSet::new(),
         unopened: Vec::new(),
-        targets: HashMap::new(),
-        failed: HashMap::new(),
+        slots: HashMap::new(),
         feedback_tx,
         feedback_rx,
         identify: Vec::new(),
-        memo: HashMap::new(),
         turning_off: Vec::new(),
         gone_halves: Vec::new(),
+        dsu_enabled: dsu_enabled(&config.profiles, ""),
         profiles: config.profiles,
         keyboard: Keyboard::start(),
         held: Vec::new(),
@@ -941,8 +1063,8 @@ fn run(config: Config, rx: Receiver<Msg>, shared: Arc<Mutex<Snapshot>>, on_chang
         input_changed: false,
         raw_watch: None,
         hid_tap: None,
+        flydigi_programs: flydigi::Programs::start(),
         flydigi_app: false,
-        flydigi_app_at: Instant::now(),
         flydigi_station: false,
         mods: trigger::Mods::new(trigger::MOD_PORT),
         mods_heard: false,
@@ -993,7 +1115,7 @@ fn run(config: Config, rx: Receiver<Msg>, shared: Arc<Mutex<Snapshot>>, on_chang
         core.repeat_buttons(Instant::now());
         core.feedback(now);
         core.housekeeping(now);
-        core.microphone.watch(core.phys.values().any(|p| matches!(p.model.family, Family::DualSense | Family::DualSenseEdge)));
+        core.microphone.watch(core.phys.values().any(|p| p.model.family.is_dualsense()));
         let muted = core.microphone.muted();
         if core.microphone_seen != muted {
             core.microphone_seen = muted;
@@ -1014,7 +1136,7 @@ fn run(config: Config, rx: Receiver<Msg>, shared: Arc<Mutex<Snapshot>>, on_chang
             }
         }
 
-        let period = if core.phys.is_empty() && core.targets.is_empty() { IDLE_PERIOD } else { ACTIVE_PERIOD };
+        let period = if core.phys.is_empty() && core.targets().next().is_none() { IDLE_PERIOD } else { ACTIVE_PERIOD };
         pacer.wait(period);
     }
     HANDHELD_STOP.store(true, Ordering::Relaxed);
@@ -1070,7 +1192,7 @@ impl Core {
     /// Unplugs every virtual controller and lets go of the bus. The slots keep their controllers,
     /// shown to games again until the next bus gives them new virtual controllers.
     fn close_bus(&mut self) {
-        let targets: Vec<(SlotId, Target)> = self.targets.drain().collect();
+        let targets: Vec<(SlotId, Target)> = self.slots.iter_mut().filter_map(|(&s, x)| Some((s, x.target.take()?))).collect();
         let mut shown = Vec::new();
         for (s, t) in targets {
             if let Some(p) = t.rumble_to.and_then(|d| self.phys.get(&d)) {
@@ -1080,8 +1202,7 @@ impl Core {
                 let _ = platform::submit(bus, &mut self.io, t.serial, &Report::rest(t.output));
                 let _ = bus.unplug(&mut self.io, t.serial);
             }
-            let devices = self.roster.get(s).map(|x| x.devices.clone()).unwrap_or_default();
-            shown.extend(devices.iter().filter_map(|d| self.phys.get(d)).flat_map(|p| p.instances.iter().cloned()));
+            shown.extend(self.slot_instances(s));
         }
         self.hider.reveal(shown);
         // A plug under way finishes and is undone.
@@ -1092,7 +1213,9 @@ impl Core {
             bus.cancel_all();
         }
         self.bus_refused = None;
-        self.failed.clear();
+        for x in self.slots.values_mut() {
+            x.failed_at = None;
+        }
         self.changed = true;
     }
 
@@ -1101,7 +1224,7 @@ impl Core {
             Command::TriggerPreview(key, effects) => {
                 if let Some(id) = self.device_for(key)
                     && let Some(p) = self.phys.get_mut(&id)
-                    && matches!(p.model.family, Family::DualSense | Family::DualSenseEdge)
+                    && p.model.family.is_dualsense()
                 {
                     p.tools.trial = effects.map(|e| (now + Duration::from_secs(5), e.map(crate::lab::TriggerEffect::clean)));
                     self.changed = true;
@@ -1131,9 +1254,9 @@ impl Core {
                 if let Some(dev) = self.device_for(key)
                     && let Some(p) = self.phys.get_mut(&dev)
                     && p.model.hint == Some(Hint::FlydigiXInputMode)
-                    && p.knock.is_none()
+                    && p.flydigi.knock.is_none()
                 {
-                    p.knock = Some((now, 0));
+                    p.flydigi.knock = Some((now, 0));
                     let name = p.model.name.clone();
                     self.note(format!("asked \"{name}\" to switch to its Android mode"));
                 }
@@ -1157,11 +1280,7 @@ impl Core {
                 let form = self.form_of(&store);
                 let (was_native, now_native) = (native(&self.profiles, &store, form), profiles.keeps_native(form));
                 let was_output = self.output_of(&store);
-                if profiles.is_default() {
-                    self.profiles.remove(&store);
-                } else {
-                    self.profiles.insert(store.clone(), profiles);
-                }
+                self.set_profiles(&store, profiles);
                 if was_native != now_native {
                     self.set_native(&store, now_native);
                 } else if was_output != self.output_of(&store) {
@@ -1173,7 +1292,7 @@ impl Core {
             Command::Foreground(program) if program == self.foreground => return,
             Command::Foreground(program) => {
                 let before: Vec<(DeviceId, usize)> = self.in_use_by_device();
-                self.foreground = program;
+                self.set_foreground(program);
                 // Only controllers whose profile in use changed are touched.
                 let devices: Vec<DeviceId> = self.in_use_by_device().into_iter().filter(|x| !before.contains(x)).map(|(d, _)| d).collect();
                 for &d in &devices {
@@ -1195,28 +1314,29 @@ impl Core {
             Command::Diagnose(key, reply) => {
                 let found = self.device_for(key).and_then(|d| match self.phys.get(&d) {
                     Some(p) => {
+                        let profile = p.resolved.profile.as_deref();
                         let gyro = p.model.features.motion.then(|| GyroFacts {
-                            mode: self.profile_of(&p.model.store).map_or("no profile".into(), |pr| format!("{:?}", pr.gyro.mode)),
-                            wanted: p.gyro_on,
+                            mode: profile.map_or("no profile".into(), |pr| format!("{:?}", pr.gyro.mode)),
+                            wanted: p.motion.gyro_on,
                             enabled: if p.model.features.sixaxis {
-                                p.sixaxis.is_some()
+                                p.motion.sixaxis.is_some()
                             } else if p.model.family == Family::FlydigiApex2 {
-                                p.v1.is_some()
+                                p.flydigi.v1().is_some()
                             } else {
                                 p.pad.gyro_enabled()
                             },
-                            air_mouse: p.v1.as_ref().filter(|_| p.model.family == Family::FlydigiApex2).map(|r| {
+                            air_mouse: p.flydigi.v1().filter(|_| p.model.family == Family::FlydigiApex2).map(|r| {
                                 format!("last right {} down {}, taken as 1 °/s a unit; the pad said {:?}", r.air.0, r.air.1, r.info)
                             }),
-                            error: p.gyro_error.clone(),
-                            sixaxis: p.sixaxis.as_ref().map(|sx| {
+                            error: p.motion.gyro_error.clone(),
+                            sixaxis: p.motion.sixaxis.as_ref().map(|sx| {
                                 format!(
                                     "order {:?}, words {:02x?}, yaw rest {:.2} °/s, failed reads {}, tilt {}",
                                     sx.order(),
                                     sx.words,
                                     sx.bias().to_degrees(),
                                     sx.failures,
-                                    self.profile_of(&p.model.store).is_some_and(|pr| pr.gyro.tilt),
+                                    profile.is_some_and(|pr| pr.gyro.tilt),
                                 )
                             }),
                             output: Some(format!("{:?}", self.output_of(&p.model.store))),
@@ -1314,7 +1434,7 @@ impl Core {
     fn profiles_changed(&mut self, devices: &[DeviceId]) {
         for d in devices {
             if let Some(p) = self.phys.get_mut(d) {
-                p.gyro_toggled = false;
+                p.motion.gyro_toggled = false;
             }
         }
         self.sync_gyro();
@@ -1324,23 +1444,90 @@ impl Core {
         }
     }
 
+    /// Replaces the profiles of the controllers kept under `store`; default ones are not kept.
+    fn set_profiles(&mut self, store: &str, profiles: Profiles) {
+        if profiles.is_default() {
+            self.profiles.remove(store);
+        } else {
+            self.profiles.insert(store.to_string(), profiles);
+        }
+        self.resolve_profiles();
+    }
+
+    fn set_foreground(&mut self, program: String) {
+        self.foreground = program;
+        self.resolve_profiles();
+    }
+
+    /// Works out again what each controller's profiles say, after they or the program in front
+    /// changed. What the input thread reads at every pass is kept, rather than looked up again.
+    fn resolve_profiles(&mut self) {
+        for p in self.phys.values_mut() {
+            p.resolved = Resolved::of(self.profiles.get(&p.model.store), &self.foreground);
+        }
+        self.dsu_enabled = dsu_enabled(&self.profiles, &self.foreground);
+    }
+
     /// Whether a device is its slot's source now, or has no slot to share.
     fn drives_its_slot(&self, id: DeviceId) -> bool {
         match self.phys.get(&id).map(|p| p.kind) {
-            Some(Kind::Slot(s)) => self.roster.get(s).and_then(|slot| slot.source) == Some(id),
+            Some(Kind::Slot(s)) => self.roster.source(s) == Some(id),
             _ => true,
+        }
+    }
+
+    /// The slot a device drives: its own, while it is that slot's source.
+    fn slot_driven_by(&self, id: DeviceId) -> Option<SlotId> {
+        match self.phys.get(&id).map(|p| p.kind) {
+            Some(Kind::Slot(s)) if self.roster.source(s) == Some(id) => Some(s),
+            _ => None,
         }
     }
 
     /// Whether the slot's controller is kept native: no virtual controller, not hidden, and
     /// nothing written to it.
     fn is_native(&self, s: SlotId) -> bool {
-        self.memo.get(&s).is_some_and(|m| native(&self.profiles, &m.store, m.form))
+        self.slots.get(&s).is_some_and(|x| x.native(&self.profiles))
+    }
+
+    fn target(&self, s: SlotId) -> Option<&Target> {
+        self.slots.get(&s)?.target.as_ref()
+    }
+
+    fn targets(&self) -> impl Iterator<Item = (SlotId, &Target)> {
+        self.slots.iter().filter_map(|(&s, x)| Some((s, x.target.as_ref()?)))
+    }
+
+    /// What games see the slot's controller as.
+    fn output_of_slot(&self, s: SlotId) -> Output {
+        self.slots.get(&s).map_or(Output::Xbox360, |x| self.output_of(&x.model.store))
+    }
+
+    /// Numbers every connected device of the slot as `player`, -1 for none.
+    fn set_slot_player(&self, s: SlotId, player: i32) {
+        for d in self.roster.get(s).map(|x| x.devices.as_slice()).unwrap_or_default() {
+            if let Some(p) = self.phys.get(d) {
+                p.pad.set_player(player);
+            }
+        }
+    }
+
+    /// The device instance ids of the slot's connected devices, for HidHide.
+    fn slot_instances(&self, s: SlotId) -> Vec<String> {
+        self.roster
+            .get(s)
+            .map(|x| x.devices.iter().filter_map(|d| self.phys.get(d)).flat_map(|p| p.instances.iter().cloned()).collect())
+            .unwrap_or_default()
     }
 
     /// What the controllers kept under `store` are made for, from one connected or remembered.
     fn form_of(&self, store: &str) -> Form {
-        self.phys.values().map(|p| &p.model).chain(self.memo.values()).find(|m| m.store == store).map_or(Form::Gamepad, |m| m.form)
+        self.phys
+            .values()
+            .map(|p| &p.model)
+            .chain(self.slots.values().map(|x| &x.model))
+            .find(|m| m.store == store)
+            .map_or(Form::Gamepad, |m| m.form)
     }
 
     /// What the joystick of the controller a report is open on sends, by its own numbering.
@@ -1375,8 +1562,7 @@ impl Core {
     /// the original. Coming back, `plug_missing` makes a virtual controller, which hides it
     /// again, and the light, player and gyro are set anew.
     fn set_native(&mut self, store: &str, on: bool) {
-        let slots: Vec<SlotId> = self.memo.iter().filter(|(_, m)| m.store == store).map(|(&s, _)| s).collect();
-        for s in slots {
+        for s in self.slots_kept_under(store) {
             let devices = self.roster.get(s).map(|x| x.devices.clone()).unwrap_or_default();
             self.note(format!("slot {} {}", s.0, if on { "kept native" } else { "back to Xbox" }));
             if !on {
@@ -1395,15 +1581,15 @@ impl Core {
                 }
             }
             self.sync_gyro();
-            // Unplugging forgets what the controller is, and it is still here.
-            let model = self.memo.get(&s).cloned();
             self.unplug(s);
-            if let Some(m) = model {
-                self.memo.insert(s, m);
-            }
-            let ids: Vec<String> = devices.iter().filter_map(|d| self.phys.get(d)).flat_map(|p| p.instances.iter().cloned()).collect();
+            let ids = self.slot_instances(s);
             self.hider.reveal(ids);
         }
+    }
+
+    /// The slots of the controllers kept under `store`.
+    fn slots_kept_under(&self, store: &str) -> Vec<SlotId> {
+        self.slots.iter().filter(|(_, x)| x.model.store == store).map(|(&s, _)| s).collect()
     }
 
     /// Two slots trade virtual controllers, and so players: games see the same controllers
@@ -1413,14 +1599,13 @@ impl Core {
             return;
         }
         // A DualShock 4 and an Xbox controller cannot trade: each would get the other's kind.
-        let output = |s: SlotId| self.memo.get(&s).map(|m| self.output_of(&m.store));
-        if output(a) != output(b) {
+        if self.output_of_slot(a) != self.output_of_slot(b) {
             return;
         }
         self.release_keys(Owner::Slot(a));
         self.release_keys(Owner::Slot(b));
-        let ta = self.targets.remove(&a);
-        let tb = self.targets.remove(&b);
+        let mut take = |s: SlotId| self.slots.get_mut(&s).and_then(|x| x.target.take());
+        let (ta, tb) = (take(a), take(b));
         for (slot, target) in [(a, tb), (b, ta)] {
             if let Some(mut t) = target {
                 // The rumble the game asked of this virtual controller moves to its new hands.
@@ -1428,16 +1613,13 @@ impl Core {
                     p.pad.rumble(0, 0, 0);
                 }
                 t.rumble_to = None;
-                self.targets.insert(slot, t);
+                if let Some(x) = self.slots.get_mut(&slot) {
+                    x.target = Some(t);
+                }
             }
         }
         for s in [a, b] {
-            let player = self.targets.get(&s).and_then(|t| t.player);
-            for d in self.roster.get(s).map(|x| x.devices.clone()).unwrap_or_default() {
-                if let Some(p) = self.phys.get(&d) {
-                    p.pad.set_player(player.map_or(-1, i32::from));
-                }
-            }
+            self.set_slot_player(s, self.target(s).and_then(Target::player).map_or(-1, i32::from));
             self.resend(s);
             self.apply_rumble(s);
         }
@@ -1448,11 +1630,6 @@ impl Core {
             Some(Kind::Slot(s)) => Owner::Slot(s),
             _ => Owner::Device(d),
         }
-    }
-
-    /// The profile in use for the controllers kept under `store`.
-    fn profile_of(&self, store: &str) -> Option<&Profile> {
-        self.profiles.get(store).map(|p| p.for_program(&self.foreground))
     }
 
     /// What games see the controllers kept under `store` as.
@@ -1467,18 +1644,13 @@ impl Core {
     /// virtual controllers are unplugged, and `plug_missing` makes them again as they now should
     /// be. The originals stay hidden meanwhile.
     fn set_output(&mut self, store: &str) {
-        let slots: Vec<SlotId> = self.memo.iter().filter(|(_, m)| m.store == store).map(|(&s, _)| s).collect();
-        for s in slots {
+        for s in self.slots_kept_under(store) {
             self.note(format!("slot {} now as {:?}", s.0, self.output_of(store)));
             self.release_keys(Owner::Slot(s));
-            if let Some(p) = self.targets.get(&s).and_then(|t| t.rumble_to).and_then(|d| self.phys.get(&d)) {
+            if let Some(p) = self.target(s).and_then(|t| t.rumble_to).and_then(|d| self.phys.get(&d)) {
                 p.pad.rumble(0, 0, 0);
             }
-            let model = self.memo.get(&s).cloned();
             self.unplug(s);
-            if let Some(m) = model {
-                self.memo.insert(s, m);
-            }
         }
     }
 
@@ -1486,8 +1658,8 @@ impl Core {
     /// the controller is looked at as often as its driver has something new.
     fn poll_sixaxis(&mut self, now: Instant) {
         for (&id, p) in &self.phys {
-            if p.sixaxis.as_ref().is_some_and(|sx| sx.due(now)) && !self.updated.contains(&id) {
-                self.updated.push(id);
+            if p.motion.sixaxis.as_ref().is_some_and(|sx| sx.due(now)) {
+                mark_updated(&mut self.updated, id);
             }
         }
     }
@@ -1502,11 +1674,11 @@ impl Core {
     fn poll_flydigi(&mut self, now: Instant) {
         let mut found = Vec::new();
         for (&id, p) in &mut self.phys {
-            let Some(r) = p.v1.as_mut() else { continue };
+            let Some(FlydigiPort::V1(r)) = p.flydigi.port.as_mut() else { continue };
             let read = r.read(now);
             r.ask_again(now);
-            if (read.input || read.motion && p.gyro_on) && !self.updated.contains(&id) {
-                self.updated.push(id);
+            if read.input || read.motion && p.motion.gyro_on {
+                mark_updated(&mut self.updated, id);
             }
             if let Some(power) = r.power()
                 && power != p.power
@@ -1514,7 +1686,7 @@ impl Core {
                 p.power = power;
                 self.changed = true;
             }
-            if p.flydigi.is_none()
+            if p.flydigi.kind.is_none()
                 && let Some(i) = r.info
             {
                 found.push((id, i.model, r.receiver));
@@ -1523,22 +1695,17 @@ impl Core {
         for (id, number, receiver) in found {
             let Some(p) = self.phys.get_mut(&id) else { continue };
             let kind = flydigi::Kind::from_model(number);
-            p.flydigi = Some(kind);
-            let m = &mut p.model;
-            if kind == flydigi::Kind::Apex2 {
-                m.family = Family::FlydigiApex2;
-                m.art = extras::art(m.family, m.vendor, m.product);
-                m.extras = flydigi::extras(&m.extras, receiver);
-                m.features.motion = true;
+            p.flydigi.kind = Some(kind);
+            // Only pads with their own report open get here.
+            p.model.apply_flydigi_kind(kind, receiver, true);
+            let name = p.model.name.clone();
+            // The slot shows what the pad turned out to be while it is away too.
+            if let Kind::Slot(s) = p.kind
+                && let Some(x) = self.slots.get_mut(&s)
+            {
+                x.model = p.model.clone();
             }
-            m.features.force_triggers |= kind.force_triggers();
-            if receiver && let Some(n) = kind.name() {
-                m.name = n.to_string();
-            }
-            let name = m.name.clone();
-            if !self.updated.contains(&id) {
-                self.updated.push(id);
-            }
+            mark_updated(&mut self.updated, id);
             self.changed = true;
             self.note(format!("{name}: the Flydigi pad says it is model {number} ({kind:?})"));
         }
@@ -1546,8 +1713,14 @@ impl Core {
 
     /// Listens for game mods' trigger effects while a Flydigi pad that takes them is connected.
     fn poll_mods(&mut self, now: Instant) {
-        let wanted = self.phys.values().any(flydigi_triggers) && !self.flydigi_station && !self.flydigi_app;
-        let heard = self.mods.poll(wanted, &self.foreground, now, || !flydigi::station_running() && !flydigi::app_running());
+        let programs = &self.flydigi_programs;
+        // Not before Flydigi's programs were looked for: the port is theirs while they run.
+        let wanted = self.phys.values().any(flydigi_triggers)
+            && !self.flydigi_station
+            && !self.flydigi_app
+            && programs.app().is_some()
+            && programs.station().is_some();
+        let heard = self.mods.poll(wanted, &self.foreground, now, || programs.station() == Some(false) && programs.app() == Some(false));
         match heard.listening {
             Some(true) => self.note(format!("listening for game mods' trigger effects on port {}", trigger::MOD_PORT)),
             Some(false) => {
@@ -1569,18 +1742,17 @@ impl Core {
         }
     }
 
-    /// Looks every few seconds, while an older Flydigi pad is connected, whether Flydigi's app is
-    /// open: it switches the pad to its 360 mode, so its page says so.
+    /// Has Flydigi's app looked for, while an older Flydigi pad is connected: it switches the pad
+    /// to its 360 mode, so its page says so.
     ///
-    /// And, while a pad whose triggers it drives is connected, whether Flydigi's current app runs,
-    /// which keeps game mods' trigger effects for itself.
-    fn watch_flydigi_app(&mut self, now: Instant) {
-        if now.duration_since(self.flydigi_app_at) < FLYDIGI_APP_EVERY {
-            return;
-        }
-        self.flydigi_app_at = now;
-        if self.phys.values().any(|p| flydigi::app_drives(p.model.vendor)) {
-            let running = flydigi::app_running();
+    /// And, while a pad whose triggers it drives is connected, Flydigi's current app, which keeps
+    /// game mods' trigger effects for itself, and the older one, which would take them too.
+    fn watch_flydigi_app(&mut self) {
+        let drives = self.phys.values().any(|p| flydigi::app_drives(p.model.vendor));
+        let triggers = self.phys.values().any(flydigi_triggers);
+        self.flydigi_programs.watch(drives || triggers, triggers);
+        if drives {
+            let running = self.flydigi_programs.app() == Some(true);
             if running != self.flydigi_app {
                 self.flydigi_app = running;
                 self.changed = true;
@@ -1591,7 +1763,7 @@ impl Core {
             self.flydigi_app = false;
             self.changed = true;
         }
-        let station = self.phys.values().any(flydigi_triggers) && flydigi::station_running();
+        let station = triggers && self.flydigi_programs.station() == Some(true);
         if station != self.flydigi_station {
             self.flydigi_station = station;
             self.note(format!(
@@ -1604,11 +1776,11 @@ impl Core {
     /// Sends the next step of each Flydigi mode switch that is due.
     fn knock_flydigi(&mut self, now: Instant) {
         for p in self.phys.values_mut() {
-            let Some((since, step)) = p.knock else { continue };
+            let Some((since, step)) = p.flydigi.knock else { continue };
             if now < since + flydigi::KNOCK_STEP * step as u32 {
                 continue;
             }
-            p.knock = flydigi::ANDROID_KNOCK.get(step).map(|&(low, high)| {
+            p.flydigi.knock = flydigi::ANDROID_KNOCK.get(step).map(|&(low, high)| {
                 // Long enough that SDL does not stop it between steps.
                 p.pad.rumble(low, high, 1000);
                 (since, step + 1)
@@ -1626,40 +1798,36 @@ impl Core {
                 let p = &self.phys[&id];
                 let ds4 = self.output_of(&p.model.store) == Output::DualShock4;
                 let mapped = matches!(p.kind, Kind::Slot(s) if !self.is_native(s));
-                let lab = self.profile_of(&p.model.store).map(|pr| pr.lab).unwrap_or_default();
+                let profile = p.resolved.profile.as_deref();
+                let lab = profile.map(|pr| pr.lab).unwrap_or_default();
                 let gyro = !matches!(p.kind, Kind::Own | Kind::Pending)
                     && p.model.features.motion
                     && (lab.dsu
                         || (mapped
                             && (ds4
                                 || cfg!(windows) && lab.flick.enabled && lab.flick.gyro_mouse
-                                || self.profile_of(&p.model.store).is_some_and(|pr| pr.gyro.mode != GyroMode::Off))));
+                                || profile.is_some_and(|pr| pr.gyro.mode != GyroMode::Off))));
                 (gyro, gyro && (mapped && ds4 || lab.dsu))
             };
             let p = self.phys.get_mut(&id).unwrap();
-            if (p.gyro_on, p.accel_on) == (gyro, accel) {
+            let m = &mut p.motion;
+            if (m.gyro_on, m.accel_on) == (gyro, accel) {
                 continue;
             }
-            p.gyro_error = if p.model.features.sixaxis {
-                let opened = if gyro && p.sixaxis.is_none() { Sixaxis::open(&p.path).map(|sx| p.sixaxis = Some(sx)) } else { Ok(()) };
+            m.gyro_error = if p.model.features.sixaxis {
+                let opened = if gyro && m.sixaxis.is_none() { Sixaxis::open(&p.path).map(|sx| m.sixaxis = Some(sx)) } else { Ok(()) };
                 if !gyro {
-                    p.sixaxis = None;
+                    m.sixaxis = None;
                 }
                 opened.err()
-            } else if p.model.family == Family::FlydigiApex2 && p.v1.is_some() {
+            } else if p.model.family == Family::FlydigiApex2 && p.flydigi.v1().is_some() {
                 // Its air mouse is always in its report.
                 None
             } else {
                 p.pad.set_sensors(gyro, accel).err()
             };
-            (p.gyro_on, p.accel_on) = (gyro, accel);
-            p.aim.reset();
-            p.aim_out = (0, 0);
-            p.aim_at = None;
-            p.rate = None;
-            p.accel = None;
-            p.tilt = TiltRate::default();
-            p.tilt_at = None;
+            (m.gyro_on, m.accel_on) = (gyro, accel);
+            m.reset();
         }
     }
 
@@ -1670,17 +1838,14 @@ impl Core {
             self.handheld_held = held;
             changed = true;
         }
-        if changed
-            && let Some((&id, _)) = self.phys.iter().find(|(_, p)| p.model.family == Family::Handheld && p.kind == Kind::Native)
-            && !self.updated.contains(&id)
-        {
-            self.updated.push(id);
+        if changed && let Some((&id, _)) = self.phys.iter().find(|(_, p)| p.model.family == Family::Handheld && p.kind == Kind::Native) {
+            mark_updated(&mut self.updated, id);
         }
     }
 
     fn device_for(&self, key: PadKey) -> Option<DeviceId> {
         match key {
-            PadKey::Slot(s) => self.roster.get(SlotId(s)).and_then(|s| s.source),
+            PadKey::Slot(s) => self.roster.source(SlotId(s)),
             PadKey::Device(d) => Some(d),
         }
     }
@@ -1690,11 +1855,7 @@ impl Core {
             match ev {
                 Event::GamepadAdded(id) => self.added(id),
                 Event::GamepadRemoved(id) => self.removed(id, now),
-                Event::GamepadUpdated(id) => {
-                    if !self.updated.contains(&id) {
-                        self.updated.push(id);
-                    }
-                }
+                Event::GamepadUpdated(id) => mark_updated(&mut self.updated, id),
                 Event::Battery(id) => {
                     if let Some(p) = self.phys.get_mut(&id) {
                         p.power = device::power(p.pad.power(), device::is_xinput_path(&p.path));
@@ -1813,7 +1974,7 @@ impl Core {
                 .filter(|(_, p)| (p.model.vendor, p.model.product) == (vendor, product) && !device::is_xinput_path(&p.path));
             let found = devnode::xinput_instances(vendor, product);
             if let (Some((&first_id, first)), None) = (pads.next(), pads.next())
-                && !first.twin
+                && !first.flydigi.twin
                 && found.len() <= 1
             {
                 identity = first.identity.clone();
@@ -1824,7 +1985,7 @@ impl Core {
         let mut name = pad.name();
         // Looked up each time: a second device with the same ids may have come since, and then the
         // name could be either's.
-        if device::is_xinput_path(&path)
+        if xinput
             && name.starts_with("XInput ")
             && let Some(n) = devnode::usb_product_name(vendor, product)
         {
@@ -1841,7 +2002,7 @@ impl Core {
         }
         let mut family = extras::family(vendor, product, pad.pad_type());
         // On a handheld PC, its XInput pad is the built-in controller, whatever id it gives.
-        let built_in = self.handheld.filter(|_| device::is_xinput_path(&path) && !devnode::is_virtual(&path));
+        let built_in = self.handheld.filter(|_| xinput && !devnode::is_virtual(&path));
         if let Some(m) = built_in {
             family = Family::Handheld;
             if models::is_generic_name(&name) || name.starts_with("Xbox 360") {
@@ -1852,31 +2013,34 @@ impl Core {
         // leaves out. A model SDL does not know is learnt from the pad's answer (`poll_flydigi`).
         let fd_type = pad.flydigi_type();
         let fd_kind = fd_type.map(flydigi::Kind::from_sdl).filter(|&k| k != flydigi::Kind::Other);
-        let (mut v1, mut v2) = (None, None);
-        if vendor == flydigi::VENDOR && fd_type.is_some() {
-            v1 = V1Reader::open(&path);
-            if v1.is_none() {
+        let port = if vendor == flydigi::VENDOR && fd_type.is_some() {
+            let port = V1Reader::open(&path).map(FlydigiPort::V1);
+            if port.is_none() {
                 self.note(format!("could not open the Flydigi pad's own report: {}", crate::sdl::error()));
             }
+            port
         } else if (vendor, product) == (flydigi::VENDOR, flydigi::RECEIVER) {
-            v1 = V1Reader::on_receiver(&path, Instant::now());
-            if v1.is_none() {
+            let port = V1Reader::on_receiver(&path, Instant::now()).map(FlydigiPort::V1);
+            if port.is_none() {
                 self.note(format!("could not open the Flydigi receiver's own report: {}", crate::sdl::error()));
             }
+            port
         } else if fd_kind == Some(flydigi::Kind::Apex5) {
-            v2 = flydigi::Port::open(&path);
-            if v2.is_none() {
+            let port = flydigi::Port::open(&path).map(FlydigiPort::V2);
+            if port.is_none() {
                 self.note(format!("could not open the Flydigi Apex 5 for its triggers: {}", crate::sdl::error()));
             }
-        }
-        let apex2 = fd_kind == Some(flydigi::Kind::Apex2);
-        if apex2 {
+            port
+        } else {
+            None
+        };
+        // Before the hint and the drawing are worked out from it.
+        if fd_kind == Some(flydigi::Kind::Apex2) {
             family = Family::FlydigiApex2;
         }
         let mut features = pad.features();
-        features.force_triggers = matches!(family, Family::DualSense | Family::DualSenseEdge)
-            || fd_kind.is_some_and(|k| k.force_triggers()) && (v1.is_some() || v2.is_some());
-        let mut hint = extras::hint(vendor, product, family).or_else(|| extras::name_hint(&name, device::is_xinput_path(&path)));
+        features.force_triggers = family.is_dualsense();
+        let mut hint = extras::hint(vendor, product, family).or_else(|| extras::name_hint(&name, xinput));
         // A newer Flydigi that SDL reads with its own driver was let in by Flydigi's app already.
         if hint == Some(Hint::FlydigiThirdParty) && fd_type.is_some() {
             hint = None;
@@ -1912,45 +2076,26 @@ impl Core {
             model.art = first.model.art;
             model.hint = first.model.hint;
         }
-        if apex2 && v1.is_some() {
-            model.extras = flydigi::extras(&model.extras, false);
-            model.features.motion = true;
+        if let Some(kind) = fd_kind {
+            model.apply_flydigi_kind(kind, false, port.is_some());
         }
         let mut p = Phys {
             tools: Tools::new(Instant::now()),
+            resolved: Resolved::of(self.profiles.get(&model.store), &self.foreground),
             model,
             link,
             identity,
             instances,
-            power: device::power(pad.power(), device::is_xinput_path(&path)),
+            power: device::power(pad.power(), xinput),
             path,
             kind: Kind::Pending,
             state: PadState::default(),
             led: None,
             ds4_light: None,
-            gyro_on: false,
-            gyro_toggled: false,
-            aim: GyroAim::default(),
-            aim_out: (0, 0),
-            aim_at: None,
-            rate: None,
-            gyro_error: None,
+            motion: MotionState::default(),
             raw: RawInput::default(),
             repeat: None,
-            rate_shown: None,
-            accel_on: false,
-            accel: None,
-            sixaxis: None,
-            tilt: TiltRate::default(),
-            tilt_at: None,
-            v1,
-            v2,
-            flydigi: fd_kind,
-            flydigi_sent: TriggersTold::default(),
-            twin: twin_of.is_some(),
-            takes_report: true,
-            sdl_state: PadState::default(),
-            knock: None,
+            flydigi: FlydigiLink { port, kind: fd_kind, twin: twin_of.is_some(), takes_report: true, ..FlydigiLink::default() },
             woke: starts_awake(family),
             pad,
         };
@@ -1960,7 +2105,7 @@ impl Core {
         let xbox = matches!(p.pad.pad_type(), device::PadType::Xbox360 | device::PadType::XboxOne);
         p.kind = if devnode::is_virtual(&p.path) {
             Kind::Own
-        } else if xinput && !p.twin {
+        } else if xinput && !p.flydigi.twin {
             self.classify_xinput(&p.path).unwrap_or(Kind::Pending)
         } else if !VIRTUAL_PADS || devnode::is_native(&p.path, xbox) {
             Kind::Native
@@ -1980,11 +2125,16 @@ impl Core {
             kind
         ));
         if let Kind::Slot(s) = kind {
-            self.memo.insert(s, p.model.clone());
+            match self.slots.get_mut(&s) {
+                Some(x) => x.model = p.model.clone(),
+                None => {
+                    self.slots.insert(s, SlotState { model: p.model.clone(), target: None, failed_at: None });
+                }
+            }
         }
         self.phys.insert(id, p);
         if let Some(first) = twin_of.and_then(|f| self.phys.get_mut(&f)) {
-            first.twin = true;
+            first.flydigi.twin = true;
         }
         if let Kind::Slot(s) = kind {
             if self.is_native(s) {
@@ -1993,7 +2143,7 @@ impl Core {
                 self.phys[&id].pad.set_player(-1);
             } else {
                 self.hide(id);
-                if let Some(player) = self.targets.get(&s).and_then(|t| t.player) {
+                if let Some(player) = self.target(s).and_then(Target::player) {
                     self.phys[&id].pad.set_player(player as i32);
                 }
                 self.resend(s);
@@ -2017,7 +2167,7 @@ impl Core {
             let early = self.phys.iter().find(|(_, q)| {
                 (q.model.vendor, q.model.product) == (vendor, product)
                     && device::is_xinput_path(&q.path)
-                    && (matches!(q.kind, Kind::Native | Kind::Pending) || matches!(q.kind, Kind::Slot(_)) && !q.twin)
+                    && (matches!(q.kind, Kind::Native | Kind::Pending) || matches!(q.kind, Kind::Slot(_)) && !q.flydigi.twin)
             });
             if let Some((&d, _)) = early {
                 self.removed(d, Instant::now());
@@ -2055,18 +2205,19 @@ impl Core {
     /// taken over when its virtual controller is what the newcomer's profile asks for.
     fn hand_over(&mut self, identity: &Identity, model: &Model) {
         let fits = |c: &Core, s: SlotId| {
-            c.memo.get(&s).is_some_and(|m| {
-                native(&c.profiles, &m.store, m.form) == native(&c.profiles, &model.store, model.form)
-                    && c.output_of(&m.store) == c.output_of(&model.store)
+            c.slots.get(&s).is_some_and(|x| {
+                x.native(&c.profiles) == native(&c.profiles, &model.store, model.form)
+                    && c.output_of(&x.model.store) == c.output_of(&model.store)
             })
         };
         let away = |c: &Core, test: &dyn Fn(&Core, SlotId) -> bool| -> Vec<SlotId> {
             c.roster.slots().iter().filter(|s| s.devices.is_empty() && test(c, s.id)).map(|s| s.id).collect()
         };
         let slots: Vec<SlotId> = match (identity, model.half.as_deref()) {
-            (Identity::Pair(l, r), _) => {
-                [l, r].into_iter().flat_map(|h| away(self, &|c, s| c.memo.get(&s).is_some_and(|m| m.half.as_ref() == Some(h)))).collect()
-            }
+            (Identity::Pair(l, r), _) => [l, r]
+                .into_iter()
+                .flat_map(|h| away(self, &|c, s| c.slots.get(&s).is_some_and(|x| x.model.half.as_ref() == Some(h))))
+                .collect(),
             (_, Some(h)) => away(self, &|c, s| c.roster.get(s).is_some_and(|x| matches!(&x.identity, Identity::Pair(l, _) if l == h))),
             _ => Vec::new(),
         };
@@ -2076,8 +2227,7 @@ impl Core {
                 kept = true;
                 self.note(format!("slot {} handed over to \"{}\"", s.0, model.name));
             } else {
-                self.roster.remove(s);
-                self.unplug(s);
+                self.forget(s);
             }
         }
     }
@@ -2095,10 +2245,10 @@ impl Core {
     /// ours has no slot yet, the answer has to wait.
     fn classify_xinput(&self, path: &str) -> Option<Kind> {
         let Some(slot) = device::xinput_slot(path) else { return Some(Kind::Native) };
-        if self.targets.values().any(|t| t.player == Some(slot)) {
+        if self.targets().any(|(_, t)| t.player() == Some(slot)) {
             return Some(Kind::Own);
         }
-        if self.targets.values().any(|t| t.player.is_none() && t.search.is_some()) {
+        if self.targets().any(|(_, t)| matches!(t.search, Search::Looking { .. })) {
             return None;
         }
         Some(Kind::Native)
@@ -2128,11 +2278,11 @@ impl Core {
         if let Kind::Slot(s) = p.kind {
             self.roster.detach(id, now);
             // A twin left alone is a controller like any other, and can take a twin again.
-            if p.twin
+            if p.flydigi.twin
                 && let Some(&[other]) = self.roster.get(s).map(|slot| slot.devices.as_slice())
                 && let Some(o) = self.phys.get_mut(&other)
             {
-                o.twin = false;
+                o.flydigi.twin = false;
             }
             let empty = self.roster.get(s).is_some_and(|slot| slot.devices.is_empty());
             let turned_off = self.turning_off.iter().any(|&(x, at)| x == id && now.duration_since(at) < TURN_OFF_WAIT);
@@ -2140,8 +2290,7 @@ impl Core {
             if empty && (turned_off || self.is_native(s)) {
                 // Turned off on purpose, or kept native with no virtual controller to keep: no
                 // point waiting for it to come back.
-                self.roster.remove(s);
-                self.unplug(s);
+                self.forget(s);
             } else {
                 // Another connection of the same controller takes over, rumble included, or the
                 // game sees it at rest.
@@ -2151,7 +2300,7 @@ impl Core {
         }
         // The keys stay down for the buttons the controller's other connection still holds.
         let other = match p.kind {
-            Kind::Slot(s) if !self.is_native(s) => self.roster.get(s).and_then(|x| x.source),
+            Kind::Slot(s) if !self.is_native(s) => self.roster.source(s),
             _ => None,
         };
         match other.and_then(|d| self.phys.get(&d).map(|q| (d, q.state.buttons))) {
@@ -2169,7 +2318,7 @@ impl Core {
         // Only a controller games can see as an Xbox controller is hidden; hiding one whose
         // virtual controller does not exist would take it away from games altogether.
         let Kind::Slot(s) = p.kind else { return };
-        if !self.targets.contains_key(&s) || self.is_native(s) {
+        if self.target(s).is_none() || self.is_native(s) {
             return;
         }
         if !p.instances.is_empty() {
@@ -2193,20 +2342,19 @@ impl Core {
     /// Sends a slot's current state: after its source changed or sent input, or to a new
     /// virtual controller.
     fn resend(&mut self, s: SlotId) {
-        let source = self.roster.get(s).and_then(|slot| slot.source);
+        let source = self.roster.source(s);
         let report = source.map(|d| self.report_of(d)).unwrap_or_default();
-        let Some(t) = self.targets.get_mut(&s) else { return };
+        let Some(t) = self.slots.get_mut(&s).and_then(|x| x.target.as_mut()) else { return };
         t.want = match t.output {
             Output::Xbox360 => Report::Xusb(report),
             Output::DualShock4 => {
                 let p = source.and_then(|d| self.phys.get(&d));
-                let profile = p.and_then(|p| self.profiles.get(&p.model.store)).map(|x| x.for_program(&self.foreground));
-                let touchpad = p.is_some_and(|p| match profile {
+                let touchpad = p.is_some_and(|p| match p.resolved.profile.as_deref() {
                     Some(pr) => binding::touchpad_click(&pr.bindings, p.tools.runtime.output.buttons),
                     None => p.tools.runtime.output.pressed(mapping::button::TOUCHPAD),
                 });
                 let battery = ds4::battery(p.map_or(Power::Unknown, |p| p.power));
-                Report::Ds4(ds4::from_xusb(&report, touchpad, battery, p.map_or(Motion::REST, Phys::motion)))
+                Report::Ds4(ds4::from_xusb(&report, touchpad, battery, p.map_or(Motion::REST, |p| p.motion.reading())))
             }
         };
         self.send(s);
@@ -2216,7 +2364,7 @@ impl Core {
     /// that does something else is taken out first, so the d-pad a stick makes stays.
     fn report_of(&self, dev: DeviceId) -> XusbReport {
         let Some(p) = self.phys.get(&dev) else { return XusbReport::default() };
-        let profile = self.profile_of(&p.model.store);
+        let profile = p.resolved.profile.as_deref();
         let mut state = p.tools.runtime.output;
         if let Some(pr) = profile {
             binding::take_out(&pr.bindings, &mut state);
@@ -2235,9 +2383,10 @@ impl Core {
         }
         let mut r = mapping::to_xusb(&state);
         // The gyro adds to the right stick, so the stick still turns and the gyro fine-tunes.
-        if p.aim_out != (0, 0) && !profile.is_some_and(|pr| cfg!(windows) && pr.lab.flick.enabled) {
-            r.thumb_rx = (i32::from(r.thumb_rx) + i32::from(p.aim_out.0)).clamp(-32768, 32767) as i16;
-            r.thumb_ry = (i32::from(r.thumb_ry) + i32::from(p.aim_out.1)).clamp(-32768, 32767) as i16;
+        let aim = p.motion.aim_out;
+        if aim != (0, 0) && !profile.is_some_and(|pr| cfg!(windows) && pr.lab.flick.enabled) {
+            r.thumb_rx = (i32::from(r.thumb_rx) + i32::from(aim.0)).clamp(-32768, 32767) as i16;
+            r.thumb_ry = (i32::from(r.thumb_ry) + i32::from(aim.1)).clamp(-32768, 32767) as i16;
         }
         if let Some(pr) = profile {
             binding::overlay(&pr.bindings, &p.tools.runtime.output, &mut r);
@@ -2256,17 +2405,9 @@ impl Core {
     /// Sends again, as they go down and up, the Xbox buttons held buttons repeat: input alone
     /// would send them only when the controller changes.
     fn repeat_buttons(&mut self, now: Instant) {
-        let repeating: Vec<(DeviceId, bool)> = self
-            .phys
-            .iter()
-            .map(|(&id, p)| {
-                let held = p.tools.runtime.output.buttons;
-                (id, self.profile_of(&p.model.store).is_some_and(|pr| !binding::repeating(&pr.bindings, held).is_empty()))
-            })
-            .collect();
         let mut due = Vec::new();
-        for (id, on) in repeating {
-            let Some(p) = self.phys.get_mut(&id) else { continue };
+        for (&id, p) in self.phys.iter_mut() {
+            let on = p.tools.runtime.output.buttons & p.resolved.repeats != 0;
             let changed = match (on, p.repeat) {
                 (false, None) => false,
                 (false, Some(_)) => {
@@ -2286,7 +2427,7 @@ impl Core {
             };
             if changed
                 && let Kind::Slot(s) = p.kind
-                && self.roster.get(s).and_then(|slot| slot.source) == Some(id)
+                && self.roster.source(s) == Some(id)
                 && !due.contains(&s)
             {
                 due.push(s);
@@ -2311,8 +2452,7 @@ impl Core {
                 self.macro_held.insert(dev, held);
             }
             // Only the connection games are shown counts, as with the controller's own buttons.
-            if let Some(Kind::Slot(s)) = self.phys.get(&dev).map(|p| p.kind)
-                && self.roster.get(s).and_then(|slot| slot.source) == Some(dev)
+            if let Some(s) = self.slot_driven_by(dev)
                 && !moved.contains(&s)
             {
                 moved.push(s);
@@ -2329,8 +2469,7 @@ impl Core {
     /// the macros of the buttons just pressed. Held keys follow the buttons' state rather than
     /// their release, which can come from another connection of the controller than the press.
     fn type_keys(&mut self, s: Owner, dev: DeviceId, before: u64, after: u64) {
-        let program = self.foreground.as_str();
-        let bindings = self.phys.get(&dev).and_then(|p| self.profiles.get(&p.model.store)).map(|p| &p.for_program(program).bindings);
+        let bindings = self.phys.get(&dev).and_then(|p| p.resolved.profile.as_deref()).map(|p| &p.bindings);
         let mut i = 0;
         while i < self.held.len() {
             let (owner, button, chord) = self.held[i];
@@ -2369,18 +2508,18 @@ impl Core {
         self.lights_at = now;
         // Half a second on, half off.
         let blink_off = now.duration_since(self.started).as_millis() % 1000 >= 500;
+        let default = Profile::default();
+        let slot_native = |s: SlotId| self.slots.get(&s).is_some_and(|x| x.native(&self.profiles));
+        let target = |s: SlotId| self.slots.get(&s).and_then(|x| x.target.as_ref());
         for (&id, p) in self.phys.iter_mut() {
             // Where controllers stay as they are, their lights are still OpenController's to set.
             let player = match p.kind {
-                Kind::Slot(_)
-                    if native(&self.profiles, &p.model.store, p.model.form)
-                        && !self.profiles.get(&p.model.store).is_some_and(|x| x.native_light) =>
-                {
+                Kind::Slot(s) if slot_native(s) && !self.profiles.get(&p.model.store).is_some_and(|x| x.native_light) => {
                     p.led = None;
                     p.ds4_light = None;
                     continue;
                 }
-                Kind::Slot(s) => self.targets.get(&s).and_then(|t| t.player),
+                Kind::Slot(s) => target(s).and_then(Target::player),
                 Kind::Native if !VIRTUAL_PADS => None,
                 _ => continue,
             };
@@ -2391,8 +2530,7 @@ impl Core {
                 Power::Battery(l) | Power::Charging(l) => l,
                 _ => None,
             };
-            let default = Profile::default();
-            let pr = self.profiles.get(&p.model.store).map(|x| x.for_program(&self.foreground)).unwrap_or(&default);
+            let pr = p.resolved.profile.as_deref().unwrap_or(&default);
             let low = matches!(p.power, Power::Battery(Some(l)) if l <= LOW_BATTERY);
             let color = if pr.low_battery_flash && low && blink_off {
                 [0, 0, 0]
@@ -2402,7 +2540,7 @@ impl Core {
                     base
                 } else {
                     let rumble = match p.kind {
-                        Kind::Slot(s) => self.targets.get(&s).map_or(0, |t| t.rumble.0.max(t.rumble.1)),
+                        Kind::Slot(s) => target(s).map_or(0, |t| t.rumble.0.max(t.rumble.1)),
                         _ => 0,
                     };
                     crate::lab::dynamic_color(
@@ -2425,13 +2563,13 @@ impl Core {
             // rumble stopped, and never during a rumble of OpenController's own.
             if p.model.family == Family::DualShock4
                 && let Kind::Slot(s) = p.kind
-                && !native(&self.profiles, &p.model.store, p.model.form)
+                && !slot_native(s)
                 && p.ds4_light.is_none_or(|(c, at)| c != color && now.duration_since(at) >= DS4_LIGHT_GAP)
-                && p.knock.is_none()
+                && p.flydigi.knock.is_none()
                 && !self.identify.iter().any(|&(d, _)| d == id)
             {
                 // The slot's rumble is this controller's only while it is the one rumbling.
-                let (low, high) = self.targets.get(&s).filter(|t| t.rumble_to == Some(id)).map_or((0, 0), |t| t.rumble);
+                let (low, high) = target(s).filter(|t| t.rumble_to == Some(id)).map_or((0, 0), |t| t.rumble);
                 p.pad.set_ds4_light(color, mapping::motor(low), mapping::motor(high));
                 p.ds4_light = Some((color, now));
             }
@@ -2451,7 +2589,7 @@ impl Core {
     /// for, its input otherwise. A refused report is sent again after a pause, not on every
     /// pass, and refusals that show the bus has gone are noted for `housekeeping`.
     fn send(&mut self, s: SlotId) {
-        let (Some(bus), Some(t)) = (self.bus.as_ref(), self.targets.get_mut(&s)) else { return };
+        let (Some(bus), Some(t)) = (self.bus.as_ref(), self.slots.get_mut(&s).and_then(|x| x.target.as_mut())) else { return };
         let report = t.showing();
         if t.last == Some(report) {
             return;
@@ -2486,11 +2624,11 @@ impl Core {
             if p.kind == Kind::Own {
                 continue;
             }
-            p.takes_report = !p.twin || driving;
+            p.flydigi.takes_report = !p.flydigi.twin || driving;
             let before = p.state;
-            let sdl_before = p.sdl_state;
-            let aim_before = p.aim_out;
-            let (rate_before, accel_before) = (p.rate, p.accel);
+            let sdl_before = p.flydigi.sdl_state;
+            let aim_before = p.motion.aim_out;
+            let (rate_before, accel_before) = (p.motion.rate, p.motion.accel);
             p.read_pad(now);
             if !p.woke && mapping::significant(&PadState::default(), &p.state) {
                 p.woke = true;
@@ -2499,40 +2637,39 @@ impl Core {
             if p.model.family == Family::Handheld && p.kind == Kind::Native {
                 p.state.buttons |= self.handheld_held;
             }
-            if p.gyro_on {
-                let gyro = self.profiles.get(&p.model.store).map(|x| x.for_program(&self.foreground).gyro).unwrap_or_default();
-                let active = motion::gyro_active(&gyro, &p.state, &before, &mut p.gyro_toggled);
+            if p.motion.gyro_on {
+                let gyro = p.resolved.profile.as_ref().map(|x| x.gyro).unwrap_or_default();
+                let active = motion::gyro_active(&gyro, &p.state, &before, &mut p.motion.gyro_toggled);
                 p.read_motion(now, gyro.tilt);
-                match (active, p.rate) {
+                let m = &mut p.motion;
+                match (active, m.rate) {
                     (true, Some(rate)) => {
-                        let dt = p.aim_at.map_or(0.004, |t| now.duration_since(t).as_secs_f32());
-                        p.aim_out = p.aim.update(rate, dt, gyro, motion::aiming(&p.state));
-                        p.aim_at = Some(now);
+                        let dt = m.aim_at.map_or(0.004, |t| now.duration_since(t).as_secs_f32());
+                        m.aim_out = m.aim.update(rate, dt, gyro, motion::aiming(&p.state));
+                        m.aim_at = Some(now);
                     }
-                    _ => {
-                        p.aim.reset();
-                        p.aim_out = (0, 0);
-                        p.aim_at = None;
-                    }
+                    _ => m.stop_aim(),
                 }
             }
-            let moved = p.rate != rate_before || p.accel != accel_before;
+            let m = &mut p.motion;
+            let moved = m.rate != rate_before || m.accel != accel_before;
             // The window shows the gyro's reading too, but not its noise at rest: that alone would
             // send it every reading.
-            let shown = gyro_moved(p.rate_shown, p.rate);
+            let shown = gyro_moved(m.rate_shown, m.rate);
             if shown {
-                p.rate_shown = p.rate;
+                m.rate_shown = m.rate;
             }
-            self.input_changed |= shown || p.state != before || p.aim_out != aim_before;
+            let aim_moved = m.aim_out != aim_before;
+            self.input_changed |= shown || p.state != before || aim_moved;
             // A DualShock 4 carries the motion to games, so it is sent on as it changes.
-            let carries_motion = matches!(p.kind, Kind::Slot(s) if self.targets.get(&s).is_some_and(|t| t.output == Output::DualShock4));
-            if p.state == before && p.aim_out == aim_before && !(moved && carries_motion) {
+            let carries_motion = matches!(p.kind, Kind::Slot(s) if self.slots.get(&s).and_then(|x| x.target.as_ref()).is_some_and(|t| t.output == Output::DualShock4));
+            if p.state == before && !aim_moved && !(moved && carries_motion) {
                 continue;
             }
             let (kind, state) = (p.kind, p.state);
             // A receiver's twins both get the pad's own report, and the one not driving drops it:
             // only what SDL read of each may move the slot.
-            let (from, to) = if p.twin { (sdl_before, p.sdl_state) } else { (before, state) };
+            let (from, to) = if p.flydigi.twin { (sdl_before, p.flydigi.sdl_state) } else { (before, state) };
             // Any button can type keys, not only the extra ones.
             if let Kind::Slot(s) = kind {
                 // Stick noise on the idle connection of a controller connected twice must not
@@ -2541,7 +2678,7 @@ impl Core {
                     self.changed = true;
                     self.move_rumble(s);
                 }
-                if self.roster.get(s).and_then(|x| x.source) == Some(id) && !self.is_native(s) {
+                if self.roster.source(s) == Some(id) && !self.is_native(s) {
                     self.resend_due.push(s);
                 }
             }
@@ -2569,17 +2706,19 @@ impl Core {
         ids.extend(self.phys.keys().copied());
         let mut dsu_frames = Vec::new();
         for &id in &ids {
-            let (owned, mapped) = match self.phys[&id].kind {
-                Kind::Slot(s) => (self.roster.get(s).and_then(|slot| slot.source) == Some(id), !self.is_native(s)),
+            let kind = self.phys[&id].kind;
+            let source = match kind {
+                Kind::Slot(s) => self.roster.source(s),
+                _ => None,
+            };
+            let (owned, mapped) = match kind {
+                Kind::Slot(s) => (source == Some(id), !self.is_native(s)),
                 Kind::Native => (true, false),
                 _ => (false, false),
             };
             // Another device drives this one's slot: for a receiver's twin, the other listing.
-            let other_drives = match self.phys[&id].kind {
-                Kind::Slot(s) => self.roster.get(s).and_then(|slot| slot.source).is_some_and(|src| src != id),
-                _ => false,
-            };
-            let cfg = self.profile_of(&self.phys[&id].model.store).map(|p| p.lab).unwrap_or_default();
+            let other_drives = source.is_some_and(|src| src != id);
+            let cfg = self.phys[&id].resolved.profile.as_ref().map(|p| p.lab).unwrap_or_default();
             // A game mod's effects, over the Lab's, for a controller that plays.
             let from_mods = if owned { self.mods.effects(&self.foreground) } else { [None; 2] };
             let p = self.phys.get_mut(&id).unwrap();
@@ -2591,7 +2730,7 @@ impl Core {
                     p.tools.runtime = Default::default();
                     before = PadState { buttons: p.tools.seen, ..p.state };
                 }
-                let mouse = p.tools.runtime.update(p.state, cfg, mapped, p.rate, now);
+                let mouse = p.tools.runtime.update(p.state, cfg, mapped, p.motion.rate, now);
                 p.tools.runtime.active = true;
                 let mouse_on = cfg!(windows) && (cfg.touch.mode != crate::lab::TouchMode::Off || mapped && cfg.flick.enabled);
                 if mouse_on || p.tools.mouse_on {
@@ -2601,7 +2740,7 @@ impl Core {
                 if p.state.buttons != 0
                     || p.state.touches.iter().any(|t| t.down)
                     || p.state.axes.iter().any(|v| i32::from(*v).abs() > 6000)
-                    || p.rate.is_some_and(|rate| rate.iter().any(|v| v.abs() > 0.01))
+                    || p.motion.rate.is_some_and(|rate| rate.iter().any(|v| v.abs() > 0.01))
                 {
                     p.tools.activity = now;
                 }
@@ -2615,7 +2754,7 @@ impl Core {
             }
             let (effects, expired) = p.tools.wanted(cfg, owned, now);
             self.changed |= expired;
-            if matches!(p.model.family, Family::DualSense | Family::DualSenseEdge) {
+            if p.model.family.is_dualsense() {
                 let active = effects.iter().any(|e| e.mode != crate::lab::EffectMode::Off && e.strength > 0);
                 let due = match p.tools.last_effect {
                     None => active || p.tools.trial.is_some(),
@@ -2629,28 +2768,28 @@ impl Core {
                     p.tools.error = error;
                     p.tools.last_effect = Some((effects, now));
                 }
-            } else if flydigi_triggers(p) && p.twin && other_drives {
+            } else if flydigi_triggers(p) && p.flydigi.twin && other_drives {
                 // The other listing of the receiver drives the pad's triggers; this one must not
                 // turn them off. Told afresh should it take the slot.
-                p.flydigi_sent = TriggersTold::default();
+                p.flydigi.sent = TriggersTold::default();
             } else if flydigi_triggers(p) {
                 let lab = effects.map(trigger::Command::from_effect);
                 let wanted = [0, 1].map(|i| from_mods[i].unwrap_or(lab[i]));
-                if let Some((side, c)) = p.flydigi_sent.next(wanted, now) {
+                if let Some((side, c)) = p.flydigi.sent.next(wanted, now) {
                     let took = send_flydigi_trigger(p, side, c);
                     if took {
-                        p.flydigi_sent.sent(side, c, now);
+                        p.flydigi.sent.sent(side, c, now);
                     } else {
-                        p.flydigi_sent.failed(side, now);
+                        p.flydigi.sent.failed(side, now);
                     }
                     let error = (!took).then(|| "The controller did not take the trigger effect.".to_string());
                     self.changed |= error != p.tools.error;
                     p.tools.error = error;
                 }
             }
-            if owned && cfg.dsu && p.rate.is_some() && p.accel.is_some() {
-                if p.accel != p.tools.motion_accel {
-                    p.tools.motion_accel = p.accel;
+            if owned && cfg.dsu && p.motion.rate.is_some() && p.motion.accel.is_some() {
+                if p.motion.accel != p.tools.motion_accel {
+                    p.tools.motion_accel = p.motion.accel;
                     p.tools.motion_us = now.duration_since(self.started).as_micros() as u64;
                 }
                 for i in 0..2 {
@@ -2686,7 +2825,7 @@ impl Core {
                     source_key,
                     crate::dsu::Frame {
                         state: p.state,
-                        motion: p.motion(),
+                        motion: p.motion.reading(),
                         connection: if p.link == Link::Bluetooth { 2 } else { 1 },
                         battery,
                         mac,
@@ -2697,13 +2836,8 @@ impl Core {
             }
             p.tools.seen = p.state.buttons;
             let after = p.tools.runtime.output;
-            let kind = p.kind;
-            let mic_press = owned
-                && crate::microphone::pressed(before.buttons, after.buttons)
-                && matches!(p.model.family, Family::DualSense | Family::DualSenseEdge)
-                && self.profiles.get(&p.model.store).is_some_and(|x| {
-                    x.mic_control && !x.for_program(&self.foreground).bindings.contains_key(&(crate::mapping::button::MISC1 as u8))
-                });
+            let mic_press =
+                owned && crate::microphone::pressed(before.buttons, after.buttons) && p.model.family.is_dualsense() && p.resolved.mic;
             if mic_press {
                 self.microphone.toggle();
             }
@@ -2724,7 +2858,7 @@ impl Core {
             }
         }
         self.tool_ids = ids;
-        let dsu_enabled = self.profiles.values().any(|p| p.for_program(&self.foreground).lab.dsu);
+        let dsu_enabled = self.dsu_enabled;
         // Off, the server is told once and then left asleep.
         if (dsu_enabled || self.dsu_on) && now.duration_since(self.dsu_at) >= Duration::from_millis(8) {
             self.dsu_at = now;
@@ -2754,7 +2888,8 @@ impl Core {
 
     fn feedback(&mut self, now: Instant) {
         while let Ok(fb) = self.feedback_rx.try_recv() {
-            let Some((&s, t)) = self.targets.iter_mut().find(|(_, t)| t.serial == fb.serial) else { continue };
+            let found = self.slots.iter_mut().find_map(|(&s, x)| Some((s, x.target.as_mut().filter(|t| t.serial == fb.serial)?)));
+            let Some((s, t)) = found else { continue };
             let rumble = (fb.large_motor, fb.small_motor);
             if rumble == t.rumble {
                 continue;
@@ -2764,13 +2899,12 @@ impl Core {
             self.apply_rumble(s);
         }
         let stale: Vec<SlotId> = self
-            .targets
-            .iter()
+            .targets()
             .filter(|(_, t)| t.rumble != (0, 0) && now.duration_since(t.rumble_sent) >= RUMBLE_RENEW)
-            .map(|(&s, _)| s)
+            .map(|(s, _)| s)
             .collect();
         for s in stale {
-            if let Some(t) = self.targets.get_mut(&s) {
+            if let Some(t) = self.slots.get_mut(&s).and_then(|x| x.target.as_mut()) {
                 t.rumble_sent = now;
             }
             self.apply_rumble(s);
@@ -2778,8 +2912,8 @@ impl Core {
     }
 
     fn apply_rumble(&mut self, s: SlotId) {
-        let source = self.roster.get(s).and_then(|x| x.source);
-        let Some(t) = self.targets.get_mut(&s) else { return };
+        let source = self.roster.source(s);
+        let Some(t) = self.slots.get_mut(&s).and_then(|x| x.target.as_mut()) else { return };
         if let Some(p) = source.and_then(|d| self.phys.get(&d)) {
             p.pad.rumble(mapping::motor(t.rumble.0), mapping::motor(t.rumble.1), RUMBLE_MS);
             t.rumble_to = source;
@@ -2788,8 +2922,8 @@ impl Core {
 
     /// The source of a slot changed: the rumble follows it.
     fn move_rumble(&mut self, s: SlotId) {
-        let source = self.roster.get(s).and_then(|x| x.source);
-        let Some(t) = self.targets.get(&s) else { return };
+        let source = self.roster.source(s);
+        let Some(t) = self.target(s) else { return };
         if t.rumble_to != source
             && let Some(p) = t.rumble_to.and_then(|d| self.phys.get(&d))
         {
@@ -2826,10 +2960,10 @@ impl Core {
         }
         self.follow_hider();
         self.plug_missing(now);
-        self.watch_flydigi_app(now);
+        self.watch_flydigi_app();
         self.find_player_slots(now);
         self.update_lights(now);
-        let unsent: Vec<SlotId> = self.targets.iter().filter(|(_, t)| t.last != Some(t.showing())).map(|(&s, _)| s).collect();
+        let unsent: Vec<SlotId> = self.targets().filter(|(_, t)| t.last != Some(t.showing())).map(|(s, _)| s).collect();
         for s in unsent {
             self.send(s);
         }
@@ -2841,7 +2975,7 @@ impl Core {
             }
         }
         for s in self.roster.expire(now) {
-            self.unplug(s);
+            self.forget(s);
             self.changed = true;
         }
         let (done, waiting): (Vec<_>, Vec<_>) = self.identify.drain(..).partition(|(_, until)| now >= *until);
@@ -2862,11 +2996,11 @@ impl Core {
             .roster
             .slots()
             .iter()
-            .filter(|s| s.lost_since.is_none() && !self.targets.contains_key(&s.id) && !plugger.is_pending(s.id))
-            .filter(|s| self.failed.get(&s.id).is_none_or(|&t| now.duration_since(t) >= RETRY))
+            .filter(|s| s.lost_since.is_none() && self.target(s.id).is_none() && !plugger.is_pending(s.id))
+            .filter(|s| self.slots.get(&s.id).and_then(|x| x.failed_at).is_none_or(|t| now.duration_since(t) >= RETRY))
             .filter(|s| !self.is_native(s.id))
             .filter(|s| s.devices.iter().any(|d| self.phys.get(d).is_some_and(|p| p.woke)))
-            .map(|s| (s.id, self.memo.get(&s.id).map_or(Output::Xbox360, |m| self.output_of(&m.store))))
+            .map(|s| (s.id, self.output_of_slot(s.id)))
             .collect();
         let Some(plugger) = self.plugger.as_mut() else { return };
         for (s, output) in wanting {
@@ -2880,14 +3014,12 @@ impl Core {
                     if self.bus_driver == VirtualDriver::Viiper {
                         viiper_failed = Some(e.clone());
                     }
-                    self.failed.insert(s, now);
+                    if let Some(x) = self.slots.get_mut(&s) {
+                        x.failed_at = Some(now);
+                    }
                     self.bus_error = Some(Driver::Failed(e));
                     // Hidden by an earlier run of this slot: games must at least see the original.
-                    let ids: Vec<String> = self
-                        .roster
-                        .get(s)
-                        .map(|x| x.devices.iter().filter_map(|d| self.phys.get(d)).flat_map(|p| p.instances.iter().cloned()).collect())
-                        .unwrap_or_default();
+                    let ids = self.slot_instances(s);
                     self.hider.reveal(ids);
                 }
             }
@@ -2905,35 +3037,41 @@ impl Core {
         let Some(bus) = self.bus.clone() else { return };
         // The controller was turned off, stayed away, was kept native or set to show itself as
         // something else while it was being plugged in.
-        let wanted = self.memo.get(&s).map_or(Output::Xbox360, |m| self.output_of(&m.store));
-        if self.roster.get(s).is_none() || self.targets.contains_key(&s) || self.is_native(s) || wanted != output {
+        let wanted = self.output_of_slot(s);
+        let free = self.roster.get(s).is_some() && self.slots.get(&s).is_some_and(|x| x.target.is_none());
+        if !free || self.is_native(s) || wanted != output {
             let _ = bus.unplug(&mut self.io, serial);
             return;
         }
-        self.failed.remove(&s);
         let listener = Some(platform::listen(&bus, serial, output, self.feedback_tx.clone()));
-        let xinput = output == Output::Xbox360;
-        self.targets.insert(
-            s,
-            Target {
-                serial,
-                output,
-                player: None,
-                search: (PLAYER_SLOTS && xinput).then(|| (xinput::marker(serial), now + SLOT_WAIT)),
-                research: false,
+        let search = if PLAYER_SLOTS && output == Output::Xbox360 {
+            Search::Looking {
+                marker: xinput::marker(serial),
+                until: now + SLOT_WAIT,
                 next_look: now,
-                next_search: now,
+                research: false,
                 backoff: Duration::from_secs(1),
-                want: Report::rest(output),
-                last: None,
-                accepted: false,
-                refused: None,
-                rumble: (0, 0),
-                rumble_sent: now,
-                rumble_to: None,
-                listener,
-            },
-        );
+            }
+        } else {
+            Search::Unsought
+        };
+        let target = Target {
+            serial,
+            output,
+            search,
+            want: Report::rest(output),
+            last: None,
+            accepted: false,
+            refused: None,
+            rumble: (0, 0),
+            rumble_sent: now,
+            rumble_to: None,
+            listener,
+        };
+        if let Some(x) = self.slots.get_mut(&s) {
+            x.failed_at = None;
+            x.target = Some(target);
+        }
         let devices = self.roster.get(s).map(|x| x.devices.clone()).unwrap_or_default();
         for &d in &devices {
             self.hide(d);
@@ -2952,54 +3090,46 @@ impl Core {
         }
         let mut lit = Vec::new();
         let mut free = None;
-        for (&s, t) in self.targets.iter_mut() {
+        for (&s, x) in self.slots.iter_mut() {
             // A DualShock 4 has no XInput slot.
-            if t.player.is_some() || t.output != Output::Xbox360 {
-                continue;
-            }
+            let Some(t) = x.target.as_mut().filter(|t| t.output == Output::Xbox360) else { continue };
             match t.search {
+                Search::Found(_) | Search::Unsought => {}
                 // Picked up while looked for again: its input goes on, and it looks later.
-                Some(_) if t.research && !t.at_rest() => {
-                    t.search = None;
-                    t.next_search = now + t.backoff;
+                Search::Looking { research: true, backoff, .. } if !t.at_rest() => {
+                    t.search = Search::Waiting { next: now + backoff, backoff }
                 }
-                Some((marker, until)) => {
-                    let shown = t.last == Some(Report::Xusb(marker)) && now >= t.next_look;
+                Search::Looking { marker, until, next_look, research, backoff } => {
+                    let shown = t.last == Some(Report::Xusb(marker)) && now >= next_look;
                     if shown {
-                        t.next_look = now + MARKER_POLL;
+                        t.search = Search::Looking { marker, until, next_look: now + MARKER_POLL, research, backoff };
                     }
                     if let Some(i) = shown.then(|| xinput::find(&marker)).flatten() {
-                        t.player = Some(i);
-                        t.search = None;
+                        t.search = Search::Found(i);
                         lit.push((s, i));
                     } else if now >= until {
                         // No slot: a fifth controller, which XInput games cannot see.
-                        t.search = None;
-                        t.next_search = now + t.backoff;
-                        t.backoff = (t.backoff * 2).min(SEARCH_BACKOFF_MAX);
+                        t.search = Search::Waiting { next: now + backoff, backoff: (backoff * 2).min(SEARCH_BACKOFF_MAX) };
                         self.changed = true;
                     }
                 }
                 // Looked for again only while nobody is using it, so its input is never cut.
-                None if now >= t.next_search && !t.at_rest() => t.next_search = now + FREE_SLOT_POLL,
-                None if now >= t.next_search => {
-                    if *free.get_or_insert_with(xinput::has_free_slot) {
-                        t.search = Some((xinput::marker(t.serial), now + RESEARCH));
-                        t.research = true;
+                Search::Waiting { next, backoff } if now >= next && !t.at_rest() => {
+                    t.search = Search::Waiting { next: now + FREE_SLOT_POLL, backoff };
+                }
+                Search::Waiting { next, backoff } if now >= next => {
+                    t.search = if *free.get_or_insert_with(xinput::has_free_slot) {
+                        Search::Looking { marker: xinput::marker(t.serial), until: now + RESEARCH, next_look: now, research: true, backoff }
                     } else {
                         // All four taken: look again later, not on every pass.
-                        t.next_search = now + FREE_SLOT_POLL;
-                    }
+                        Search::Waiting { next: now + FREE_SLOT_POLL, backoff }
+                    };
                 }
-                None => {}
+                Search::Waiting { .. } => {}
             }
         }
         for (s, player) in lit {
-            for d in self.roster.get(s).map(|x| x.devices.clone()).unwrap_or_default() {
-                if let Some(p) = self.phys.get(&d) {
-                    p.pad.set_player(player as i32);
-                }
-            }
+            self.set_slot_player(s, player as i32);
             // An XInput device in that slot, taken for an Xbox controller while the slot was
             // unknown, was this virtual controller all along.
             for p in self.phys.values_mut() {
@@ -3014,28 +3144,26 @@ impl Core {
     /// Without XInput, players are numbered in the order their virtual controllers were made,
     /// with no limit, as games list them; when one goes, the later ones move up.
     fn number_players(&mut self) {
-        let serials: Vec<(SlotId, u32)> = self.targets.iter().map(|(&s, t)| (s, t.serial)).collect();
+        let serials: Vec<(SlotId, u32)> = self.targets().map(|(s, t)| (s, t.serial)).collect();
         for &(s, serial) in &serials {
             let place = serials.iter().filter(|&&(_, other)| other < serial).count();
-            let player = Some(u8::try_from(place).unwrap_or(u8::MAX));
-            let Some(t) = self.targets.get_mut(&s) else { continue };
-            if t.player == player {
+            let player = Search::Found(u8::try_from(place).unwrap_or(u8::MAX));
+            let Some(t) = self.slots.get_mut(&s).and_then(|x| x.target.as_mut()) else { continue };
+            if t.search == player {
                 continue;
             }
-            t.player = player;
-            for d in self.roster.get(s).map(|x| x.devices.clone()).unwrap_or_default() {
-                if let Some(p) = self.phys.get(&d) {
-                    p.pad.set_player(place as i32);
-                }
-            }
+            t.search = player;
+            self.set_slot_player(s, place as i32);
             self.changed = true;
         }
     }
 
+    /// Unplugs the slot's virtual controller. The slot itself stays, with its controller, which
+    /// `plug_missing` may give a new one.
     fn unplug(&mut self, s: SlotId) {
-        self.failed.remove(&s);
-        self.memo.remove(&s);
-        let Some(t) = self.targets.remove(&s) else { return };
+        let Some(x) = self.slots.get_mut(&s) else { return };
+        x.failed_at = None;
+        let Some(t) = x.target.take() else { return };
         if let Some(bus) = self.bus.as_ref() {
             let _ = platform::submit(bus, &mut self.io, t.serial, &Report::rest(t.output));
             let _ = bus.unplug(&mut self.io, t.serial);
@@ -3047,14 +3175,22 @@ impl Core {
         }
     }
 
+    /// The slot is gone for good: out of the roster, its virtual controller unplugged, and what
+    /// its controller was forgotten.
+    fn forget(&mut self, s: SlotId) {
+        self.roster.remove(s);
+        self.unplug(s);
+        self.slots.remove(&s);
+    }
+
     fn snapshot(&self, now: Instant) -> Snapshot {
         let mut pads = Vec::new();
         for slot in self.roster.slots() {
-            let target = self.targets.get(&slot.id);
+            let target = self.target(slot.id);
             let source = slot.source.and_then(|d| self.phys.get(&d));
             let any = source.or_else(|| slot.devices.iter().find_map(|d| self.phys.get(d)));
             let awake = slot.devices.iter().any(|d| self.phys.get(d).is_some_and(|p| p.woke));
-            let role = slot_role(self.is_native(slot.id), slot.remaining(self.roster.grace(), now), target.map(|t| t.player), awake);
+            let role = slot_role(self.is_native(slot.id), slot.remaining(self.roster.grace(), now), target.map(Target::player), awake);
             let mut links: Vec<Link> = source.map(|p| p.link).into_iter().collect();
             for d in &slot.devices {
                 if let Some(p) = self.phys.get(d)
@@ -3063,7 +3199,7 @@ impl Core {
                     links.push(p.link);
                 }
             }
-            let model = any.map(|p| &p.model).or_else(|| self.memo.get(&slot.id));
+            let model = any.map(|p| &p.model).or_else(|| self.slots.get(&slot.id).map(|x| &x.model));
             let mut view = self.view(PadKey::Slot(slot.id.0), model, true);
             view.links = links;
             view.power = any.map(|p| p.power).unwrap_or(Power::Unknown);
@@ -3080,8 +3216,8 @@ impl Core {
                     led: p.led,
                 })
                 .unwrap_or_default();
-            view.gyro = source.and_then(|p| p.rate);
-            view.aim = source.map_or((0, 0), |p| p.aim_out);
+            view.gyro = source.and_then(|p| p.motion.rate);
+            view.aim = source.map_or((0, 0), |p| p.motion.aim_out);
             view.can_power_off = source.is_some_and(|p| p.link == Link::Bluetooth && device::bluetooth_address(&p.identity).is_some());
             pads.push(view);
         }
@@ -3169,7 +3305,7 @@ impl Core {
         let named = store.as_ref().and_then(|p| self.profiles.get(p)).and_then(|p| p.name.clone());
         PadView {
             lab_status: Default::default(),
-            microphone_muted: model.filter(|m| matches!(m.family, Family::DualSense | Family::DualSenseEdge)).and(self.microphone_seen),
+            microphone_muted: model.filter(|m| m.family.is_dualsense()).and(self.microphone_seen),
             key,
             name: named.or_else(|| alias.map(|a| a.4.to_string())).or_else(|| model.map(|m| m.name.clone())).unwrap_or_default(),
             brand: model.map(|m| m.brand).unwrap_or(Brand::Other),
@@ -3216,7 +3352,7 @@ impl Core {
         for p in self.phys.values() {
             clear_flydigi_triggers(p, true);
         }
-        for p in self.phys.values().filter(|p| !(matches!(p.kind, Kind::Slot(_)) && native(&self.profiles, &p.model.store, p.model.form))) {
+        for p in self.phys.values().filter(|p| !matches!(p.kind, Kind::Slot(s) if self.is_native(s))) {
             p.pad.rumble(0, 0, 0);
         }
         for (_, _, c) in std::mem::take(&mut self.held) {
@@ -3254,6 +3390,19 @@ fn gyro_moved(shown: Option<[f32; 3]>, now: Option<[f32; 3]>) -> bool {
 /// for not being gamepads until made Xbox controllers.
 fn native(profiles: &HashMap<String, Profiles>, store: &str, form: Form) -> bool {
     profiles.get(store).map_or(form.left_as_is(), |p| p.keeps_native(form))
+}
+
+/// Whether some controller's profile in use while `foreground` is in front sends its motion to
+/// DSU clients, connected or not.
+fn dsu_enabled(profiles: &HashMap<String, Profiles>, foreground: &str) -> bool {
+    profiles.values().any(|p| p.for_program(foreground).lab.dsu)
+}
+
+/// Has a device forwarded in this pass, once however many things tell of it.
+fn mark_updated(updated: &mut Vec<DeviceId>, id: DeviceId) {
+    if !updated.contains(&id) {
+        updated.push(id);
+    }
 }
 
 /// What games see of a slot: the controller itself while it is kept native, otherwise its
@@ -3398,6 +3547,34 @@ mod tests {
     }
 
     #[test]
+    fn what_a_controllers_profiles_say_follows_them_and_the_program_in_front() {
+        use crate::binding::XboxButton;
+        let paddle = crate::extras::LEFT_PADDLE1;
+        let mut game = Profile { programs: vec!["game.exe".into()], ..Profile::default() };
+        game.bindings.insert(paddle, Action::Repeat(Buttons::of(&[XboxButton::A])));
+        game.lab.dsu = true;
+        let mut saved = Profiles { list: vec![Profile::default(), game], mic_control: true, ..Profiles::default() };
+        assert!(Resolved::of(None, "game.exe").profile.is_none(), "nothing saved");
+        let mut profiles = HashMap::from([("pad".to_string(), saved.clone())]);
+        let desktop = Resolved::of(profiles.get("pad"), "explorer.exe");
+        assert_eq!(desktop.profile.as_deref(), Some(&saved.list[0]));
+        assert_eq!((desktop.repeats, desktop.mic), (0, true));
+        assert!(!dsu_enabled(&profiles, "explorer.exe"));
+        let playing = Resolved::of(profiles.get("pad"), "game.exe");
+        assert_eq!(playing.profile.as_deref(), Some(&saved.list[1]), "the game's own profile takes over");
+        assert_eq!(playing.repeats, 1 << paddle);
+        assert!(dsu_enabled(&profiles, "game.exe"));
+        // Chosen by hand, and its mic button given something else to do.
+        saved.active = 1;
+        saved.list[1].bindings.insert(mapping::button::MISC1 as u8, Action::Off);
+        profiles.insert("pad".to_string(), saved.clone());
+        let chosen = Resolved::of(profiles.get("pad"), "explorer.exe");
+        assert_eq!(chosen.profile.as_deref(), Some(&saved.list[1]));
+        assert!(!chosen.mic);
+        assert!(dsu_enabled(&profiles, "explorer.exe"));
+    }
+
+    #[test]
     fn a_flight_stick_is_native_until_made_an_xbox_controller() {
         let mut profiles = HashMap::new();
         assert!(native(&profiles, "model:046d:c215", Form::FlightStick), "nothing saved leaves it to the games made for it");
@@ -3473,15 +3650,11 @@ mod tests {
     fn a_later_look_for_a_slot_never_cuts_input() {
         let now = Instant::now();
         let marker = xinput::marker(5);
+        let look = |research| Search::Looking { marker, until: now + RESEARCH, next_look: now, research, backoff: Duration::from_secs(1) };
         let mut t = Target {
             serial: 5,
             output: Output::Xbox360,
-            player: None,
-            search: Some((marker, now + RESEARCH)),
-            research: false,
-            next_look: now,
-            next_search: now,
-            backoff: Duration::from_secs(1),
+            search: look(false),
             want: Report::Xusb(XusbReport { buttons: 0x1000, ..XusbReport::default() }),
             last: None,
             accepted: true,
@@ -3492,7 +3665,8 @@ mod tests {
             listener: None,
         };
         assert_eq!(t.showing(), Report::Xusb(marker), "the first look waits for the slot");
-        t.research = true;
+        assert_eq!(t.player(), None);
+        t.search = look(true);
         assert_eq!(t.showing(), t.want, "a later one gives way to a button held");
         t.want = Report::Xusb(XusbReport { thumb_lx: 900, ..XusbReport::default() });
         assert_eq!(t.showing(), Report::Xusb(marker), "and takes the place of a controller at rest");

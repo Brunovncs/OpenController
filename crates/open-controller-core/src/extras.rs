@@ -101,6 +101,13 @@ pub enum Family {
     Other,
 }
 
+impl Family {
+    /// A DualSense or a DualSense Edge: adaptive triggers and a mic button.
+    pub fn is_dualsense(self) -> bool {
+        matches!(self, Family::DualSense | Family::DualSenseEdge)
+    }
+}
+
 pub fn family(vendor: u16, product: u16, ty: PadType) -> Family {
     if let Some(row) = models::lookup(vendor, product) {
         return row.2;

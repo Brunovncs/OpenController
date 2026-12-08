@@ -143,6 +143,11 @@ impl Roster {
         self.slots.iter().find(|s| s.id == id)
     }
 
+    /// The device whose input the slot forwards.
+    pub fn source(&self, id: SlotId) -> Option<DeviceId> {
+        self.get(id).and_then(|s| s.source)
+    }
+
     pub fn slots(&self) -> &[Slot] {
         &self.slots
     }
