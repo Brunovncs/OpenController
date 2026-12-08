@@ -14,7 +14,7 @@ serde_json.workspace = true
 # SDL 3 is built from source and linked statically, with only the subsystems a gamepad needs:
 # joystick (and its HIDAPI drivers), haptics for rumble, sensors and power for battery. On Linux
 # it is a console build: no window system, so no X11 or Wayland libraries are needed to build it.
-sdl3-sys = { version = "0.7.2", default-features = false, features = [
+sdl3-sys = { version = "0.7.4", default-features = false, features = [
     "build-from-source-static",
     "no-default-subsystems",
     "sdl-joystick",

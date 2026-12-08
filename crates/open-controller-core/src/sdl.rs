@@ -24,10 +24,11 @@ static MAPPINGS: &str = include_str!("../assets/gamecontrollerdb.txt");
 /// A rumble request that takes this long means a controller that hardly answers (one behind a
 /// stuck uinput driver takes 30 s): it gets no more, so it cannot hold SDL up again.
 const RUMBLE_STALL: Duration = Duration::from_secs(5);
-/// The shortest time between two rumble changes sent to a controller. SDL queues every change
-/// for its HID controllers without dropping any, and reads none of the controller's input while
-/// it writes one: a game that changes rumble every frame, faster than a receiver takes it, kept
-/// a Flydigi Vader 5 Pro from sending input for seconds.
+/// The shortest time between two rumble changes sent to a controller. Up to 3.4.20, SDL read none
+/// of a HID controller's input while it wrote one rumble change to it: a game that changed rumble
+/// every frame, faster than a receiver took it, was the likely reason a Flydigi Vader 5 Pro sent no
+/// input for seconds. SDL 3.4.22 reads and writes apart, but that cause was never confirmed on the
+/// pad, so changes stay paced.
 const RUMBLE_GAP: Duration = Duration::from_millis(50);
 /// Rumble threads of closed controllers, which must be done before SDL quits, and how long
 /// quitting waits for them.
@@ -317,8 +318,7 @@ impl Sdl {
         (!gp.is_null()).then(|| {
             let path = text(unsafe { SDL_GetGamepadPath(gp) }).unwrap_or_default();
             let pressure = unsafe { has_pressure(gp) };
-            let wii_dpad = unsafe { wii_dpad_as_buttons(gp) };
-            Gamepad { gp, rumbler: Rumbler::start(SDL_JoystickID(id), path), pressure, wii_dpad }
+            Gamepad { gp, rumbler: Rumbler::start(SDL_JoystickID(id), path), pressure }
         })
     }
 }
@@ -583,8 +583,6 @@ pub struct Gamepad {
     rumbler: Rumbler,
     /// Its pressure-sensitive buttons come as joystick axes [`PRESSURE_AXIS`] on.
     pressure: bool,
-    /// Its d-pad comes as joystick buttons, which its mapping does not read.
-    wii_dpad: bool,
 }
 
 const BUTTONS: u32 = button::COUNT;
@@ -604,28 +602,6 @@ unsafe fn has_pressure(gp: *mut SDL_Gamepad) -> bool {
             && SDL_GetGamepadType(gp) == SDL_GAMEPAD_TYPE_PS3
             && SDL_GetJoystickGUID(js).data[14] == b'h'
             && SDL_GetNumJoystickAxes(js) == PRESSURE_AXIS + mapping::PRESSURE.len() as i32
-    }
-}
-
-/// Whether SDL's Wii driver reads the controller and gives its d-pad as joystick buttons 11 to
-/// 14, the gamepad buttons' own numbers, with no hat. SDL's mappings for its HIDAPI drivers read
-/// the d-pad from hat 0 (`SDL_FixupHIDAPIMapping`), so through the gamepad it never moves. The
-/// GUID's last byte is the Wii extension the driver found, 128 to 131.
-///
-/// # Safety
-/// `gp` must be an open gamepad.
-unsafe fn wii_dpad_as_buttons(gp: *mut SDL_Gamepad) -> bool {
-    unsafe {
-        let js = SDL_GetGamepadJoystick(gp);
-        if js.is_null() {
-            return false;
-        }
-        let guid = SDL_GetJoystickGUID(js);
-        SDL_GetJoystickVendor(js) == 0x057E
-            && guid.data[14] == b'h'
-            && (128..=131).contains(&guid.data[15])
-            && SDL_GetNumJoystickHats(js) == 0
-            && SDL_GetNumJoystickButtons(js) > button::DPAD_RIGHT as i32
     }
 }
 
@@ -825,14 +801,6 @@ impl Gamepad {
             }
         }
         b |= self.touch_buttons(b & 1 << button::TOUCHPAD != 0, out);
-        if self.wii_dpad {
-            let js = unsafe { SDL_GetGamepadJoystick(self.gp) };
-            for i in button::DPAD_UP..=button::DPAD_RIGHT {
-                if unsafe { SDL_GetJoystickButton(js, i as i32) } {
-                    b |= 1 << i;
-                }
-            }
-        }
         out.buttons = b;
         for (i, a) in out.axes.iter_mut().enumerate() {
             *a = unsafe { SDL_GetGamepadAxis(self.gp, SDL_GamepadAxis(i as i32)) };
