@@ -8,8 +8,9 @@ use crate::widgets::{caption, icon_button, strong};
 use crate::{Connection, Model};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, Context, Entity, FocusHandle, Image, ImageFormat, InteractiveElement, IntoElement, KeyDownEvent, ModifiersChangedEvent,
-    MouseButton, ParentElement, Render, StatefulInteractiveElement, Styled, Subscription, Window, WindowAppearance, div, img, px,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, Image, ImageFormat, InteractiveElement, IntoElement, KeyDownEvent,
+    ModifiersChangedEvent, MouseButton, ParentElement, Render, StatefulInteractiveElement, Styled, Subscription, Window, WindowAppearance,
+    div, img, px,
 };
 use open_controller_core::binding::{self, Action, Buttons, Step};
 use open_controller_core::ipc::ToTray;
@@ -33,15 +34,60 @@ fn theme(window: &Window) -> Theme {
 #[derive(Clone, PartialEq, Eq)]
 pub enum Screen {
     Home,
-    /// A controller's page: its key, and where its settings are kept, so another controller that
-    /// takes the key (Joy-Cons split or joined) does not inherit the page.
-    Device(PadKey, Option<String>),
+    /// A controller's page.
+    Device(PadId),
     Settings,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// A controller as the window follows it: its key, and where its settings are kept, so another
+/// controller that takes the key (Joy-Cons split or joined) is not taken for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PadId {
+    pub key: PadKey,
+    pub store: Option<String>,
+}
+
+impl PadId {
+    pub fn of(pad: &PadView) -> PadId {
+        PadId { key: pad.key, store: pad.store.clone() }
+    }
+
+    pub fn is(&self, pad: &PadView) -> bool {
+        pad.key == self.key && pad.store == self.store
+    }
+
+    pub fn find<'a>(&self, snap: &'a Snapshot) -> Option<&'a PadView> {
+        snap.pads.iter().find(|p| self.is(p))
+    }
+}
+
+/// What has the keyboard to itself, or keeps a press on the controller from changing what the
+/// page shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Modal {
+    None,
+    Report,
+    /// A stick setting's value being typed.
+    Custom,
+    /// The controller's name being typed.
+    Naming,
+    /// A profile's name being typed.
+    Renaming,
+    /// The colour or a Lab value being typed.
+    Typing,
+    /// A macro's key step being changed: the next key takes its place.
+    Replacing,
+    /// Listening for keys, and on the Macro tab for the controller's Xbox buttons.
+    Recording,
+    Measuring,
+    /// The colour palette being dragged.
+    Dragging,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum Section {
     Lab,
+    #[default]
     Buttons,
     Motion,
     Sticks,
@@ -113,6 +159,61 @@ impl Editor {
     }
 }
 
+/// A controller's page while it is open: made anew when a page opens and dropped when it closes,
+/// so nothing of one page shows on the next.
+#[derive(Default)]
+pub struct DevicePage {
+    pub section: Section,
+    /// Buttons held on the open controller in the last snapshot that a press can pick, to notice
+    /// a new press: its extra buttons, and the others while their list is open.
+    pub held: u64,
+    /// With a shape for each stick, whether the right one's is being changed.
+    pub stick_right: bool,
+    /// Whether the gyro's advanced settings are shown.
+    pub gyro_advanced: bool,
+    /// The open joystick being mapped.
+    pub learn: Option<crate::learn::Learn>,
+    // What the section shown holds, dropped when another one is shown.
+    pub editor: Option<Editor>,
+    /// The assignments "Restore defaults" just cleared, and when, while Undo can bring them back.
+    pub reset_undo: Option<(PadKey, open_controller_core::binding::Bindings, std::time::Instant)>,
+    /// The profile menu, while it is open.
+    pub profile_menu: Option<crate::detail::ProfileMenu>,
+    /// The side of the controller its drawing shows, when picked with the button on it: `None`
+    /// follows the button being assigned, the back for one on the back.
+    pub back: Option<bool>,
+    /// The box the open controller's name is typed into, while it is being named.
+    pub naming: Option<(gpui::Entity<crate::text_field::TextField>, gpui::Subscription)>,
+    /// Whether the gyro's custom acceleration was picked (it stays picked when its values match a
+    /// preset).
+    pub gyro_custom: bool,
+    /// Whether the list of every button is open; `None` until opened or closed, when it is open if a
+    /// button already does something else.
+    pub all_buttons: Option<bool>,
+    /// The box a stick setting's value is being typed into.
+    pub custom: Option<crate::sticks::Custom>,
+    /// The open controller's sticks being measured, or the outcome of the last time.
+    pub measuring: Option<crate::sticks::Measuring>,
+    pub color_input: Option<crate::detail::ColorInput>,
+    pub palette: Option<crate::palette::Palette>,
+    pub lab_tab: u8,
+    pub lab_numbers: HashMap<&'static str, crate::lab::Number>,
+}
+
+impl DevicePage {
+    /// Shows `section`, without what the one before held.
+    fn show(&mut self, section: Section) {
+        *self = DevicePage {
+            section,
+            held: self.held,
+            stick_right: self.stick_right,
+            gyro_advanced: self.gyro_advanced,
+            learn: self.learn.take(),
+            ..DevicePage::default()
+        };
+    }
+}
+
 /// Where installing a driver from the settings stands.
 #[derive(Clone, PartialEq, Eq)]
 pub enum Install {
@@ -126,17 +227,8 @@ pub struct MainView {
     pub theme: Theme,
     pub focus: FocusHandle,
     pub screen: Screen,
-    pub section: Section,
-    pub editor: Option<Editor>,
-    /// The assignments "Restore defaults" just cleared, and when, while Undo can bring them back.
-    pub reset_undo: Option<(PadKey, open_controller_core::binding::Bindings, std::time::Instant)>,
-    /// The profile menu, while it is open.
-    pub profile_menu: Option<crate::detail::ProfileMenu>,
-    /// The side of the controller its drawing shows, when picked with the button on it: `None`
-    /// follows the button being assigned, the back for one on the back.
-    pub back: Option<bool>,
-    /// The box the open controller's name is typed into, while it is being named.
-    pub naming: Option<(gpui::Entity<crate::text_field::TextField>, gpui::Subscription)>,
+    /// What the controller's page holds, while one is open.
+    pub page: DevicePage,
     pub installs: HashMap<Component, Install>,
     /// What Programs and Features says is installed, read when the settings open.
     pub installed: HashMap<Component, Option<String>>,
@@ -146,37 +238,15 @@ pub struct MainView {
     pub update: crate::updates::Update,
     /// The report on a controller, while its dialog is open.
     pub report: Option<crate::report::Report>,
-    /// Whether the gyro's advanced settings are shown, and whether its custom acceleration was
-    /// picked (it stays picked when its values match a preset).
-    pub gyro_advanced: bool,
-    pub gyro_custom: bool,
-    /// Whether the list of every button is open; `None` until opened or closed, when it is open if a
-    /// button already does something else.
-    pub all_buttons: Option<bool>,
-    /// With a shape for each stick, whether the right one's is being changed.
-    pub stick_right: bool,
-    /// The box a stick setting's value is being typed into.
-    pub custom: Option<crate::sticks::Custom>,
-    /// The open controller's sticks being measured, or the outcome of the last time.
-    pub measuring: Option<crate::sticks::Measuring>,
-    /// The open joystick being mapped, and a controller whose page opens once it comes back
-    /// under another key.
-    pub learn: Option<crate::learn::Learn>,
+    /// A controller whose page opens once it comes back under another key, mapped or unmapped.
     pub follow: Option<crate::learn::Follow>,
     /// The app's icon, in its version drawn for small sizes, for the bar on top, made for the
     /// window's scale.
     brand: (f32, Arc<Image>),
-    /// Buttons held on the open controller in the last snapshot that a press can pick, to notice
-    /// a new press: its extra buttons, and the others while their list is open.
-    held: u64,
     /// The bar on top was pressed where the window draws its own frame: moving the mouse now
     /// moves the window.
     pub moving: bool,
-    pub color_input: Option<crate::detail::ColorInput>,
-    pub palette: Option<crate::palette::Palette>,
     pub touch_animation: crate::touch_animation::Animation,
-    pub lab_tab: u8,
-    pub lab_numbers: HashMap<&'static str, crate::lab::Number>,
     /// Counts the screens and sections shown, so what takes another's place plays its entrance.
     pub shown: (usize, usize),
     _subscriptions: Vec<Subscription>,
@@ -184,9 +254,9 @@ pub struct MainView {
 
 impl MainView {
     pub fn new(model: Entity<Model>, window: &mut Window, cx: &mut Context<Self>) -> MainView {
-        let observe = cx.observe(&model, |this, _, cx| {
+        let observe = cx.observe_in(&model, window, |this, _, window, cx| {
             this.maybe_check_updates(cx);
-            this.follow_snapshot(cx);
+            this.follow_snapshot(window, cx);
             cx.notify();
         });
         let theme_change = cx.observe_window_appearance(window, |this, window, cx| {
@@ -214,33 +284,16 @@ impl MainView {
             theme: theme(window),
             focus,
             screen: Screen::Home,
-            section: Section::Buttons,
-            editor: None,
-            reset_undo: None,
-            profile_menu: None,
-            naming: None,
-            back: None,
+            page: DevicePage::default(),
             installs: HashMap::new(),
             installed: HashMap::new(),
             ds3_unread: false,
             update: Default::default(),
             report: None,
-            gyro_advanced: false,
-            gyro_custom: false,
-            all_buttons: None,
-            stick_right: false,
-            custom: None,
-            measuring: None,
-            learn: None,
             follow: None,
             brand: brand(window.scale_factor()),
-            held: 0,
             moving: false,
-            color_input: None,
-            palette: None,
             touch_animation: crate::touch_animation::Animation::default(),
-            lab_tab: 0,
-            lab_numbers: HashMap::new(),
             shown: (0, 0),
             _subscriptions: vec![observe, theme_change, activation],
         };
@@ -296,8 +349,40 @@ impl MainView {
 
     /// The controller whose page is open, unless it left or another one took its key.
     fn page_pad<'a>(&self, snap: &'a Snapshot) -> Option<&'a PadView> {
-        let Screen::Device(key, store) = &self.screen else { return None };
-        snap.pads.iter().find(|p| p.key == *key && p.store == *store)
+        let Screen::Device(id) = &self.screen else { return None };
+        id.find(snap)
+    }
+
+    /// Whether the page open is `key`'s.
+    pub fn on_page(&self, key: PadKey) -> bool {
+        matches!(&self.screen, Screen::Device(id) if id.key == key)
+    }
+
+    /// What has the keyboard to itself, or keeps the controller's presses from changing the page.
+    pub fn modal(&self, window: &Window, cx: &App) -> Modal {
+        let p = &self.page;
+        let focused = |f: &Entity<crate::text_field::TextField>| f.focus_handle(cx).is_focused(window);
+        if self.report.is_some() {
+            Modal::Report
+        } else if p.custom.is_some() {
+            Modal::Custom
+        } else if p.naming.is_some() {
+            Modal::Naming
+        } else if p.profile_menu.as_ref().is_some_and(|m| m.renaming.is_some()) {
+            Modal::Renaming
+        } else if p.editor.as_ref().is_some_and(|e| e.replacing.is_some()) {
+            Modal::Replacing
+        } else if p.editor.as_ref().is_some_and(|e| e.recording) {
+            Modal::Recording
+        } else if p.color_input.as_ref().is_some_and(|c| focused(c.field())) || p.lab_numbers.values().any(|n| focused(n.field())) {
+            Modal::Typing
+        } else if p.palette.as_ref().is_some_and(|p| p.dragging()) {
+            Modal::Dragging
+        } else if p.measuring.is_some() {
+            Modal::Measuring
+        } else {
+            Modal::None
+        }
     }
 
     pub fn send(&self, req: ToTray, cx: &mut Context<Self>) {
@@ -310,65 +395,46 @@ impl MainView {
         self.send(ToTray::Focused(window.is_window_active()), cx);
         let m = self.model.read(cx);
         if let Some(r) = &self.report {
-            if !m.diagnosis.as_ref().is_some_and(|(k, _)| *k == r.key) {
-                self.send(ToTray::Diagnose(r.key), cx);
+            if !m.diagnosis.as_ref().is_some_and(|(k, _)| *k == r.id.key) {
+                self.send(ToTray::Diagnose(r.id.key), cx);
             }
-            self.send(ToTray::RawInput(Some(r.key)), cx);
+            self.send(ToTray::RawInput(Some(r.id.key)), cx);
         }
-    }
-
-    fn reset_page(&mut self) {
-        self.lab_tab = 0;
-        self.lab_numbers.clear();
-        self.editor = None;
-        self.reset_undo = None;
-        self.profile_menu = None;
-        self.naming = None;
-        self.back = None;
-        self.gyro_custom = false;
-        self.all_buttons = None;
-        self.custom = None;
-        self.measuring = None;
     }
 
     pub fn open(&mut self, key: PadKey, cx: &mut Context<Self>) {
         let snap = self.snapshot(cx);
         let pad = snap.pads.iter().find(|p| p.key == key);
-        self.screen = Screen::Device(key, pad.and_then(|p| p.store.clone()));
-        self.section = Section::Buttons;
-        self.reset_page();
+        self.screen = Screen::Device(PadId { key, store: pad.and_then(|p| p.store.clone()) });
+        self.page = DevicePage { held: pad.map(|p| p.input.buttons).unwrap_or(0), ..DevicePage::default() };
         self.shown.0 += 1;
-        self.learn = None;
-        self.stick_right = false;
-        self.held = pad.map(|p| p.input.buttons).unwrap_or(0);
         cx.notify();
     }
 
     pub fn home(&mut self, cx: &mut Context<Self>) {
-        self.screen = Screen::Home;
-        self.reset_page();
-        self.shown.0 += 1;
-        self.learn = None;
-        self.follow = None;
+        self.leave(Screen::Home);
         cx.notify();
     }
 
     pub fn settings(&mut self, cx: &mut Context<Self>) {
-        self.screen = Screen::Settings;
-        self.reset_page();
-        self.shown.0 += 1;
-        self.learn = None;
-        self.follow = None;
+        self.leave(Screen::Settings);
         self.read_installed(cx);
         cx.notify();
     }
 
+    /// Leaves the page open, if one is, for another screen.
+    fn leave(&mut self, screen: Screen) {
+        self.screen = screen;
+        self.page = DevicePage::default();
+        self.follow = None;
+        self.shown.0 += 1;
+    }
+
     pub fn show(&mut self, section: Section, cx: &mut Context<Self>) {
-        if self.section != section {
+        if self.page.section != section {
             self.shown.1 += 1;
         }
-        self.section = section;
-        self.reset_page();
+        self.page.show(section);
         cx.notify();
     }
 
@@ -416,7 +482,7 @@ impl MainView {
         let m = self.model.read(cx);
         let s = &m.snapshot;
         let off = matches!(m.connection, Connection::Lost | Connection::Down);
-        off || m.other_version.is_some() || requirements::attention(s, m.text).is_some()
+        off || m.other_version.is_some() || requirements::attention(s, m.text()).is_some()
     }
 
     /// Downloads and runs a driver's installer, away from the interface thread.
@@ -448,7 +514,7 @@ impl MainView {
                 let driver = model.prefs.virtual_driver;
                 let working = matches!(model.snapshot.viiper, open_controller_core::Driver::Ready { .. });
                 if result.is_ok() && driver == VirtualDriver::Viiper && !working {
-                    this.send(ToTray::SetVirtualDriver(driver), cx);
+                    this.send(ToTray::SetPref(open_controller_core::ipc::Pref::VirtualDriver(driver)), cx);
                 }
                 this.installs.insert(
                     c,
@@ -473,8 +539,8 @@ impl MainView {
 
     /// Opens the editor for `button`, on the tab of what it does now.
     pub fn edit(&mut self, pad: &PadView, button: u8, cx: &mut Context<Self>) {
-        if self.editor.as_ref().is_some_and(|e| e.button == button) {
-            self.editor = None;
+        if self.page.editor.as_ref().is_some_and(|e| e.button == button) {
+            self.page.editor = None;
         } else {
             let current = pad.profiles.active().bindings.get(&button);
             let keys_only = crate::detail::native(pad);
@@ -492,7 +558,7 @@ impl MainView {
             };
             let several = current.and_then(|a| a.xbox().or(a.repeated())).is_some_and(|b| b.len() > 1);
             let repeat = matches!(current, Some(Action::Repeat(_)));
-            self.editor = Some(Editor {
+            self.page.editor = Some(Editor {
                 button,
                 tab,
                 recording: false,
@@ -506,8 +572,8 @@ impl MainView {
                 replacing: None,
             });
         }
-        self.reset_undo = None;
-        self.back = None;
+        self.page.reset_undo = None;
+        self.page.back = None;
         cx.notify();
     }
 
@@ -517,12 +583,12 @@ impl MainView {
 
     /// Keeps the screen in step with the controllers: a controller that left closes its page,
     /// and pressing one of its extra buttons picks that button.
-    fn follow_snapshot(&mut self, cx: &mut Context<Self>) {
+    fn follow_snapshot(&mut self, window: &Window, cx: &mut Context<Self>) {
         let snap = self.snapshot(cx);
         if let Some(r) = self.report.as_mut() {
             // The controller the report is on, not another one that took its key: that one
             // counts as gone.
-            if let Some(p) = snap.pads.iter().find(|p| p.key == r.key && p.store == r.pad.store) {
+            if let Some(p) = r.id.find(&snap) {
                 r.observe(p);
             }
             // The dialog stays over the page, which is kept as it is meanwhile.
@@ -539,23 +605,21 @@ impl MainView {
             self.home(cx);
             return;
         };
-        if let Some(m) = self.measuring.as_mut().filter(|m| m.key == pad.key) {
+        if let Some(m) = self.page.measuring.as_mut().filter(|m| m.id.is(pad)) {
             m.sample(&pad.input);
         }
         self.feed_learning(pad);
         self.record_xbox(pad, cx);
         let held = pad.input.buttons;
-        let pressed = held & !self.held & self.pickable(pad);
-        self.held = held;
-        let listening = self.editor.as_ref().is_some_and(|e| e.recording);
-        if let Some(button) = followed_press(self.section, pad.profile().lab.touch.mode, pressed)
-            && !listening
-            && self.profile_menu.as_ref().is_none_or(|m| m.renaming.is_none())
-            && self.naming.is_none()
-            && self.measuring.is_none()
+        let pressed = held & !self.page.held & self.pickable(pad);
+        self.page.held = held;
+        if let Some(button) = followed_press(self.page.section, pad.profile().lab.touch.mode, pressed)
+            && self.modal(window, cx) == Modal::None
         {
-            self.section = Section::Buttons;
-            if self.editor.as_ref().is_none_or(|e| e.button != button) {
+            if self.page.section != Section::Buttons {
+                self.show(Section::Buttons, cx);
+            }
+            if self.page.editor.as_ref().is_none_or(|e| e.button != button) {
                 self.edit(pad, button, cx);
             }
         }
@@ -565,9 +629,9 @@ impl MainView {
     /// on the Buttons section, the ones every gamepad has. Pressed only to try them, those would
     /// open an editor at every press.
     fn pickable(&self, pad: &PadView) -> u64 {
-        let all_open = self.section == Section::Buttons
+        let all_open = self.page.section == Section::Buttons
             && crate::detail::remappable(pad)
-            && self.all_buttons.unwrap_or_else(|| binding::remaps_normal(pad.bindings()));
+            && self.page.all_buttons.unwrap_or_else(|| binding::remaps_normal(pad.bindings()));
         let normal = if all_open { binding::NORMAL.iter().fold(0u64, |m, &b| m | 1 << b) } else { 0 };
         extras_mask(pad) | normal
     }
@@ -576,7 +640,7 @@ impl MainView {
     /// pressed together one step. Only where games see a virtual controller, which a macro can
     /// press buttons on.
     fn record_xbox(&mut self, pad: &PadView, cx: &mut Context<Self>) {
-        let Some(e) = self.editor.as_mut().filter(|e| e.recording && e.tab == Tab::Macro) else { return };
+        let Some(e) = self.page.editor.as_mut().filter(|e| e.recording && e.tab == Tab::Macro) else { return };
         if !crate::detail::remappable(pad) {
             return;
         }
@@ -593,45 +657,41 @@ impl MainView {
     fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = ev.keystroke.key.as_str();
         let escape = key == "escape";
-        if self.report.is_some() {
-            if escape {
-                self.close_report(window, cx);
-            } else if key == "tab" {
-                // Handled here, so a multi-line field does not take it as a tab character.
-                cx.stop_propagation();
-                self.report_tab(ev.keystroke.modifiers.shift, window, cx);
+        let modal = self.modal(window, cx);
+        match modal {
+            Modal::Report => {
+                if escape {
+                    self.close_report(window, cx);
+                } else if key == "tab" {
+                    // Handled here, so a multi-line field does not take it as a tab character.
+                    cx.stop_propagation();
+                    self.report_tab(ev.keystroke.modifiers.shift, window, cx);
+                }
+                return;
             }
-            return;
-        }
-        if escape && self.custom.is_some() {
-            cx.stop_propagation();
-            self.close_custom(window, cx);
-            return;
-        }
-        if self.naming.is_some() {
-            // The box takes the typing, and Enter; Escape leaves the name as it was.
-            if escape {
-                cx.stop_propagation();
-                self.stop_naming(window, cx);
+            // The box takes the typing, and Enter; Escape leaves the value as it was.
+            Modal::Custom | Modal::Naming | Modal::Renaming | Modal::Typing => {
+                if escape {
+                    cx.stop_propagation();
+                    match modal {
+                        Modal::Custom => self.close_custom(window, cx),
+                        Modal::Naming => self.stop_naming(window, cx),
+                        Modal::Renaming => self.stop_renaming(window, cx),
+                        _ => self.focus.focus(window, cx),
+                    }
+                }
+                return;
             }
-            return;
+            Modal::Replacing | Modal::Recording | Modal::Measuring | Modal::Dragging | Modal::None => {}
         }
-        if self.profile_menu.as_ref().is_some_and(|m| m.renaming.is_some()) {
-            // The box takes the typing, and Enter; Escape leaves the name as it was.
-            if escape {
-                cx.stop_propagation();
-                self.stop_renaming(window, cx);
-            }
-            return;
-        }
-        let Screen::Device(pad_key, _) = self.screen else {
+        let Screen::Device(PadId { key: pad_key, .. }) = self.screen else {
             if escape && self.screen == Screen::Settings {
                 self.home(cx);
             }
             return;
         };
         // A macro's key step being changed takes the next key; Escape leaves it as it was.
-        if let Some(e) = self.editor.as_mut().filter(|e| e.replacing.is_some()) {
+        if let Some(e) = self.page.editor.as_mut().filter(|e| e.replacing.is_some()) {
             cx.stop_propagation();
             if escape {
                 e.replacing = None;
@@ -648,12 +708,12 @@ impl MainView {
             cx.notify();
             return;
         }
-        let Some(e) = self.editor.as_mut().filter(|e| e.recording) else {
+        let Some(e) = self.page.editor.as_mut().filter(|e| e.recording) else {
             if escape {
-                if self.profile_menu.is_some() {
-                    self.profile_menu = None;
-                } else if self.editor.is_some() {
-                    self.editor = None;
+                if self.page.profile_menu.is_some() {
+                    self.page.profile_menu = None;
+                } else if self.page.editor.is_some() {
+                    self.page.editor = None;
                 } else {
                     // Through `home`, so a measurement under way stops with the page.
                     self.home(cx);
@@ -690,7 +750,7 @@ impl MainView {
     }
 
     fn modifiers_changed(&mut self, ev: &ModifiersChangedEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(e) = self.editor.as_mut().filter(|e| e.recording) {
+        if let Some(e) = self.page.editor.as_mut().filter(|e| e.recording) {
             e.holding = keys::mods(&ev.modifiers);
             cx.notify();
         }

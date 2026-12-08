@@ -88,7 +88,7 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let t = self.theme;
-        let text = self.model.read(cx).text;
+        let text = self.model.read(cx).text();
         row(&t)
             .id(id)
             .cursor_pointer()
@@ -207,7 +207,7 @@ impl MainView {
             let next = if ds4 { Output::Xbox360 } else { Output::DualShock4 };
             self.toggle("motion-to-games", (text.motion_to_games, text.motion_to_games_desc), ds4, Edit::Output(next), key, cx)
         });
-        let open = self.gyro_advanced;
+        let open = self.page.gyro_advanced;
         let advanced = div()
             .id("gyro-advanced")
             .flex()
@@ -217,7 +217,7 @@ impl MainView {
             .child(icon(if open { glyph::CHEVRON_DOWN } else { glyph::CHEVRON_RIGHT }, 14., t.accent))
             .child(body(text.gyro_advanced, t.accent))
             .on_click(cx.listener(|this, _, _, cx| {
-                this.gyro_advanced = !this.gyro_advanced;
+                this.page.gyro_advanced = !this.page.gyro_advanced;
                 cx.notify();
             }));
         card(&t)
@@ -259,7 +259,7 @@ impl MainView {
     fn gyro_advanced_settings(&self, g: Gyro, key: PadKey, text: &'static Text, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let custom = match g.acceleration {
-            Some(a) => self.gyro_custom || (a != Acceleration::LIGHT && a != Acceleration::STRONG),
+            Some(a) => self.page.gyro_custom || (a != Acceleration::LIGHT && a != Acceleration::STRONG),
             None => false,
         };
         let kind = match g.acceleration {
@@ -275,7 +275,7 @@ impl MainView {
             &t,
             cx,
             move |this, v, cx| {
-                this.gyro_custom = v == 3;
+                this.page.gyro_custom = v == 3;
                 let acceleration = match v {
                     0 => None,
                     1 => Some(Acceleration::LIGHT),

@@ -1,13 +1,12 @@
 //! Preferences, kept in `settings.json` in the app data folder.
 
-use open_controller_core::i18n::Lang;
-use open_controller_core::platform::VirtualDriver;
+use open_controller_core::ipc::Prefs;
 use open_controller_core::profile::{Profiles, readable_fields};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const FILE_NAME: &str = "settings.json";
@@ -16,44 +15,20 @@ const FILE_NAME: &str = "settings.json";
 /// assignments, so no save may replace it.
 static UNREAD: AtomicBool = AtomicBool::new(false);
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    /// Hide the original controllers from games while OpenController runs (needs HidHide).
-    pub hide_originals: bool,
-    /// Ask GitHub for a newer version when the window opens.
-    pub check_updates: bool,
-    /// The interface's language; English until another is picked.
-    pub language: Lang,
+    /// The options picked in the settings, at the top of the file as they always were.
+    #[serde(flatten)]
+    pub prefs: Prefs,
     /// Each controller's profiles, by where its settings are kept.
     pub controllers: BTreeMap<String, Profiles>,
-    /// The driver that makes the virtual controllers on Windows: ViGEmBus, or the experimental
-    /// VIIPER. A value this version does not know reads as ViGEmBus; a version without the field
-    /// ignores it.
-    pub virtual_driver: VirtualDriver,
-    /// Each Joy-Con a controller of its own, held sideways, rather than a left and a right one
-    /// joined into one.
-    pub split_joycons: bool,
     /// Gamepad mappings made in the window for joysticks SDL has no layout for, by GUID.
     pub mappings: BTreeMap<String, String>,
     /// Fields a newer version wrote, kept as they were so saving here does not take them away.
+    /// After `prefs`, which takes its own fields first.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Settings {
-            hide_originals: true,
-            check_updates: true,
-            language: Lang::En,
-            controllers: BTreeMap::new(),
-            virtual_driver: VirtualDriver::ViGEmBus,
-            split_joycons: false,
-            mappings: BTreeMap::new(),
-            extra: Map::new(),
-        }
-    }
 }
 
 impl Settings {
@@ -163,20 +138,18 @@ fn read(path: &Path) -> Option<Vec<u8>> {
     }
 }
 
-pub fn default_data_dir() -> PathBuf {
-    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("io.github.brunovncs.open-controller")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use open_controller_core::i18n::Lang;
+    use open_controller_core::platform::VirtualDriver;
 
     #[test]
     fn missing_and_unknown_fields_are_tolerated() {
         let s: Settings = serde_json::from_str(r#"{"from_a_later_version": 1}"#).unwrap();
         assert_eq!(s, Settings { extra: Map::from_iter([("from_a_later_version".into(), 1.into())]), ..Settings::default() });
         let s: Settings = serde_json::from_str(r#"{"hide_originals": false}"#).unwrap();
-        assert!(!s.hide_originals);
+        assert!(!s.prefs.hide_originals);
         assert!(s.mappings.is_empty(), "a file from before mappings has none");
         let s: Settings = serde_json::from_str(
             r#"{"mappings": {"0300be79790000000600000000000000": "0300be79790000000600000000000000,Pad,a:b2,platform:Windows,"}}"#,
@@ -184,6 +157,34 @@ mod tests {
         .unwrap();
         assert_eq!(serde_json::from_str::<Settings>(&serde_json::to_string(&s).unwrap()).unwrap().mappings, s.mappings);
         assert_eq!(s.mappings.len(), 1);
+    }
+
+    #[test]
+    fn the_preferences_read_and_save_as_they_always_were() {
+        let text = r#"{"hide_originals": false, "check_updates": false, "language": "zh-cn", "virtual_driver": "Viiper",
+            "split_joycons": true, "controllers": {}, "mappings": {}}"#;
+        let s: Settings = serde_json::from_str(text).unwrap();
+        let prefs = Prefs {
+            hide_originals: false,
+            check_updates: false,
+            language: Lang::ZhCn,
+            virtual_driver: VirtualDriver::Viiper,
+            split_joycons: true,
+        };
+        assert_eq!(s.prefs, prefs);
+        assert!(s.extra.is_empty(), "{:?}", s.extra);
+        assert_eq!(serde_json::to_value(&s).unwrap(), serde_json::from_str::<Value>(text).unwrap());
+        assert_eq!(
+            serde_json::to_value(Settings::default()).unwrap(),
+            serde_json::json!({"hide_originals": true, "check_updates": true, "language": "en", "virtual_driver": "ViGEmBus",
+                "split_joycons": false, "controllers": {}, "mappings": {}})
+        );
+        assert_eq!(serde_json::from_str::<Settings>("{}").unwrap(), Settings::default());
+    }
+
+    #[test]
+    fn the_data_folder_is_where_the_settings_always_were() {
+        assert_eq!(open_controller_core::paths::data_dir(), dirs::data_dir().unwrap().join(open_controller_core::APP_ID));
     }
 
     #[test]
@@ -196,8 +197,8 @@ mod tests {
                 "serial:c": 7}}"#;
         std::fs::write(dir.join(FILE_NAME), text).unwrap();
         let s = Settings::load(&dir);
-        assert!(!s.hide_originals);
-        assert_eq!(s.language, Lang::En);
+        assert!(!s.prefs.hide_originals);
+        assert_eq!(s.prefs.language, Lang::En);
         assert_eq!(s.extra["later"], serde_json::json!([1]), "what a newer version wrote is kept");
         assert!(s.controllers.contains_key("serial:a"), "{:?}", s.controllers.keys());
         assert!(s.controllers["serial:b"].native, "the rest of a controller's settings is kept");
@@ -296,12 +297,12 @@ mod tests {
             "controllers": {"serial:a": {"list": [{"name": "Racing"}], "active": 0}}}"#;
         std::fs::write(dir.join(FILE_NAME), text).unwrap();
         let s = Settings::load(&dir);
-        assert_eq!(s.virtual_driver, VirtualDriver::ViGEmBus);
-        assert!(!s.hide_originals);
+        assert_eq!(s.prefs.virtual_driver, VirtualDriver::ViGEmBus);
+        assert!(!s.prefs.hide_originals);
         assert!(s.controllers.contains_key("serial:a"));
         assert!(!dir.join("settings.json.bad").exists(), "nothing to salvage");
         // Chosen here, kept across a save.
-        let chosen = Settings { virtual_driver: VirtualDriver::Viiper, ..s };
+        let chosen = Settings { prefs: Prefs { virtual_driver: VirtualDriver::Viiper, ..s.prefs }, ..s };
         chosen.save(&dir);
         assert_eq!(Settings::load(&dir), chosen);
         // 0.8.0 reads the same file: the field it does not know is skipped, the rest kept.

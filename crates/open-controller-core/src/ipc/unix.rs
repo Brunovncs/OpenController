@@ -81,8 +81,7 @@ impl Pipe {
     }
 
     pub fn send<T: Serialize>(&self, msg: &T) -> io::Result<()> {
-        let mut line = serde_json::to_vec(msg).map_err(io::Error::other)?;
-        line.push(b'\n');
+        let line = super::encode_line(msg)?;
         let guard = self.stream.lock().map_err(|_| io::Error::other("poisoned"))?;
         let mut stream = guard.as_ref().ok_or(io::ErrorKind::NotConnected)?;
         stream.write_all(&line)
@@ -90,7 +89,7 @@ impl Pipe {
 
     pub fn reader(&self) -> Reader<'_> {
         let stream = self.stream.lock().ok().and_then(|s| s.as_ref().and_then(|s| s.try_clone().ok()));
-        Reader { stream, buf: Vec::with_capacity(16 * 1024), start: 0, skipped: 0, _pipe: PhantomData }
+        Reader { stream, lines: super::LineReader::new(), _pipe: PhantomData }
     }
 }
 
@@ -106,9 +105,7 @@ impl Drop for Pipe {
 /// Reads whole messages from a pipe.
 pub struct Reader<'a> {
     stream: Option<UnixStream>,
-    buf: Vec<u8>,
-    start: usize,
-    skipped: u64,
+    lines: super::LineReader,
     _pipe: PhantomData<&'a Pipe>,
 }
 
@@ -117,31 +114,6 @@ impl Reader<'_> {
     /// is gone.
     pub fn recv<T: DeserializeOwned>(&mut self) -> io::Result<T> {
         let stream = self.stream.as_mut().ok_or(io::ErrorKind::NotConnected)?;
-        loop {
-            if let Some(end) = self.buf[self.start..].iter().position(|&b| b == b'\n') {
-                let line = &self.buf[self.start..self.start + end];
-                self.start += end + 1;
-                if let Some(msg) = super::parse(line, &mut self.skipped) {
-                    return Ok(msg);
-                }
-                continue;
-            }
-            self.buf.drain(..self.start);
-            self.start = 0;
-            let len = self.buf.len();
-            self.buf.resize(len + 16 * 1024, 0);
-            match stream.read(&mut self.buf[len..]) {
-                Ok(0) => {
-                    self.buf.truncate(len);
-                    return Err(io::ErrorKind::UnexpectedEof.into());
-                }
-                Ok(n) => self.buf.truncate(len + n),
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => self.buf.truncate(len),
-                Err(e) => {
-                    self.buf.truncate(len);
-                    return Err(e);
-                }
-            }
-        }
+        self.lines.recv(|buf| stream.read(buf))
     }
 }

@@ -6,8 +6,8 @@ use crate::ui::MainView;
 use crate::widgets::{Kind, body, button, caption, chip, display, group, icon_button, info_tip, labelled, row, section, segmented, switch};
 use gpui::prelude::FluentBuilder;
 use gpui::{AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px};
-use open_controller_core::i18n::{self, Lang, Text, fill};
-use open_controller_core::ipc::ToTray;
+use open_controller_core::i18n::{Lang, Text, fill};
+use open_controller_core::ipc::{Pref, ToTray};
 use open_controller_core::platform::{DRIVER_CHOICE, VIRTUAL_PADS, VirtualDriver};
 use open_controller_core::{Driver, Snapshot};
 
@@ -23,11 +23,10 @@ impl MainView {
     /// Switches the window at once and asks the resident process to keep the choice.
     fn set_language(&mut self, lang: Lang, cx: &mut Context<Self>) {
         self.model.update(cx, |m, cx| {
-            m.prefs.lang = lang;
-            m.text = i18n::text(lang);
+            m.prefs.language = lang;
             cx.notify();
         });
-        self.send(ToTray::SetLanguage(lang), cx);
+        self.send(ToTray::SetPref(Pref::Language(lang)), cx);
     }
 
     fn set_virtual_driver(&mut self, driver: VirtualDriver, cx: &mut Context<Self>) {
@@ -39,7 +38,7 @@ impl MainView {
             m.prefs.virtual_driver = driver;
             cx.notify();
         });
-        self.send(ToTray::SetVirtualDriver(driver), cx);
+        self.send(ToTray::SetPref(Pref::VirtualDriver(driver)), cx);
     }
 
     /// The driver that makes the virtual controllers: ViGEmBus, or the experimental VIIPER.
@@ -78,8 +77,8 @@ impl MainView {
     pub fn render_settings(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
         let model = self.model.read(cx);
-        let text: &'static Text = model.text;
-        let prefs = model.prefs;
+        let text: &'static Text = model.text();
+        let (prefs, autostart, lang) = (model.prefs, model.autostart, model.lang());
         let connected = model.connected();
         let snap = model.snapshot.clone();
 
@@ -100,13 +99,29 @@ impl MainView {
         };
         // Where no controller is made, none is hidden either.
         let options = group()
-            .when(VIRTUAL_PADS, |g| g.child(toggle("hide", text.hide_originals, hide_hint, prefs.hide_originals, ToTray::SetHiding, cx)))
-            .child(toggle("autostart", start_label, "", prefs.autostart, ToTray::SetAutostart, cx))
-            .child(toggle("updates", text.check_updates, text.check_updates_hint, prefs.check_updates, ToTray::SetCheckUpdates, cx))
+            .when(VIRTUAL_PADS, |g| {
+                g.child(toggle(
+                    "hide",
+                    text.hide_originals,
+                    hide_hint,
+                    prefs.hide_originals,
+                    |on| ToTray::SetPref(Pref::HideOriginals(on)),
+                    cx,
+                ))
+            })
+            .child(toggle("autostart", start_label, "", autostart, ToTray::SetAutostart, cx))
+            .child(toggle(
+                "updates",
+                text.check_updates,
+                text.check_updates_hint,
+                prefs.check_updates,
+                |on| ToTray::SetPref(Pref::CheckUpdates(on)),
+                cx,
+            ))
             .child(row(&t).child(div().flex_1().child(body(text.language, t.text))).child(segmented(
                 "language",
                 Lang::ALL.iter().map(|&l| (l, l.name().into())).collect(),
-                prefs.lang,
+                lang,
                 &t,
                 cx,
                 |this, lang, cx| this.set_language(lang, cx),

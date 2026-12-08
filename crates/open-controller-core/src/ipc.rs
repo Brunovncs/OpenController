@@ -3,12 +3,14 @@
 //! channel only the user can open: a named pipe local to the session on Windows, a Unix socket
 //! in the user's runtime directory elsewhere.
 
-use crate::engine::{PadKey, Snapshot};
+use crate::engine::{Command, PadKey, Snapshot};
 use crate::i18n::Lang;
 use crate::platform::VirtualDriver;
 use crate::profile::Edit;
 use crate::report::Diagnosis;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use std::io;
 
 #[cfg_attr(windows, path = "ipc/windows.rs")]
 #[cfg_attr(unix, path = "ipc/unix.rs")]
@@ -18,13 +20,18 @@ pub use pipe::{Pipe, Reader, is_disconnect, remove_socket};
 
 /// The version of these messages. Raised whenever either side would misread the other's, so a
 /// window from one release meeting a resident process from another can tell.
-pub const PROTO: u32 = 3;
+pub const PROTO: u32 = 4;
 
 /// What the resident process tells the window.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToWindow {
     Snapshot(Snapshot),
-    Prefs(Prefs),
+    /// The preferences, and whether OpenController starts with the system, which the system
+    /// keeps rather than the settings.
+    Prefs {
+        prefs: Prefs,
+        autostart: bool,
+    },
     /// The answer to [`ToTray::Diagnose`]; `None` when the controller is gone.
     Diagnosis(PadKey, Option<Box<Diagnosis>>),
     /// The first message on a connection. Resident processes before it send none.
@@ -39,7 +46,7 @@ pub enum ToWindow {
 
 /// Reads one line as a message. A line that does not parse is skipped, but counted and logged,
 /// so a program on the other end that speaks another version does not go unnoticed.
-pub(crate) fn parse<T: serde::de::DeserializeOwned>(line: &[u8], skipped: &mut u64) -> Option<T> {
+fn parse<T: DeserializeOwned>(line: &[u8], skipped: &mut u64) -> Option<T> {
     match serde_json::from_slice(line) {
         Ok(msg) => Some(msg),
         Err(e) => {
@@ -53,14 +60,60 @@ pub(crate) fn parse<T: serde::de::DeserializeOwned>(line: &[u8], skipped: &mut u
     }
 }
 
+/// A message as it goes out: one line of JSON.
+pub(crate) fn encode_line<T: Serialize>(msg: &T) -> io::Result<Vec<u8>> {
+    let mut line = serde_json::to_vec(msg).map_err(io::Error::other)?;
+    line.push(b'\n');
+    Ok(line)
+}
+
+/// Cuts what comes in on a connection into messages, one per line, whatever the reads it
+/// arrives in.
+pub(crate) struct LineReader {
+    buf: Vec<u8>,
+    start: usize,
+    skipped: u64,
+}
+
+impl LineReader {
+    pub(crate) fn new() -> LineReader {
+        LineReader { buf: Vec::with_capacity(16 * 1024), start: 0, skipped: 0 }
+    }
+
+    /// The next message, reading more with `read` while no whole line is waiting. Unreadable
+    /// lines are skipped; an error means the other side is gone.
+    pub(crate) fn recv<T: DeserializeOwned>(&mut self, mut read: impl FnMut(&mut [u8]) -> io::Result<usize>) -> io::Result<T> {
+        loop {
+            if let Some(end) = self.buf[self.start..].iter().position(|&b| b == b'\n') {
+                let line = &self.buf[self.start..self.start + end];
+                self.start += end + 1;
+                if let Some(msg) = parse(line, &mut self.skipped) {
+                    return Ok(msg);
+                }
+                continue;
+            }
+            self.buf.drain(..self.start);
+            self.start = 0;
+            let len = self.buf.len();
+            self.buf.resize(len + 16 * 1024, 0);
+            let got = read(&mut self.buf[len..]);
+            self.buf.truncate(len + got.as_ref().map_or(0, |&n| n));
+            match got {
+                Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+                Ok(_) => {}
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        }
+    }
+}
+
 /// What the window asks of the resident process.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToTray {
     TriggerPreview(PadKey, Option<[crate::lab::TriggerEffect; 2]>),
-    SetHiding(bool),
+    SetPref(Pref),
     SetAutostart(bool),
-    SetCheckUpdates(bool),
-    SetLanguage(Lang),
     Identify(PadKey),
     PowerOff(PadKey),
     /// Changes the profiles of the controllers whose settings are kept under `store`.
@@ -75,10 +128,6 @@ pub enum ToTray {
     /// A report is open on this controller, or none is: its joystick is then read by its own
     /// numbering, so the report can name buttons its mapping leaves out.
     RawInput(Option<PadKey>),
-    /// The driver that makes the virtual controllers (Windows).
-    SetVirtualDriver(VirtualDriver),
-    /// Each Joy-Con a controller of its own, or left and right ones joined in pairs.
-    SplitJoyCons(bool),
     /// Whether the window is the one in front: behind a game it is sent live input less often.
     Focused(bool),
     /// A joystick SDL has no layout for gets one its owner made: its GUID, a name, and the
@@ -95,17 +144,67 @@ pub enum ToTray {
     Quit,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// What the person picks in the settings, kept in `settings.json` under these names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
+    /// Hide the original controllers from games while OpenController runs (needs HidHide).
     pub hide_originals: bool,
-    pub autostart: bool,
     /// Ask GitHub for a newer version when the window opens.
     pub check_updates: bool,
-    pub lang: Lang,
+    /// The interface's language; English until another is picked.
+    pub language: Lang,
+    /// The driver that makes the virtual controllers on Windows: ViGEmBus, or the experimental
+    /// VIIPER. A value this version does not know reads as ViGEmBus; a version without the field
+    /// ignores it.
     pub virtual_driver: VirtualDriver,
-    /// Each Joy-Con a controller of its own, held sideways.
+    /// Each Joy-Con a controller of its own, held sideways, rather than a left and a right one
+    /// joined into one.
     pub split_joycons: bool,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Prefs {
+            hide_originals: true,
+            check_updates: true,
+            language: Lang::En,
+            virtual_driver: VirtualDriver::ViGEmBus,
+            split_joycons: false,
+        }
+    }
+}
+
+/// One preference, picked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Pref {
+    HideOriginals(bool),
+    CheckUpdates(bool),
+    Language(Lang),
+    VirtualDriver(VirtualDriver),
+    SplitJoyCons(bool),
+}
+
+impl Pref {
+    pub fn apply(self, prefs: &mut Prefs) {
+        match self {
+            Pref::HideOriginals(on) => prefs.hide_originals = on,
+            Pref::CheckUpdates(on) => prefs.check_updates = on,
+            Pref::Language(lang) => prefs.language = lang,
+            Pref::VirtualDriver(driver) => prefs.virtual_driver = driver,
+            Pref::SplitJoyCons(on) => prefs.split_joycons = on,
+        }
+    }
+
+    /// What the engine is told when it changes, for the ones it works by.
+    pub fn command(self) -> Option<Command> {
+        match self {
+            Pref::HideOriginals(on) => Some(Command::SetHiding(on)),
+            Pref::VirtualDriver(driver) => Some(Command::SetVirtualDriver(driver)),
+            Pref::SplitJoyCons(on) => Some(Command::SplitJoyCons(on)),
+            Pref::CheckUpdates(_) | Pref::Language(_) => None,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -114,15 +213,15 @@ mod tests {
     use super::*;
     use crate::engine::Snapshot;
 
-    fn prefs() -> Prefs {
-        Prefs {
-            hide_originals: true,
-            autostart: false,
+    fn prefs() -> ToWindow {
+        let prefs = Prefs {
+            hide_originals: false,
             check_updates: true,
-            lang: Lang::Pt,
+            language: Lang::Pt,
             virtual_driver: VirtualDriver::Viiper,
             split_joycons: true,
-        }
+        };
+        ToWindow::Prefs { prefs, autostart: true }
     }
 
     #[test]
@@ -133,7 +232,7 @@ mod tests {
             let pipe = Pipe::create_at(&server_name).expect("create");
             pipe.accept().expect("accept");
             pipe.send(&ToWindow::Hello { proto: PROTO, version: "1.2.3".into() }).unwrap();
-            pipe.send(&ToWindow::Prefs(prefs())).unwrap();
+            pipe.send(&prefs()).unwrap();
             // A large message, split across several reads.
             let big = Snapshot { sdl_error: Some("x".repeat(100_000)), ..Snapshot::default() };
             pipe.send(&ToWindow::Snapshot(big)).unwrap();
@@ -151,7 +250,7 @@ mod tests {
         };
         let mut r = client.reader();
         assert_eq!(r.recv::<ToWindow>().unwrap(), ToWindow::Hello { proto: PROTO, version: "1.2.3".into() });
-        assert_eq!(r.recv::<ToWindow>().unwrap(), ToWindow::Prefs(prefs()));
+        assert_eq!(r.recv::<ToWindow>().unwrap(), prefs());
         match r.recv::<ToWindow>().unwrap() {
             ToWindow::Snapshot(s) => assert_eq!(s.sdl_error.map(|e| e.len()), Some(100_000)),
             other => panic!("{other:?}"),
@@ -169,5 +268,43 @@ mod tests {
         assert_eq!(parse::<ToWindow>(b"{\"Later\":1}", &mut skipped), None);
         assert_eq!(parse::<ToWindow>(b"not json", &mut skipped), None);
         assert_eq!(skipped, 2);
+    }
+
+    #[test]
+    fn lines_are_whole_messages_whatever_the_reads() {
+        let mut bytes = Vec::new();
+        for m in [ToTray::Identify(PadKey::Slot(1)), ToTray::Quit, ToTray::SetPref(Pref::Language(Lang::ZhCn))] {
+            bytes.extend(encode_line(&m).unwrap());
+        }
+        bytes.extend(b"not json\n");
+        bytes.extend(encode_line(&ToTray::Quit).unwrap());
+        let mut chunks = bytes.chunks(3).peekable();
+        let mut interrupted = false;
+        let mut read = |buf: &mut [u8]| {
+            interrupted = !interrupted;
+            if interrupted {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            let Some(c) = chunks.next() else { return Ok(0) };
+            buf[..c.len()].copy_from_slice(c);
+            Ok(c.len())
+        };
+        let mut lines = LineReader::new();
+        assert_eq!(lines.recv::<ToTray>(&mut read).unwrap(), ToTray::Identify(PadKey::Slot(1)));
+        assert_eq!(lines.recv::<ToTray>(&mut read).unwrap(), ToTray::Quit);
+        assert_eq!(lines.recv::<ToTray>(&mut read).unwrap(), ToTray::SetPref(Pref::Language(Lang::ZhCn)));
+        assert_eq!(lines.recv::<ToTray>(&mut read).unwrap(), ToTray::Quit, "the line that does not parse is skipped");
+        assert_eq!(lines.recv::<ToTray>(&mut read).unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+        assert_eq!(lines.skipped, 1);
+    }
+
+    #[test]
+    fn a_pref_changes_only_itself() {
+        let mut p = Prefs::default();
+        Pref::Language(Lang::Pt).apply(&mut p);
+        Pref::HideOriginals(false).apply(&mut p);
+        assert_eq!(p, Prefs { language: Lang::Pt, hide_originals: false, ..Prefs::default() });
+        assert!(Pref::CheckUpdates(false).command().is_none());
+        assert!(matches!(Pref::SplitJoyCons(true).command(), Some(Command::SplitJoyCons(true))));
     }
 }

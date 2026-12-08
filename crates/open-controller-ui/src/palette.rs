@@ -15,8 +15,9 @@ const WIDTH: f32 = 232.;
 const HEIGHT: f32 = 140.;
 const BAR: f32 = 14.;
 const KNOB: f32 = 14.;
-/// The shortest time between two colours sent while dragging: each one is saved to disk before
-/// the light takes it, and a slow disk would leave the light behind the mouse.
+/// The shortest time between two colours sent while dragging: each one has the resident process
+/// write the light to the controller and send every controller back, too much at the mouse's
+/// rate.
 const SEND_GAP: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -67,24 +68,31 @@ pub fn rgb_to_hsv(rgb: [u8; 3]) -> [f32; 3] {
     [h, if max == 0. { 0. } else { range / max }, max]
 }
 
+impl Palette {
+    pub fn dragging(&self) -> bool {
+        self.drag.is_some()
+    }
+}
+
 fn color([r, g, b]: [u8; 3]) -> Hsla {
     rgb(u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)).into()
 }
 
 impl MainView {
     pub fn palette_open(&self, key: PadKey) -> bool {
-        self.palette.as_ref().is_some_and(|p| p.key == key)
+        self.page.palette.as_ref().is_some_and(|p| p.key == key)
     }
 
     pub fn toggle_palette(&mut self, key: PadKey, current: [u8; 3], cx: &mut Context<Self>) {
-        self.palette = (!self.palette_open(key)).then(|| Palette { key, hsv: rgb_to_hsv(current), drag: None, sent: None, pending: None });
+        self.page.palette =
+            (!self.palette_open(key)).then(|| Palette { key, hsv: rgb_to_hsv(current), drag: None, sent: None, pending: None });
         cx.notify();
     }
 
     /// Follows a colour picked elsewhere (a swatch, the code typed), unless it is the one the
     /// palette shows, which its hue and saturation could not be told back from.
     pub fn follow_palette(&mut self, key: PadKey, current: [u8; 3]) {
-        if let Some(p) = self.palette.as_mut().filter(|p| p.key == key && p.drag.is_none() && p.pending.is_none())
+        if let Some(p) = self.page.palette.as_mut().filter(|p| p.key == key && p.drag.is_none() && p.pending.is_none())
             && hsv_to_rgb(p.hsv) != current
         {
             p.hsv = rgb_to_hsv(current);
@@ -92,7 +100,7 @@ impl MainView {
     }
 
     fn palette_at(&mut self, part: Part, bounds: Bounds<Pixels>, at: Point<Pixels>, start: bool, cx: &mut Context<Self>) {
-        let Some(p) = self.palette.as_mut() else { return };
+        let Some(p) = self.page.palette.as_mut() else { return };
         if start {
             p.drag = Some(part);
         } else if p.drag != Some(part) {
@@ -112,13 +120,13 @@ impl MainView {
     }
 
     fn palette_release(&mut self, cx: &mut Context<Self>) {
-        let Some(p) = self.palette.as_mut().filter(|p| p.drag.is_some()) else { return };
+        let Some(p) = self.page.palette.as_mut().filter(|p| p.drag.is_some()) else { return };
         p.drag = None;
         self.send_palette(cx);
     }
 
     fn send_palette(&mut self, cx: &mut Context<Self>) {
-        let Some(p) = self.palette.as_mut() else { return };
+        let Some(p) = self.page.palette.as_mut() else { return };
         let Some(rgb) = p.pending.take() else { return };
         p.sent = Some(Instant::now());
         let key = p.key;
@@ -126,7 +134,7 @@ impl MainView {
     }
 
     pub fn palette_view(&self, key: PadKey, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let p = self.palette.as_ref().filter(|p| p.key == key)?;
+        let p = self.page.palette.as_ref().filter(|p| p.key == key)?;
         let view = cx.entity();
         let [h, s, v] = p.hsv;
         let knob = |c: Hsla| div().absolute().size(px(KNOB)).rounded_full().border_2().border_color(gpui::white()).bg(c).shadow_sm();

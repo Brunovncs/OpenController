@@ -81,7 +81,10 @@ pub fn follow_console(control: Arc<Control>) {
             std::thread::sleep(Duration::from_secs(2));
             match in_use() {
                 Some(true) => control.resume(),
-                Some(false) => control.engine.pause(),
+                Some(false) => {
+                    control.flush();
+                    control.engine.pause();
+                }
                 None => {}
             }
         }
@@ -101,6 +104,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     if msg == WM_ENDSESSION && wparam != 0 {
         // Signing out or shutting down: the process may be ended as soon as this returns.
         if let Some(c) = CONTROL.get() {
+            c.flush();
             c.engine.stop();
         }
         return 0;
@@ -115,29 +119,28 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             }
         });
     }
-    if msg > WM_APP && msg <= WM_APP + Msg::Quit as u32 {
+    if let Some(m) = msg.checked_sub(WM_APP).and_then(|n| Msg::try_from(n).ok()) {
         let handled = STATE.with(|cell| {
             let Ok(mut s) = cell.try_borrow_mut() else { return false };
             let Some(s) = s.as_mut() else { return true };
-            match msg - WM_APP {
+            match m {
                 // A snapshot changes only the count; the preferences (a registry read and the
                 // whole menu) only when they change.
-                1 => {
+                Msg::Snapshot => {
                     let n = s.control.engine.pad_count();
-                    let lang = s.control.lang();
                     if let Some(t) = s.tray.as_mut() {
-                        t.set_count(lang, n);
+                        t.set_count(n);
                     }
                 }
-                2 => {
+                Msg::Prefs => {
                     let (n, prefs) = (s.control.engine.pad_count(), s.control.prefs());
                     if let Some(t) = s.tray.as_mut() {
                         t.sync(prefs);
-                        t.set_count(prefs.lang, n);
+                        t.set_count(n);
                     }
                 }
-                3 => open_window(),
-                _ => unsafe { PostQuitMessage(0) },
+                Msg::Open => open_window(),
+                Msg::Quit => unsafe { PostQuitMessage(0) },
             }
             true
         });
@@ -165,8 +168,7 @@ pub fn prepare() -> (Waker, MainLoop) {
 }
 
 pub fn run(control: &Arc<Control>, _: MainLoop, args: &Args) {
-    let prefs = control.prefs();
-    let tray = Tray::install(i18n::text(prefs.lang), prefs, control.clone());
+    let tray = Tray::install(control.prefs(), control.clone());
     foreground::watch();
     STATE.with_borrow_mut(|s| *s = Some(MainState { control: control.clone(), tray }));
     if !args.minimized {

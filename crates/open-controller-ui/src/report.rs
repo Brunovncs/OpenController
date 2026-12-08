@@ -85,7 +85,7 @@ pub enum Stage {
 }
 
 pub struct Report {
-    pub key: PadKey,
+    pub id: crate::ui::PadId,
     /// Opened from the notice of a controller that is not on the list or has no layout.
     pub unknown: bool,
     pub model: Entity<TextField>,
@@ -577,13 +577,13 @@ fn plausible_email(e: &str) -> bool {
 impl MainView {
     pub fn open_report(&mut self, key: PadKey, unknown: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pad) = self.pad(key, cx) else { return };
-        let text = self.model.read(cx).text;
+        let text = self.model.read(cx).text();
         let model = cx.new(|cx| TextField::new(cx, false, 120).placeholder(text.report_model_placeholder));
         let message = cx.new(|cx| TextField::new(cx, true, 3000).placeholder(text.report_message_placeholder));
         let email = cx.new(|cx| TextField::new(cx, false, 200).placeholder("email@example.com"));
         model.focus_handle(cx).focus(window, cx);
         self.report = Some(Report {
-            key,
+            id: crate::ui::PadId::of(&pad),
             unknown,
             model,
             message,
@@ -668,13 +668,13 @@ impl MainView {
     fn report_text(&self, cx: &Context<Self>) -> String {
         let Some(r) = &self.report else { return String::new() };
         let m = self.model.read(cx);
-        let d = m.diagnosis.as_ref().filter(|(k, _)| *k == r.key).and_then(|(_, d)| d.as_deref());
-        compose(r, d, &m.snapshot, m.prefs.lang.name())
+        let d = m.diagnosis.as_ref().filter(|(k, _)| *k == r.id.key).and_then(|(_, d)| d.as_deref());
+        compose(r, d, &m.snapshot, m.lang().name())
     }
 
     fn send_report(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let report_text = self.report_text(cx);
-        let mapping = self.report.as_ref().and_then(|r| self.mapping_of(r.key, &r.pad, cx));
+        let mapping = self.report.as_ref().and_then(|r| self.mapping_of(r.id.key, &r.pad, cx));
         let Some(r) = self.report.as_mut() else { return };
         let email = r.email.read(cx).text().trim().to_string();
         r.bad_email = !email.is_empty() && !plausible_email(&email);
@@ -702,7 +702,7 @@ impl MainView {
             source: "app",
             version: env!("CARGO_PKG_VERSION").to_string(),
             system: r.system.clone().unwrap_or_default(),
-            lang: format!("{:?}", self.model.read(cx).prefs.lang).to_lowercase(),
+            lang: format!("{:?}", self.model.read(cx).lang()).to_lowercase(),
             controller: format!("{} ({:04x}:{:04x})", r.pad.name, r.pad.vendor, r.pad.product),
             model: r.model.read(cx).text().trim().to_string(),
             message: r.message.read(cx).text().trim().to_string(),
@@ -739,7 +739,7 @@ impl MainView {
     fn shown_text(&mut self, cx: &mut Context<Self>) -> String {
         let Some(r) = &self.report else { return String::new() };
         let m = self.model.read(cx);
-        let inputs = (m.diagnosis.as_ref().is_some_and(|(k, _)| *k == r.key), r.system.is_some(), m.prefs.lang);
+        let inputs = (m.diagnosis.as_ref().is_some_and(|(k, _)| *k == r.id.key), r.system.is_some(), m.lang());
         let now = Instant::now();
         let kept = r.composed.as_ref().filter(|(at, was, _)| *was == inputs && now < *at + COMPOSE_EVERY);
         if let Some((at, _, text)) = kept {
@@ -774,9 +774,9 @@ impl MainView {
         let r = self.report.as_ref()?;
         let t = self.theme;
         let m = self.model.read(cx);
-        let text = m.text;
-        let waiting = !m.diagnosis.as_ref().is_some_and(|(k, _)| *k == r.key);
-        let gone = m.diagnosis.as_ref().is_some_and(|(k, d)| *k == r.key && d.is_none()) && m.connected();
+        let text = m.text();
+        let waiting = !m.diagnosis.as_ref().is_some_and(|(k, _)| *k == r.id.key);
+        let gone = m.diagnosis.as_ref().is_some_and(|(k, d)| *k == r.id.key && d.is_none()) && m.connected();
 
         let label = |s: &'static str, optional: bool| {
             div()
@@ -811,7 +811,7 @@ impl MainView {
                 .into_any_element(),
             state => {
                 let sending = *state == Stage::Sending;
-                let arrived = r.arrived(self.mapping_of(r.key, &r.pad, cx).as_deref());
+                let arrived = r.arrived(self.mapping_of(r.id.key, &r.pad, cx).as_deref());
                 let arrived_text = if arrived.is_empty() { text.report_nothing_pressed.to_string() } else { arrived.join(", ") };
                 let failure = match state {
                     Stage::Failed(e) if e == "rate" => Some(text.report_rate.to_string()),

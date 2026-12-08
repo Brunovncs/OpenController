@@ -9,7 +9,7 @@ use crate::keys;
 use crate::report;
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme::{Theme, icon as glyph, radius};
-use crate::ui::{MainView, Screen, Section, Tab};
+use crate::ui::{MainView, Section, Tab};
 use crate::widgets::{
     Kind, body, button, caption, card, chip, display, group, icon, icon_button, keycap, labelled, row, segmented, stage, strong, switch,
     title, with_tip,
@@ -213,6 +213,12 @@ pub struct ColorInput {
     _events: Subscription,
 }
 
+impl ColorInput {
+    pub fn field(&self) -> &Entity<TextField> {
+        &self.field
+    }
+}
+
 fn parse_rgb(value: &str) -> Option<[u8; 3]> {
     let s = value.trim().strip_prefix('#').unwrap_or(value.trim());
     if s.len() != 6 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -270,7 +276,7 @@ impl MainView {
     }
 
     fn save_steps(&mut self, key: PadKey, cx: &mut Context<Self>) {
-        let Some(e) = &self.editor else { return };
+        let Some(e) = &self.page.editor else { return };
         let (button, steps) = (e.button, e.steps.clone());
         self.bind_now(key, button, Some(Action::Macro(steps)), cx);
     }
@@ -285,7 +291,7 @@ impl MainView {
     /// Opens a box in place of profile `i`'s name. Enter keeps what was typed, Escape does not.
     fn start_renaming(&mut self, key: PadKey, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pad) = self.pad(key, cx) else { return };
-        let text = self.model.read(cx).text;
+        let text = self.model.read(cx).text();
         let current = pad.profiles.list.get(i).map(|p| p.name.clone()).unwrap_or_default();
         let field = cx.new(|cx| TextField::new(cx, false, profile::MAX_NAME).placeholder(profile_name(text, "", i)));
         field.update(cx, |f, cx| f.set_text_selected(&current, cx));
@@ -297,7 +303,7 @@ impl MainView {
             }
         });
         field.focus_handle(cx).focus(window, cx);
-        if let Some(m) = self.profile_menu.as_mut() {
+        if let Some(m) = self.page.profile_menu.as_mut() {
             m.renaming = Some(Rename { profile: i, field, _events: events });
         }
         cx.notify();
@@ -310,7 +316,7 @@ impl MainView {
             let open = cx.background_executor().spawn(async { crate::programs::open() }).await;
             let _ = this.update(cx, |this, cx| {
                 // Not when the menu it is in closed meanwhile.
-                if let Some(m) = this.profile_menu.as_mut() {
+                if let Some(m) = this.page.profile_menu.as_mut() {
                     m.picker = Some(open);
                     cx.notify();
                 }
@@ -333,12 +339,12 @@ impl MainView {
             }
         });
         field.focus_handle(cx).focus(window, cx);
-        self.naming = Some((field, events));
+        self.page.naming = Some((field, events));
         cx.notify();
     }
 
     pub fn stop_naming(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.naming.take().is_some() {
+        if self.page.naming.take().is_some() {
             self.focus.focus(window, cx);
         }
         cx.notify();
@@ -347,7 +353,7 @@ impl MainView {
     /// Saves the profile in use to a file the person picks, to share or keep.
     fn export_profile(&mut self, key: PadKey, cx: &mut Context<Self>) {
         let Some(pad) = self.pad(key, cx) else { return };
-        let text = self.model.read(cx).text;
+        let text = self.model.read(cx).text();
         let i = pad.profiles.active;
         let profile_label = profile_name(text, &pad.profiles.active().name, i);
         let suggested: String = format!("{} - {profile_label}.json", pad.name)
@@ -366,7 +372,7 @@ impl MainView {
                     Ok(()) => (fill(text.profile_exported, path.display()), false),
                     Err(e) => (fill(text.profile_not_saved, e), true),
                 };
-                if let Some(m) = this.profile_menu.as_mut() {
+                if let Some(m) = this.page.profile_menu.as_mut() {
                     m.notice = Some(notice);
                 }
                 cx.notify();
@@ -377,7 +383,7 @@ impl MainView {
 
     /// Adds a profile from a file another export wrote, as the one in use.
     fn import_profile(&mut self, key: PadKey, cx: &mut Context<Self>) {
-        let text = self.model.read(cx).text;
+        let text = self.model.read(cx).text();
         let picked = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = picked.await else { return };
@@ -391,13 +397,13 @@ impl MainView {
             let _ = this.update(cx, |this, cx| {
                 let notice = match profile {
                     Ok(p) => {
-                        this.editor = None;
+                        this.page.editor = None;
                         this.edit_now(key, Edit::Import(Box::new(p)), cx);
                         (text.profile_imported.to_string(), false)
                     }
                     Err(e) => (fill(text.profile_not_read, e), true),
                 };
-                if let Some(m) = this.profile_menu.as_mut() {
+                if let Some(m) = this.page.profile_menu.as_mut() {
                     m.notice = Some(notice);
                 }
                 cx.notify();
@@ -407,7 +413,7 @@ impl MainView {
     }
 
     pub fn stop_renaming(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.profile_menu.as_mut().and_then(|m| m.renaming.take()).is_some() {
+        if self.page.profile_menu.as_mut().and_then(|m| m.renaming.take()).is_some() {
             self.focus.focus(window, cx);
         }
         cx.notify();
@@ -415,13 +421,13 @@ impl MainView {
 
     pub fn render_device(&mut self, pad: &PadView, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
-        let text = self.model.read(cx).text;
+        let text = self.model.read(cx).text();
         let key = pad.key;
         let kept = kept_native(pad);
         let assignable = pad.store.is_some() && !kept;
 
         // The name, with a pencil to give it another while it has a place to keep it.
-        let title_row: AnyElement = match &self.naming {
+        let title_row: AnyElement = match &self.page.naming {
             Some((field, _)) => div().max_w(px(420.)).child(field.clone()).into_any_element(),
             None => {
                 let shown = pad.clone();
@@ -482,10 +488,9 @@ impl MainView {
             // Every pair of Joy-Cons splits, or every Joy-Con joins the other side's again.
             .when(pad.family == Family::JoyCons, |d| {
                 let split = !sideways(pad);
-                d.child(
-                    button("split", if split { text.split_joycons } else { text.join_joycons }, Kind::Standard, &t)
-                        .on_click(cx.listener(move |this, _, _, cx| this.send(ToTray::SplitJoyCons(split), cx))),
-                )
+                d.child(button("split", if split { text.split_joycons } else { text.join_joycons }, Kind::Standard, &t).on_click(
+                    cx.listener(move |this, _, _, cx| this.send(ToTray::SetPref(open_controller_core::ipc::Pref::SplitJoyCons(split)), cx)),
+                ))
             });
 
         let mut sections = vec![(Section::Buttons, glyph::BUTTONS, text.nav_buttons)];
@@ -502,7 +507,7 @@ impl MainView {
         if pad.store.is_some() && !crate::lab::tabs(pad).is_empty() {
             sections.insert(sections.len() - 1, (Section::Lab, glyph::BOLT, text.lab.nav));
         }
-        let current = if sections.iter().any(|s| s.0 == self.section) { self.section } else { Section::Buttons };
+        let current = if sections.iter().any(|s| s.0 == self.page.section) { self.page.section } else { Section::Buttons };
         let mut rail = div().flex().flex_col().flex_none().w(px(196.)).gap(px(4.));
         for (i, (s, g, label)) in sections.into_iter().enumerate() {
             let on = s == current;
@@ -598,7 +603,7 @@ impl MainView {
                         ),
                 )
             })
-            .when(self.profile_menu.is_some() && assignable, |d| {
+            .when(self.page.profile_menu.is_some() && assignable, |d| {
                 d.child(crate::motion::enter(div().child(self.profile_menu(pad, text, cx)), "profile-menu"))
             })
             .when(pad.in_use != pad.profiles.active && !kept, |d| {
@@ -668,15 +673,15 @@ impl MainView {
             .rounded(px(radius::CONTROL))
             .bg(t.control)
             .border_1()
-            .border_color(if self.profile_menu.is_some() { t.accent } else { t.stroke })
+            .border_color(if self.page.profile_menu.is_some() { t.accent } else { t.stroke })
             .cursor_pointer()
             .hover(move |s| s.bg(t.control_hover))
             .on_click(cx.listener(|this, _, window, cx| {
-                if this.profile_menu.is_some() {
+                if this.page.profile_menu.is_some() {
                     this.stop_renaming(window, cx);
-                    this.profile_menu = None;
+                    this.page.profile_menu = None;
                 } else {
-                    this.profile_menu = Some(ProfileMenu::default());
+                    this.page.profile_menu = Some(ProfileMenu::default());
                 }
                 cx.notify();
             }))
@@ -693,7 +698,7 @@ impl MainView {
         let mut list = div().flex().flex_col().gap(px(2.));
         for (i, p) in pad.profiles.list.iter().enumerate() {
             let on = i == pad.profiles.active;
-            let renaming = self.profile_menu.as_ref().and_then(|m| m.renaming.as_ref());
+            let renaming = self.page.profile_menu.as_ref().and_then(|m| m.renaming.as_ref());
             let name: AnyElement = match renaming.filter(|r| r.profile == i) {
                 Some(r) => div().flex_1().min_w(px(0.)).child(r.field.clone()).into_any_element(),
                 None => body(profile_name(text, &p.name, i), t.text).flex_1().into_any_element(),
@@ -711,8 +716,8 @@ impl MainView {
                     .when(on, |d| d.bg(t.accent_soft))
                     .when(!on, |d| d.hover(move |s| s.bg(t.control)))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if this.profile_menu.as_ref().is_none_or(|m| m.renaming.is_none()) {
-                            this.editor = None;
+                        if this.page.profile_menu.as_ref().is_none_or(|m| m.renaming.is_none()) {
+                            this.page.editor = None;
                             this.edit_now(key, Edit::Select(i), cx);
                         }
                     }))
@@ -727,7 +732,7 @@ impl MainView {
                             move |this, _, window, cx| {
                                 cx.stop_propagation();
                                 this.stop_renaming(window, cx);
-                                this.editor = None;
+                                this.page.editor = None;
                                 this.edit_now(key, Edit::Delete(i), cx);
                             },
                         )))
@@ -761,14 +766,15 @@ impl MainView {
                         )
                         .child(button("new-profile", text.new_profile, Kind::Standard, &t).on_click(cx.listener(
                             move |this, _, _, cx| {
-                                this.editor = None;
+                                this.page.editor = None;
                                 this.edit_now(key, Edit::Add(String::new()), cx);
                             },
                         )))
                     }),
             )
             .children(
-                self.profile_menu
+                self.page
+                    .profile_menu
                     .as_ref()
                     .and_then(|m| m.notice.clone())
                     .map(|(message, failed)| caption(message, if failed { t.critical } else { t.text2 }).px(px(6.)).pb(px(4.))),
@@ -803,7 +809,7 @@ impl MainView {
                     }))),
             );
         }
-        let picker = self.profile_menu.as_ref().and_then(|m| m.picker.clone()).map(|open| {
+        let picker = self.page.profile_menu.as_ref().and_then(|m| m.picker.clone()).map(|open| {
             let mut list = div().flex().flex_wrap().gap(px(6.));
             if open.is_empty() {
                 list = list.child(caption(text.no_open_programs, t.text3));
@@ -824,7 +830,7 @@ impl MainView {
                         .hover(move |s| s.bg(t.control))
                         .child(caption(p, t.text))
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(m) = this.profile_menu.as_mut() {
+                            if let Some(m) = this.page.profile_menu.as_mut() {
                                 m.picker = None;
                             }
                             this.edit_now(key, Edit::AddProgram(i, name.clone()), cx);
@@ -856,7 +862,7 @@ impl MainView {
                     ))
                     .child(button("add-program", text.add_program, Kind::Subtle, &t).text_color(t.accent).on_click(cx.listener(
                         |this, _, _, cx| {
-                            if this.profile_menu.as_mut().and_then(|m| m.picker.take()).is_none() {
+                            if this.page.profile_menu.as_mut().and_then(|m| m.picker.take()).is_none() {
                                 this.list_programs(cx);
                             }
                             cx.notify();
@@ -871,10 +877,10 @@ impl MainView {
     fn buttons_section(&mut self, pad: &PadView, text: &'static Text, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
         // The button being assigned is outlined, so it can be found on the controller.
-        let selected = self.editor.as_ref().map(|e| e.button);
+        let selected = self.page.editor.as_ref().map(|e| e.button);
         // From behind while a button on the back is being assigned, or when turned over by hand.
         let has_back = art::back_view(pad).is_some();
-        let back = has_back && self.back.unwrap_or_else(|| self.editor.as_ref().is_some_and(|e| art::on_back(pad, e.button)));
+        let back = has_back && self.page.back.unwrap_or_else(|| self.page.editor.as_ref().is_some_and(|e| art::on_back(pad, e.button)));
         let controller = match self.learning_pose(pad) {
             Some(input) => art::controller(&PadView { input, ..pad.clone() }, 1.1, &t),
             None if !window.is_window_active() || cx.reduce_motion() => {
@@ -892,7 +898,7 @@ impl MainView {
         let turn = has_back.then(|| {
             with_tip(
                 icon_button("turn-over", glyph::MOTION, &t).on_click(cx.listener(move |this, _, _, cx| {
-                    this.back = Some(!back);
+                    this.page.back = Some(!back);
                     cx.notify();
                 })),
                 if back { text.show_front } else { text.show_back },
@@ -931,8 +937,8 @@ impl MainView {
 
     /// One button's row: what is printed on it, where it is, what it does. Lit while held.
     fn button_row(&self, pad: &PadView, b: u8, printed: Option<&'static str>, place: String, t: &Theme, cx: &mut Context<Self>) -> Div {
-        let text = self.model.read(cx).text;
-        let selected = self.editor.as_ref().is_some_and(|e| e.button == b);
+        let text = self.model.read(cx).text();
+        let selected = self.page.editor.as_ref().is_some_and(|e| e.button == b);
         let pressed = b < 64 && pad.input.pressed(u32::from(b));
         // Looked up on the click, not copied for every row on every frame.
         let key = pad.key;
@@ -1008,7 +1014,7 @@ impl MainView {
     fn all_buttons_column(&self, pad: &PadView, text: &'static Text, t: &Theme, cx: &mut Context<Self>) -> Div {
         let key = pad.key;
         let bindings = &pad.profiles.active().bindings;
-        let open = self.all_buttons.unwrap_or_else(|| binding::remaps_normal(bindings));
+        let open = self.page.all_buttons.unwrap_or_else(|| binding::remaps_normal(bindings));
         let count = binding::NORMAL.iter().filter(|b| bindings.contains_key(b)).count();
         let tt = *t;
         let header = div()
@@ -1023,9 +1029,9 @@ impl MainView {
             .when(count > 0, |d| d.child(chip(count.to_string(), t.accent, t.accent_soft)))
             .hover(move |s| s.opacity(0.85))
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.all_buttons = Some(!open);
-                if this.editor.as_ref().is_some_and(|e| binding::is_normal(e.button)) {
-                    this.editor = None;
+                this.page.all_buttons = Some(!open);
+                if this.page.editor.as_ref().is_some_and(|e| binding::is_normal(e.button)) {
+                    this.page.editor = None;
                 }
                 cx.notify();
             }));
@@ -1046,10 +1052,10 @@ impl MainView {
 
     /// Clears every assignment of the profile in use, with Undo for a while after.
     fn restore_button(&self, key: PadKey, text: &'static Text, t: &Theme, cx: &mut Context<Self>) -> Div {
-        if self.reset_undo.as_ref().is_some_and(|u| u.0 == key && u.2.elapsed() < UNDO_FOR) {
+        if self.page.reset_undo.as_ref().is_some_and(|u| u.0 == key && u.2.elapsed() < UNDO_FOR) {
             return div().flex().items_center().gap(px(12.)).pt(px(16.)).child(caption(text.reset_done, t.text2)).child(
                 button("undo-reset", text.undo, Kind::Standard, t).on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some((_, all, _)) = this.reset_undo.take() {
+                    if let Some((_, all, _)) = this.page.reset_undo.take() {
                         this.edit_now(key, Edit::SetBindings(all), cx);
                     }
                 })),
@@ -1059,15 +1065,15 @@ impl MainView {
             move |this, _, _, cx| {
                 let Some(pad) = this.pad(key, cx) else { return };
                 let at = std::time::Instant::now();
-                this.reset_undo = Some((key, pad.profiles.active().bindings.clone(), at));
-                this.editor = None;
+                this.page.reset_undo = Some((key, pad.profiles.active().bindings.clone(), at));
+                this.page.editor = None;
                 this.edit_now(key, Edit::ClearBindings, cx);
                 // Undo goes away on its own after a while.
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(UNDO_FOR).await;
                     let _ = this.update(cx, |this, cx| {
-                        if this.reset_undo.as_ref().is_some_and(|u| u.2 == at) {
-                            this.reset_undo = None;
+                        if this.page.reset_undo.as_ref().is_some_and(|u| u.2 == at) {
+                            this.page.reset_undo = None;
                             cx.notify();
                         }
                     });
@@ -1143,18 +1149,18 @@ impl MainView {
             Light::Color(c) => c,
             _ => SWATCHES[7],
         };
-        if self.color_input.as_ref().is_none_or(|c| c.key != key) {
+        if self.page.color_input.as_ref().is_none_or(|c| c.key != key) {
             let field = cx.new(|cx| TextField::new(cx, false, 7).placeholder("#RRGGBB"));
             let events = cx.subscribe(&field, move |this, field, _: &TextFieldEvent, cx| {
-                if matches!(this.screen, Screen::Device(k, _) if k == key)
+                if this.on_page(key)
                     && let Some(color) = parse_rgb(&field.read(cx).text())
                 {
                     this.edit_now(key, Edit::Light(Light::Color(color)), cx);
                 }
             });
-            self.color_input = Some(ColorInput { key, color: None, field, _events: events });
+            self.page.color_input = Some(ColorInput { key, color: None, field, _events: events });
         }
-        let input = self.color_input.as_mut().unwrap();
+        let input = self.page.color_input.as_mut().unwrap();
         if input.color != Some(current_color) {
             input.color = Some(current_color);
             let value = format!("#{:02X}{:02X}{:02X}", current_color[0], current_color[1], current_color[2]);
@@ -1471,7 +1477,7 @@ impl MainView {
     }
 
     fn editor_panel(&self, pad: &PadView, b: u8, text: &'static Text, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let Some(e) = &self.editor else { return div().into_any_element() };
+        let Some(e) = &self.page.editor else { return div().into_any_element() };
         let key = pad.key;
         let current = pad.profiles.active().bindings.get(&b).cloned();
         let keys_only = native(pad);
@@ -1493,7 +1499,7 @@ impl MainView {
                 .when(!on, |d| d.hover(move |s| s.bg(t.layer.opacity(0.5))))
                 .child(body(label, if on { t.text } else { t.text2 }).when(on, |d| d.font_weight(gpui::FontWeight::SEMIBOLD)))
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    let Some(e) = this.editor.as_mut() else { return };
+                    let Some(e) = this.page.editor.as_mut() else { return };
                     e.tab = which;
                     e.recording = which == Tab::Key;
                     e.other_keys = false;
@@ -1564,7 +1570,7 @@ impl MainView {
                             .child(x.label())
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if action.is_none()
-                                    && let Some(e) = this.editor.as_mut()
+                                    && let Some(e) = this.page.editor.as_mut()
                                 {
                                     e.tab = Tab::Nothing;
                                 }
@@ -1579,7 +1585,7 @@ impl MainView {
                     .child(labelled(body(text.xbox_several, t.text), text.xbox_several_desc, t).flex_1())
                     .child(switch(several, text.on, text.off, t))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        let Some(e) = this.editor.as_mut() else { return };
+                        let Some(e) = this.page.editor.as_mut() else { return };
                         e.several = !e.several;
                         // Back to one button: the first of the ones it pressed.
                         if !e.several
@@ -1598,7 +1604,7 @@ impl MainView {
                     .child(labelled(body(text.xbox_repeat, t.text), text.xbox_repeat_desc, t).flex_1())
                     .child(switch(repeat, text.on, text.off, t))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        let Some(e) = this.editor.as_mut() else { return };
+                        let Some(e) = this.page.editor.as_mut() else { return };
                         e.repeat = !e.repeat;
                         let action = match (e.repeat, picked.len()) {
                             (_, 0) => None,
@@ -1636,7 +1642,7 @@ impl MainView {
                     .child(shown)
                     .child(if e.recording { keycap("Esc", t) } else { caption(text.change, t.text2) })
                     .on_click(cx.listener(|this, _, window, cx| {
-                        if let Some(e) = this.editor.as_mut() {
+                        if let Some(e) = this.page.editor.as_mut() {
                             e.recording = !e.recording;
                             e.holding = 0;
                         }
@@ -1644,7 +1650,7 @@ impl MainView {
                         cx.notify();
                     }));
                 let pick = |this: &mut Self, key: PadKey, b: u8, c: Chord, cx: &mut Context<Self>| {
-                    if let Some(e) = this.editor.as_mut() {
+                    if let Some(e) = this.page.editor.as_mut() {
                         e.recording = false;
                     }
                     this.bind_now(key, b, Some(Action::Keys(c)), cx);
@@ -1670,7 +1676,7 @@ impl MainView {
         t: &Theme,
         cx: &mut Context<Self>,
     ) -> Div {
-        let open = self.editor.as_ref().is_some_and(|e| e.other_keys);
+        let open = self.page.editor.as_ref().is_some_and(|e| e.other_keys);
         let mut list = div().flex().flex_wrap().gap(px(6.));
         if open {
             for (i, vk) in keys::OTHER.into_iter().enumerate() {
@@ -1690,7 +1696,7 @@ impl MainView {
             .gap(px(10.))
             .child(div().flex().child(button("other-keys", text.other_keys, Kind::Subtle, t).px(px(0.)).text_color(t.accent).on_click(
                 cx.listener(|this, _, _, cx| {
-                    if let Some(e) = this.editor.as_mut() {
+                    if let Some(e) = this.page.editor.as_mut() {
                         e.other_keys = !e.other_keys;
                     }
                     cx.notify();
@@ -1701,7 +1707,7 @@ impl MainView {
 
     /// `xbox`: whether games see a virtual controller, on which the macro can press Xbox buttons.
     fn macro_editor(&self, key: PadKey, b: u8, xbox: bool, text: &'static Text, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let Some(e) = &self.editor else { return div().into_any_element() };
+        let Some(e) = &self.page.editor else { return div().into_any_element() };
         let mut steps = div().flex().flex_wrap().items_center().gap(px(6.));
         for (i, step) in e.steps.iter().enumerate() {
             let chip = div()
@@ -1724,7 +1730,7 @@ impl MainView {
                     .hover(move |s| s.border_color(t.accent))
                     .child(if replacing { caption(text.press_key, t.accent).into_any_element() } else { keycaps(c, t).into_any_element() })
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        if let Some(e) = this.editor.as_mut() {
+                        if let Some(e) = this.page.editor.as_mut() {
                             e.replacing = if e.replacing == Some(i) { None } else { Some(i) };
                             e.recording = false;
                         }
@@ -1742,7 +1748,7 @@ impl MainView {
                             .hover(move |s| s.text_color(t.text))
                             .child(label)
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Some(Step::Wait(ms)) = this.editor.as_mut().and_then(|e| e.steps.get_mut(i)) {
+                                if let Some(Step::Wait(ms)) = this.page.editor.as_mut().and_then(|e| e.steps.get_mut(i)) {
                                     *ms = (*ms as i32 + delta).clamp(10, binding::MAX_WAIT_MS as i32) as u16;
                                 }
                                 this.save_steps(key, cx);
@@ -1758,7 +1764,7 @@ impl MainView {
             steps = steps.child(chip.child(
                 div().id(("remove", i)).px(px(6.)).cursor_pointer().child(icon(glyph::DELETE, 12., t.text3)).on_click(cx.listener(
                     move |this, _, _, cx| {
-                        if let Some(e) = this.editor.as_mut()
+                        if let Some(e) = this.page.editor.as_mut()
                             && i < e.steps.len()
                         {
                             e.steps.remove(i);
@@ -1793,7 +1799,7 @@ impl MainView {
                             t,
                         )
                         .on_click(cx.listener(|this, _, window, cx| {
-                            if let Some(e) = this.editor.as_mut() {
+                            if let Some(e) = this.page.editor.as_mut() {
                                 e.recording = !e.recording;
                                 e.last_key = None;
                                 e.xbox_held = None;
@@ -1804,7 +1810,7 @@ impl MainView {
                     )
                     .when(!full, |d| {
                         d.child(button("add-wait", text.add_wait, Kind::Standard, t).on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(e) = this.editor.as_mut() {
+                            if let Some(e) = this.page.editor.as_mut() {
                                 e.steps.push(Step::Wait(100));
                             }
                             this.save_steps(key, cx);
@@ -1812,7 +1818,7 @@ impl MainView {
                     })
                     .when(!empty, |d| {
                         d.child(button("clear", text.clear, Kind::Subtle, t).on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(e) = this.editor.as_mut() {
+                            if let Some(e) = this.page.editor.as_mut() {
                                 e.steps.clear();
                                 e.recording = false;
                             }
@@ -1823,7 +1829,7 @@ impl MainView {
             .when(!full, |d| {
                 // In place of the step being changed, or a step at the end, as a wait is added.
                 let pick = |this: &mut Self, key: PadKey, _: u8, c: Chord, cx: &mut Context<Self>| {
-                    if let Some(e) = this.editor.as_mut() {
+                    if let Some(e) = this.page.editor.as_mut() {
                         match e.replacing.take().filter(|&i| i < e.steps.len()) {
                             Some(i) => e.steps[i] = Step::Keys(c),
                             None if e.steps.len() < binding::MAX_STEPS => e.steps.push(Step::Keys(c)),

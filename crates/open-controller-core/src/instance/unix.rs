@@ -73,7 +73,7 @@ fn private_dir(dir: &Path, uid: u32) -> bool {
 fn file_name(name: &str, suffix: &str) -> String {
     let what = if suffix.is_empty() { "lock" } else { suffix };
     if cfg!(target_os = "macos") {
-        let rest = name.strip_prefix("io.github.brunovncs.open-controller").map(|r| r.trim_start_matches('.')).unwrap_or(name);
+        let rest = name.strip_prefix(crate::APP_ID).map(|r| r.trim_start_matches('.')).unwrap_or(name);
         return if rest.is_empty() { what.to_string() } else { format!("{rest}.{what}") };
     }
     format!("{name}.{what}")

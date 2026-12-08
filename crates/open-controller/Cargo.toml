@@ -14,11 +14,12 @@ path = "src/main.rs"
 [dependencies]
 open-controller-core.workspace = true
 crossbeam-channel.workspace = true
-dirs = "6"
 serde.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(unix)'.dependencies]
+# Where the autostart entry and the login agent go.
+dirs = "6"
 libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -37,6 +38,10 @@ windows-sys = { workspace = true, features = [
     "Win32_UI_Accessibility",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[dev-dependencies]
+# To check that the data folder is still the one the settings were always kept in.
+dirs = "6"
 
 [build-dependencies]
 embed-resource = "3"

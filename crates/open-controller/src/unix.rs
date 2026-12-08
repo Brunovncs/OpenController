@@ -56,7 +56,12 @@ pub fn restore(_: &std::path::Path) -> i32 {
 /// exists, since a program started from the applications menu has nowhere to print.
 pub fn window_failed(lang: Lang) {
     let _ = std::process::Command::new("notify-send")
-        .args(["--app-name=OpenController", "--icon=io.github.brunovncs.open-controller", "OpenController", i18n::text(lang).window_failed])
+        .args([
+            "--app-name=OpenController",
+            &format!("--icon={}", open_controller_core::APP_ID),
+            "OpenController",
+            i18n::text(lang).window_failed,
+        ])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();

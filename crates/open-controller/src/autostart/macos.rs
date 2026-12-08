@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::Once;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-const LABEL: &str = "io.github.brunovncs.open-controller";
+const LABEL: &str = open_controller_core::APP_ID;
 /// The agent's label, in `packaging/macos`, which copies it into the bundle.
 const AGENT: &str = "io.github.brunovncs.open-controller.agent";
 
@@ -47,7 +47,7 @@ fn started_by_agent() -> bool {
 /// The version that registered the agent. The system wants it registered again when the
 /// executable changes, or it may not start it.
 fn version_file() -> PathBuf {
-    crate::settings::default_data_dir().join("login-item")
+    open_controller_core::paths::data_dir().join("login-item")
 }
 
 fn register() -> Result<(), String> {

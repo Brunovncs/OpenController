@@ -330,9 +330,9 @@ impl MainView {
     pub fn render_home(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
         let model = self.model.read(cx);
-        let text = model.text;
+        let text = model.text();
         let snap = model.snapshot.clone();
-        let connection = model.connection;
+        let connection = model.connection.clone();
         let other_version = model.other_version.clone();
 
         let requirements = |cx: &mut Context<Self>| {
@@ -345,7 +345,7 @@ impl MainView {
             Connection::Starting => Some((text.link_starting.to_string(), None)),
             Connection::Lost => Some((text.link_lost.to_string(), None)),
             Connection::Down => Some((text.tray_off.to_string(), None)),
-            Connection::Up => {
+            Connection::Up(_) => {
                 if let Some(v) = other_version {
                     let restart = button("restart", text.restart, Kind::Standard, &t)
                         .on_click(cx.listener(|this, _, _, cx| this.model.update(cx, |m, cx| m.restart_resident(cx))))

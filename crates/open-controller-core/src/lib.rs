@@ -21,6 +21,7 @@ pub mod mapping;
 mod microphone;
 pub mod models;
 pub mod motion;
+pub mod paths;
 pub mod profile;
 pub mod rating;
 pub mod report;
@@ -70,3 +71,7 @@ pub mod linux;
 pub mod macos;
 
 pub use engine::{Command, Config, Driver, Engine, GRACE, PadKey, PadView, Role, Snapshot};
+
+/// The app's id: its data folder's name, the instance and pipe names' start, the desktop entry's
+/// and the Wayland app id.
+pub const APP_ID: &str = "io.github.brunovncs.open-controller";

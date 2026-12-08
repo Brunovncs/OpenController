@@ -59,6 +59,14 @@ impl Notify {
         self.mark(PREFS);
     }
 
+    /// Sends the window the answer to one of its questions.
+    pub fn answer(&self, m: ToWindow) {
+        if let Ok(mut o) = self.outbox.lock() {
+            o.push(m);
+        }
+        self.mark(OUTBOX);
+    }
+
     /// Tells the window this process is quitting on purpose, so it closes rather than start it
     /// again, and waits a moment for that to go out.
     pub fn bye(&self) {
@@ -121,14 +129,6 @@ fn serve(pipe: &Pipe, control: &Control, notify: &Notify) {
         s.spawn(|| {
             let mut reader = pipe.reader();
             while let Ok(req) = reader.recv::<ToTray>() {
-                if let ToTray::Diagnose(key) = req {
-                    let d = control.engine.diagnose(key).map(Box::new);
-                    if let Ok(mut o) = notify.outbox.lock() {
-                        o.push(ToWindow::Diagnosis(key, d));
-                    }
-                    notify.mark(OUTBOX);
-                    continue;
-                }
                 if req == ToTray::Quit {
                     notify.bye();
                 }
@@ -142,7 +142,7 @@ fn serve(pipe: &Pipe, control: &Control, notify: &Notify) {
             let what = notify.pending.swap(0, Ordering::AcqRel);
             let mut sent = Ok(());
             if what & PREFS != 0 {
-                sent = pipe.send(&ToWindow::Prefs(control.prefs()));
+                sent = pipe.send(&ToWindow::Prefs { prefs: control.prefs(), autostart: crate::autostart::enabled() });
             }
             if sent.is_ok() && what & SNAPSHOT != 0 {
                 sent = pipe.send(&ToWindow::Snapshot(control.engine.snapshot()));

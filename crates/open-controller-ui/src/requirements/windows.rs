@@ -70,7 +70,7 @@ impl MainView {
     pub fn ds3_banner(&self, cx: &mut Context<Self>) -> Option<(String, Option<AnyElement>)> {
         let c = Component::DsHidMini;
         let t = self.theme;
-        let text = self.model.read(cx).text;
+        let text = self.model.read(cx).text();
         let installed = self.installed.get(&c).is_some_and(|v| v.is_some());
         let install = |cx: &mut Context<Self>| {
             button("install-ds3", text.install, Kind::Standard, &t)
@@ -89,7 +89,7 @@ impl MainView {
     fn driver_card(&self, c: Component, need: Need, desc: &'static str, cx: &mut Context<Self>) -> gpui::Div {
         let t = self.theme;
         let model = self.model.read(cx);
-        let text = model.text;
+        let text = model.text();
         let pkg = drivers::package(c);
         let (works, version) = state(c, &model.snapshot, self.installed.get(&c).and_then(|v| v.as_ref()));
         let outdated = version.as_deref().is_some_and(|v| drivers::outdated(c, v));
@@ -162,7 +162,7 @@ impl MainView {
 
     pub fn render_requirements(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let model = self.model.read(cx);
-        let (text, viiper) = (model.text, model.prefs.virtual_driver == VirtualDriver::Viiper);
+        let (text, viiper) = (model.text(), model.prefs.virtual_driver == VirtualDriver::Viiper);
         let required = group().child(self.driver_card(Component::ViGEmBus, Need::Required, text.vigem_desc, cx)).child(self.driver_card(
             Component::HidHide,
             Need::Recommended,

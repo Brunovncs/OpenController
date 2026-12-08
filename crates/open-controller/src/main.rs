@@ -19,14 +19,12 @@ mod win;
 #[cfg(windows)]
 mod windows;
 
+use crossbeam_channel::{Receiver, Sender, bounded};
 use open_controller_core::i18n::Lang;
 use open_controller_core::instance::{self, Instance};
-use open_controller_core::ipc::{Prefs, ToTray};
-use open_controller_core::learn;
-use open_controller_core::platform::VirtualDriver;
-use open_controller_core::profile::{Edit, Profiles};
+use open_controller_core::ipc::{Prefs, ToTray, ToWindow};
 use open_controller_core::report::Diagnosis;
-use open_controller_core::{Command, Config, Engine, PadKey, Snapshot};
+use open_controller_core::{APP_ID, Command, Config, Engine, PadKey, Snapshot, learn};
 use server::Notify;
 use settings::Settings;
 use std::collections::BTreeMap;
@@ -39,8 +37,6 @@ use unix as sys;
 #[cfg(windows)]
 use windows as sys;
 
-pub const APP_NAME: &str = "io.github.brunovncs.open-controller";
-
 /// Messages to the main thread, which owns the tray icon on Windows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Msg {
@@ -49,6 +45,20 @@ pub enum Msg {
     Open = 3,
     Quit = 4,
 }
+
+impl TryFrom<u32> for Msg {
+    type Error = u32;
+
+    fn try_from(n: u32) -> Result<Msg, u32> {
+        [Msg::Snapshot, Msg::Prefs, Msg::Open, Msg::Quit].into_iter().find(|&m| m as u32 == n).ok_or(n)
+    }
+}
+
+/// How long the settings wait for the next change before they are written, so a value typed or
+/// dragged is written once rather than at every step.
+const SAVE_AFTER: Duration = Duration::from_millis(400);
+/// The longest a change waits to be written while changes keep coming.
+const SAVE_WITHIN: Duration = Duration::from_secs(2);
 
 /// The engine, while it runs. On Windows it runs only while this session is the one at the
 /// console: ViGEmBus and HidHide serve the whole machine, so with two users signed in an engine
@@ -151,6 +161,11 @@ impl Input {
 pub struct Control {
     pub engine: Input,
     settings: Mutex<Settings>,
+    /// Whether the settings changed since they were last written.
+    dirty: AtomicBool,
+    /// Held while the settings are written, so two writes never cross.
+    writing: Mutex<()>,
+    save_soon: Sender<()>,
     data_dir: PathBuf,
     notify: Arc<Notify>,
     waker: sys::Waker,
@@ -170,83 +185,67 @@ impl Control {
     }
 
     pub fn prefs(&self) -> Prefs {
-        let (hide, updates, lang, driver, split) = self
-            .settings
-            .lock()
-            .map(|s| (s.hide_originals, s.check_updates, s.language, s.virtual_driver, s.split_joycons))
-            .unwrap_or((true, true, Lang::En, VirtualDriver::ViGEmBus, false));
-        Prefs {
-            hide_originals: hide,
-            autostart: autostart::enabled(),
-            check_updates: updates,
-            lang,
-            virtual_driver: driver,
-            split_joycons: split,
-        }
+        self.settings.lock().map(|s| s.prefs).unwrap_or_default()
     }
 
     pub fn lang(&self) -> Lang {
-        self.settings.lock().map(|s| s.language).unwrap_or(Lang::En)
+        self.prefs().language
     }
 
-    /// Changes a controller's profiles, saves them and returns them.
-    fn edit_profiles(&self, store: &str, edit: Edit) -> Profiles {
-        let Ok(mut s) = self.settings.lock() else { return Profiles::default() };
-        let p = s.controllers.entry(store.to_string()).or_default();
-        p.apply(edit);
-        let out = p.clone();
-        if out.is_default() {
-            s.controllers.remove(store);
+    /// Changes the settings, which are written a moment later. `None`, and nothing changed, when
+    /// a thread panicked while it held them.
+    fn update<R>(&self, change: impl FnOnce(&mut Settings) -> R) -> Option<R> {
+        let mut s = self.settings.lock().ok()?;
+        let out = change(&mut s);
+        drop(s);
+        self.dirty.store(true, Ordering::Release);
+        let _ = self.save_soon.try_send(());
+        Some(out)
+    }
+
+    /// Writes the settings now if they changed: before the process ends or the engine stops,
+    /// and a moment after a change.
+    pub fn flush(&self) {
+        let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+        if !self.dirty.swap(false, Ordering::AcqRel) {
+            return;
         }
+        let Ok(s) = self.settings.lock().map(|s| s.clone()) else { return };
         s.save(&self.data_dir);
-        out
     }
 
-    /// Changes the mappings made in the window, saves them and hands them to the engine.
+    /// The same from the panic hook, without waiting for a lock the thread that panicked may hold.
+    fn flush_on_crash(&self) {
+        let Ok(_writing) = self.writing.try_lock() else { return };
+        if !self.dirty.load(Ordering::Acquire) {
+            return;
+        }
+        if let Ok(s) = self.settings.try_lock().map(|s| s.clone()) {
+            s.save(&self.data_dir);
+        }
+    }
+
+    /// Changes the mappings made in the window and hands them to the engine.
     fn edit_mappings(&self, change: impl FnOnce(&mut BTreeMap<String, String>)) {
-        let Ok(mut s) = self.settings.lock() else { return };
-        change(&mut s.mappings);
-        s.save(&self.data_dir);
-        self.engine.send(Command::SetMappings(s.mappings.clone()));
+        if let Some(m) = self.update(|s| {
+            change(&mut s.mappings);
+            s.mappings.clone()
+        }) {
+            self.engine.send(Command::SetMappings(m));
+        }
     }
 
     pub fn apply(&self, req: ToTray) {
         match req {
-            ToTray::SetHiding(on) => {
-                if let Ok(mut s) = self.settings.lock() {
-                    s.hide_originals = on;
-                    s.save(&self.data_dir);
+            ToTray::SetPref(pref) => {
+                if self.update(|s| pref.apply(&mut s.prefs)).is_some()
+                    && let Some(c) = pref.command()
+                {
+                    self.engine.send(c);
                 }
-                self.engine.send(Command::SetHiding(on));
             }
             ToTray::SetAutostart(on) => {
                 autostart::set(on);
-            }
-            ToTray::SetCheckUpdates(on) => {
-                if let Ok(mut s) = self.settings.lock() {
-                    s.check_updates = on;
-                    s.save(&self.data_dir);
-                }
-            }
-            ToTray::SetLanguage(lang) => {
-                if let Ok(mut s) = self.settings.lock() {
-                    s.language = lang;
-                    s.save(&self.data_dir);
-                }
-            }
-            ToTray::SetVirtualDriver(driver) => {
-                if let Ok(mut s) = self.settings.lock() {
-                    s.virtual_driver = driver;
-                    s.save(&self.data_dir);
-                }
-                self.engine.send(Command::SetVirtualDriver(driver));
-            }
-            ToTray::SplitJoyCons(on) => {
-                if let Ok(mut s) = self.settings.lock() {
-                    s.split_joycons = on;
-                    s.save(&self.data_dir);
-                }
-                self.engine.send(Command::SplitJoyCons(on));
             }
             ToTray::Focused(on) => return self.engine.send(Command::Focused(on)),
             ToTray::Identify(key) => return self.engine.send(Command::Identify(key)),
@@ -256,7 +255,17 @@ impl Control {
             ToTray::RawInput(key) => return self.engine.send(Command::RawInput(key)),
             ToTray::SwapPlayers(a, b) => return self.engine.send(Command::SwapPlayers(a, b)),
             ToTray::Edit { store, edit } => {
-                let profiles = self.edit_profiles(&store, edit);
+                let Some(profiles) = self.update(|s| {
+                    let p = s.controllers.entry(store.clone()).or_default();
+                    p.apply(edit);
+                    let out = p.clone();
+                    if out.is_default() {
+                        s.controllers.remove(&store);
+                    }
+                    out
+                }) else {
+                    return;
+                };
                 return self.engine.send(Command::SetProfiles(store, profiles));
             }
             ToTray::Map { guid, name, fields } => {
@@ -276,8 +285,10 @@ impl Control {
                 });
             }
             ToTray::Quit => return self.post(Msg::Quit),
-            // Answered by the window server, which has the pipe to answer on.
-            ToTray::Diagnose(_) => return,
+            ToTray::Diagnose(key) => {
+                let d = self.engine.diagnose(key).map(Box::new);
+                return self.notify.answer(ToWindow::Diagnosis(key, d));
+            }
         }
         self.notify.prefs();
         self.post(Msg::Prefs);
@@ -334,7 +345,19 @@ pub fn open_window() {
 /// the signals' sockets and lock.
 fn leave() {
     open_controller_core::ipc::remove_socket();
-    instance::remove_files(APP_NAME, &["show", "quit"]);
+    instance::remove_files(APP_ID, &["show", "quit"]);
+}
+
+/// Writes the settings once they stop changing for a moment, on a thread of its own, so neither
+/// the window's requests nor the tray wait on the disk.
+fn save_when_changed(control: Arc<Control>, changed: Receiver<()>) {
+    let _ = std::thread::Builder::new().name("settings".into()).spawn(move || {
+        while changed.recv().is_ok() {
+            let first = Instant::now();
+            while first.elapsed() < SAVE_WITHIN && changed.recv_timeout(SAVE_AFTER).is_ok() {}
+            control.flush();
+        }
+    });
 }
 
 /// Reachable from the window procedure and the foreground watcher without borrowing anything.
@@ -343,10 +366,10 @@ pub static CONTROL: OnceLock<Arc<Control>> = OnceLock::new();
 fn config(data_dir: &Path, settings: &Settings) -> Config {
     Config {
         data_dir: data_dir.to_path_buf(),
-        hide: settings.hide_originals,
+        hide: settings.prefs.hide_originals,
         profiles: settings.controllers.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
-        driver: settings.virtual_driver,
-        split_joycons: settings.split_joycons,
+        driver: settings.prefs.virtual_driver,
+        split_joycons: settings.prefs.split_joycons,
         mappings: settings.mappings.clone(),
     }
 }
@@ -357,6 +380,9 @@ fn config(data_dir: &Path, settings: &Settings) -> Config {
 fn on_panic(data_dir: &Path) {
     let dir = data_dir.to_path_buf();
     open_controller_core::crash::install(data_dir, move || {
+        if let Some(c) = CONTROL.get() {
+            c.flush_on_crash();
+        }
         if cfg!(all(windows, panic = "abort"))
             && let Ok(exe) = std::env::current_exe()
         {
@@ -390,17 +416,17 @@ fn smoke(engine: &Engine, data_dir: &std::path::Path) -> i32 {
 
 fn main() {
     let args = parse_args();
-    let data_dir = args.data_dir.clone().unwrap_or_else(settings::default_data_dir);
+    let data_dir = args.data_dir.clone().unwrap_or_else(open_controller_core::paths::data_dir);
     if args.quit {
         // For the uninstaller: ask the running instance to quit the clean way and wait for it. A
         // copy still starting up holds the lock before it listens for "quit", so keep asking.
         let start = Instant::now();
         let done = loop {
-            if !instance::running(APP_NAME) {
+            if !instance::running(APP_ID) {
                 break true;
             }
-            if instance::signal(APP_NAME, "quit") {
-                break instance::wait_gone(APP_NAME, Duration::from_secs(10));
+            if instance::signal(APP_ID, "quit") {
+                break instance::wait_gone(APP_ID, Duration::from_secs(10));
             }
             if start.elapsed() > Duration::from_secs(10) {
                 break false;
@@ -418,7 +444,7 @@ fn main() {
         print!("{}", open_controller_core::linux::setup::rule());
         return;
     }
-    let Instance::First { _mutex, show } = instance::claim(APP_NAME) else { return };
+    let Instance::First { _mutex, show } = instance::claim(APP_ID) else { return };
     let _ = std::fs::create_dir_all(&data_dir);
     // Only the copy that runs the engine: a `--restore` that panicked would start another.
     on_panic(&data_dir);
@@ -443,8 +469,19 @@ fn main() {
         std::process::exit(code);
     }
     let engine = Input::new(on_change);
-    let control = Arc::new(Control { engine, settings: Mutex::new(settings), data_dir, notify: notify.clone(), waker });
+    let (save_soon, changed) = bounded(1);
+    let control = Arc::new(Control {
+        engine,
+        settings: Mutex::new(settings),
+        dirty: AtomicBool::new(false),
+        writing: Mutex::new(()),
+        save_soon,
+        data_dir,
+        notify: notify.clone(),
+        waker,
+    });
     let _ = CONTROL.set(control.clone());
+    save_when_changed(control.clone(), changed);
     #[cfg(windows)]
     windows::follow_console(control.clone());
     #[cfg(not(windows))]
@@ -452,12 +489,13 @@ fn main() {
     server::start(control.clone(), notify);
     let c = control.clone();
     instance::on_signal(show, move || c.post(Msg::Open));
-    if let Some(quit) = instance::event(APP_NAME, "quit") {
+    if let Some(quit) = instance::event(APP_ID, "quit") {
         let c = control.clone();
         instance::on_signal(quit, move || c.post(Msg::Quit));
     }
 
     sys::run(&control, main_loop, &args);
+    control.flush();
     // The window closes with this process rather than start it again.
     control.notify.bye();
     // Unplugs the virtual controllers and shows the hidden ones again.

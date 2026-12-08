@@ -34,7 +34,7 @@ use windows_sys::Win32::System::Threading::{
 pub(super) fn pipe_name() -> String {
     let mut session = 0u32;
     unsafe { ProcessIdToSessionId(GetCurrentProcessId(), &mut session) };
-    format!(r"\\.\pipe\io.github.brunovncs.open-controller.{session}")
+    format!(r"\\.\pipe\{}.{session}", crate::APP_ID)
 }
 
 /// A process's user, as its token gives it. `TOKEN_USER` starts with a pointer, so the buffer is
@@ -242,8 +242,7 @@ impl Pipe {
     }
 
     pub fn send<T: Serialize>(&self, msg: &T) -> io::Result<()> {
-        let mut line = serde_json::to_vec(msg).map_err(io::Error::other)?;
-        line.push(b'\n');
+        let line = super::encode_line(msg)?;
         let mut io = self.write.lock().map_err(|_| io::Error::other("poisoned"))?;
         let mut sent = 0;
         while sent < line.len() {
@@ -256,7 +255,7 @@ impl Pipe {
     }
 
     pub fn reader(&self) -> Reader<'_> {
-        Reader { pipe: self, io: Io::new(), buf: Vec::with_capacity(16 * 1024), start: 0, skipped: 0 }
+        Reader { pipe: self, io: Io::new(), lines: super::LineReader::new() }
     }
 }
 
@@ -272,43 +271,18 @@ impl Drop for Pipe {
 pub struct Reader<'a> {
     pipe: &'a Pipe,
     io: Io,
-    buf: Vec<u8>,
-    start: usize,
-    skipped: u64,
+    lines: super::LineReader,
 }
 
 impl Reader<'_> {
     /// The next message. Unreadable lines are skipped; an error means the other side is gone.
     pub fn recv<T: DeserializeOwned>(&mut self) -> io::Result<T> {
-        loop {
-            if let Some(end) = self.buf[self.start..].iter().position(|&b| b == b'\n') {
-                let line = &self.buf[self.start..self.start + end];
-                self.start += end + 1;
-                if let Some(msg) = super::parse(line, &mut self.skipped) {
-                    return Ok(msg);
-                }
-                continue;
-            }
-            self.buf.drain(..self.start);
-            self.start = 0;
-            let len = self.buf.len();
-            self.buf.resize(len + 16 * 1024, 0);
-            let ov = self.io.reset();
-            let started =
-                unsafe { ReadFile(self.pipe.handle.0, self.buf[len..].as_mut_ptr(), (self.buf.len() - len) as u32, null_mut(), ov) };
-            let n = self.io.finish(self.pipe.handle.0, started);
-            match n {
-                Ok(0) => {
-                    self.buf.truncate(len);
-                    return Err(io::ErrorKind::UnexpectedEof.into());
-                }
-                Ok(n) => self.buf.truncate(len + n as usize),
-                Err(e) => {
-                    self.buf.truncate(len);
-                    return Err(e);
-                }
-            }
-        }
+        let (h, io) = (self.pipe.handle.0, &mut self.io);
+        self.lines.recv(|buf| {
+            let ov = io.reset();
+            let started = unsafe { ReadFile(h, buf.as_mut_ptr(), buf.len() as u32, null_mut(), ov) };
+            io.finish(h, started).map(|n| n as usize)
+        })
     }
 }
 

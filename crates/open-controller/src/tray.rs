@@ -1,9 +1,9 @@
 //! The notification-area icon and its menu. OpenController lives here; the window is opened
 //! from it and closed without stopping anything.
 
-use crate::{Control, Msg};
-use open_controller_core::i18n::{self, Lang, Text};
-use open_controller_core::ipc::{Prefs, ToTray};
+use crate::{Control, Msg, autostart};
+use open_controller_core::i18n::{self, Lang};
+use open_controller_core::ipc::{Pref, Prefs, ToTray};
 use std::sync::Arc;
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
@@ -16,15 +16,18 @@ pub struct Tray {
     hide: CheckMenuItem,
     autostart: CheckMenuItem,
     quit: MenuItem,
+    /// The language the menu is in, as the preferences last had it.
+    lang: Lang,
     /// The tooltip's count, and the language it is written in.
     count: Option<(usize, Lang)>,
 }
 
 impl Tray {
-    pub fn install(text: &'static Text, prefs: Prefs, control: Arc<Control>) -> Option<Tray> {
+    pub fn install(prefs: Prefs, control: Arc<Control>) -> Option<Tray> {
+        let text = i18n::text(prefs.language);
         let open = MenuItem::new(text.open, true, None);
         let hide = CheckMenuItem::new(text.hide_originals, true, prefs.hide_originals, None);
-        let autostart = CheckMenuItem::new(text.start_with_windows, true, prefs.autostart, None);
+        let autostart = CheckMenuItem::new(text.start_with_windows, true, autostart::enabled(), None);
         let quit = MenuItem::new(text.quit, true, None);
         let menu = Menu::new();
         menu.append_items(&[&open, &PredefinedMenuItem::separator(), &hide, &autostart, &PredefinedMenuItem::separator(), &quit]).ok()?;
@@ -37,10 +40,9 @@ impl Tray {
                 c.post(Msg::Open);
             } else if e.id == ids.1 {
                 let on = !c.prefs().hide_originals;
-                c.apply(ToTray::SetHiding(on));
+                c.apply(ToTray::SetPref(Pref::HideOriginals(on)));
             } else if e.id == ids.2 {
-                let on = !c.prefs().autostart;
-                c.apply(ToTray::SetAutostart(on));
+                c.apply(ToTray::SetAutostart(!autostart::enabled()));
             } else if e.id == ids.3 {
                 c.apply(ToTray::Quit);
             }
@@ -59,7 +61,7 @@ impl Tray {
             .with_menu_on_left_click(false)
             .build()
             .ok()?;
-        Some(Tray { icon, light, open, hide, autostart, quit, count: None })
+        Some(Tray { icon, light, open, hide, autostart, quit, lang: prefs.language, count: None })
     }
 
     /// Follows the taskbar between light and dark: a white icon disappears on a light one.
@@ -74,17 +76,19 @@ impl Tray {
     }
 
     /// The menu as the preferences have it, in their language.
-    pub fn sync(&self, prefs: Prefs) {
-        let text = i18n::text(prefs.lang);
+    pub fn sync(&mut self, prefs: Prefs) {
+        self.lang = prefs.language;
+        let text = i18n::text(prefs.language);
         self.open.set_text(text.open);
         self.hide.set_text(text.hide_originals);
         self.autostart.set_text(text.start_with_windows);
         self.quit.set_text(text.quit);
         self.hide.set_checked(prefs.hide_originals);
-        self.autostart.set_checked(prefs.autostart);
+        self.autostart.set_checked(autostart::enabled());
     }
 
-    pub fn set_count(&mut self, lang: Lang, n: usize) {
+    pub fn set_count(&mut self, n: usize) {
+        let lang = self.lang;
         if self.count == Some((n, lang)) {
             return;
         }

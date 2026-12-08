@@ -3,7 +3,7 @@
 //! data folder, which keeps only its last few entries, before the previous hook runs.
 
 use std::panic::PanicHookInfo;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const LOG_FILE: &str = "crash.log";
@@ -20,21 +20,6 @@ pub fn install(data_dir: &Path, on_crash: impl Fn() + Send + Sync + 'static) {
         on_crash();
         previous(info);
     }));
-}
-
-/// Where the resident keeps its settings, for a program that has no `--data-dir` of its own to
-/// go by (the window).
-pub fn data_dir() -> PathBuf {
-    const APP: &str = "io.github.brunovncs.open-controller";
-    let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
-    let base = if cfg!(windows) {
-        var("APPDATA")
-    } else if cfg!(target_os = "macos") {
-        var("HOME").map(|h| h.join("Library/Application Support"))
-    } else {
-        var("XDG_DATA_HOME").or_else(|| var("HOME").map(|h| h.join(".local/share")))
-    };
-    base.unwrap_or_else(|| PathBuf::from(".")).join(APP)
 }
 
 fn entry(info: &PanicHookInfo, now: SystemTime) -> String {

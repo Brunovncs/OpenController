@@ -4,7 +4,7 @@
 
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme::{Theme, radius};
-use crate::ui::MainView;
+use crate::ui::{MainView, PadId};
 use crate::widgets::{self, Kind, button, caption, card, labelled, strong};
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -153,10 +153,8 @@ const EDGE_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Measuring a controller's sticks: where they rest, then how far each reaches.
 pub struct Measuring {
-    pub key: PadKey,
-    /// Where the controller's settings are kept, so another one that takes its key is not
-    /// measured in its place.
-    store: Option<String>,
+    /// The controller measured, so another one that takes its key is not measured in its place.
+    pub id: PadId,
     /// The sticks measured, `false` for the left one: both when they share their settings.
     sticks: Vec<bool>,
     step: Step,
@@ -422,7 +420,7 @@ impl MainView {
 
     fn open_custom(&mut self, key: PadKey, knob: Knob, right: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pad) = self.pad(key, cx) else { return };
-        let text = self.model.read(cx).text;
+        let text = self.model.read(cx).text();
         let now = knob.get(pad.profiles.active().sticks.shape(right));
         let field = cx.new(|cx| TextField::new(cx, false, 6));
         field.update(cx, |f, cx| f.set_text_selected(&knob.typed(now, text), cx));
@@ -445,12 +443,12 @@ impl MainView {
             }
         });
         field.focus_handle(cx).focus(window, cx);
-        self.custom = Some(Custom { knob, right, field, _events: events });
+        self.page.custom = Some(Custom { knob, right, field, _events: events });
         cx.notify();
     }
 
     pub fn close_custom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.custom = None;
+        self.page.custom = None;
         self.focus.focus(window, cx);
         cx.notify();
     }
@@ -460,13 +458,13 @@ impl MainView {
         let t = self.theme;
         let v = knob.get(shape);
         let presets = knob.presets();
-        let open = self.custom.as_ref().filter(|c| c.knob == knob && c.right == right);
+        let open = self.page.custom.as_ref().filter(|c| c.knob == knob && c.right == right);
         let other = !presets.contains(&v);
         let picked = if other || open.is_some() { OTHER } else { v };
         let choices = presets.iter().map(|&p| (p, knob.label(p, text).into())).collect();
         let label = if other { fill(text.custom_value_is, knob.label(v, text)) } else { text.custom_value.to_string() };
         let row = widgets::segmented_track(knob.id(), choices, picked, &t, cx, move |this, v, cx| {
-            this.custom = None;
+            this.page.custom = None;
             this.set_knob(key, knob, right, v, cx);
         })
         .child(
@@ -482,13 +480,12 @@ impl MainView {
     }
 
     fn start_measure(&mut self, key: PadKey, sticks: Vec<bool>, window: &mut Window, cx: &mut Context<Self>) {
-        if self.custom.is_some() {
+        if self.page.custom.is_some() {
             self.close_custom(window, cx);
         }
         let pad = self.pad(key, cx);
         let mut m = Measuring {
-            key,
-            store: pad.as_ref().and_then(|p| p.store.clone()),
+            id: PadId { key, store: pad.as_ref().and_then(|p| p.store.clone()) },
             sticks,
             step: Step::Rest,
             since: Instant::now(),
@@ -501,7 +498,7 @@ impl MainView {
         if let Some(pad) = pad {
             m.sample(&pad.input);
         }
-        self.measuring = Some(m);
+        self.page.measuring = Some(m);
         cx.notify();
         // Snapshots come as the sticks move; these ticks also catch a stick held still.
         let ticker = cx.spawn(async move |this, cx| {
@@ -513,15 +510,15 @@ impl MainView {
                 }
             }
         });
-        if let Some(m) = self.measuring.as_mut() {
+        if let Some(m) = self.page.measuring.as_mut() {
             m.ticker = Some(ticker);
         }
     }
 
     fn measure_tick(&mut self, key: PadKey, cx: &mut Context<Self>) -> bool {
         let snap = self.model.read(cx).snapshot.clone();
-        let Some(m) = self.measuring.as_mut().filter(|m| m.key == key && m.running()) else { return false };
-        let pad = snap.pads.iter().find(|p| p.key == key && p.store == m.store);
+        let Some(m) = self.page.measuring.as_mut().filter(|m| m.id.key == key && m.running()) else { return false };
+        let pad = m.id.find(&snap);
         if let Some(p) = pad {
             m.sample(&p.input);
         }
@@ -540,7 +537,7 @@ impl MainView {
     fn measure_block(&self, pad: &PadView, sticks: Vec<bool>, text: &'static Text, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let key = pad.key;
-        let m = self.measuring.as_ref().filter(|m| m.key == key);
+        let m = self.page.measuring.as_ref().filter(|m| m.id.key == key);
         let mut lines: Vec<(SharedString, Hsla)> = Vec::new();
         match m.map(|m| m.step) {
             Some(Step::Rest) => {
@@ -581,7 +578,7 @@ impl MainView {
         let title = if sticks.len() == 2 { text.measure_both } else { text.measure };
         let action = if running {
             button("measure-cancel", text.measure_cancel, Kind::Standard, &t).on_click(cx.listener(|this, _, _, cx| {
-                this.measuring = None;
+                this.page.measuring = None;
                 cx.notify();
             }))
         } else {
@@ -599,7 +596,7 @@ impl MainView {
         let key = pad.key;
         let s = pad.profiles.active().sticks;
         let shared = s.right.is_none();
-        let right = !shared && self.stick_right;
+        let right = !shared && self.page.stick_right;
         let shape = s.shape(right);
         // The sticks these settings are for.
         let sticks: Vec<bool> = if shared { vec![false, true] } else { vec![right] };
@@ -620,8 +617,8 @@ impl MainView {
                 &t,
                 cx,
                 |this, v, cx| {
-                    this.stick_right = v;
-                    this.custom = None;
+                    this.page.stick_right = v;
+                    this.page.custom = None;
                     cx.notify();
                 },
             );
@@ -629,7 +626,7 @@ impl MainView {
         });
 
         // What games get, live, for the sticks these settings are for.
-        let measuring = self.measuring.as_ref().filter(|m| m.key == key);
+        let measuring = self.page.measuring.as_ref().filter(|m| m.id.key == key);
         let edge_of = |r: bool| match measuring.map(|m| (m.step, m)) {
             Some((Step::Edge(i), m)) if m.sticks[i] == r => Some(m.edges[usize::from(r)]),
             _ => None,
@@ -762,8 +759,7 @@ mod tests {
     fn measuring(sticks: Vec<bool>) -> (Measuring, Instant) {
         let now = Instant::now();
         let m = Measuring {
-            key: PadKey::Slot(1),
-            store: None,
+            id: PadId { key: PadKey::Slot(1), store: None },
             sticks,
             step: Step::Rest,
             since: now,

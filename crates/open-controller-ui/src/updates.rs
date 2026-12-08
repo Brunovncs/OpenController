@@ -11,21 +11,12 @@ use gpui::prelude::FluentBuilder;
 use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px};
 use open_controller_core::i18n::fill;
 use open_controller_core::update::{self, Release};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// How long a window left open waits to ask GitHub again: after an answer, and after a question
 /// that failed (offline, or GitHub turning too many questions away).
 const ASK_AGAIN: Duration = Duration::from_secs(6 * 60 * 60);
 const RETRY: Duration = Duration::from_secs(30 * 60);
-
-/// Set while "Update now" has asked the resident process to quit and is about to start the
-/// installer, so the window does not close with it.
-static INSTALLING: AtomicBool = AtomicBool::new(false);
-
-pub fn installing() -> bool {
-    INSTALLING.load(Ordering::SeqCst)
-}
 
 #[derive(Clone, Default, PartialEq)]
 // Only Windows installs updates itself, so only it works on one or fails.
@@ -55,7 +46,7 @@ impl MainView {
             Update::Current { next } => Instant::now() >= next,
             _ => false,
         };
-        if !due || !m.prefs.check_updates || m.demo {
+        if !due || !m.prefs_known || !m.prefs.check_updates || m.demo {
             return;
         }
         self.update = Update::Current { next: Instant::now() + ASK_AGAIN };
@@ -93,7 +84,7 @@ impl MainView {
                     return;
                 }
             };
-            INSTALLING.store(true, Ordering::SeqCst);
+            crate::Leaving::Installing.set();
             let _ = this.update(cx, |this, cx| this.send(open_controller_core::ipc::ToTray::Quit, cx));
             let started = cx
                 .background_executor()
@@ -111,7 +102,7 @@ impl MainView {
                     return cx.quit();
                 }
                 // The window connects to OpenController again, starting it if it already quit.
-                INSTALLING.store(false, Ordering::SeqCst);
+                crate::Leaving::Installing.end();
                 this.update = match started {
                     Err(Some(e)) => Update::Failed(r, e),
                     _ => Update::Stuck(r),
@@ -124,7 +115,7 @@ impl MainView {
 
     /// Installs it on Windows when the release has an installer; elsewhere opens its page.
     fn update_action(&self, r: &Release, cx: &mut Context<Self>) -> AnyElement {
-        let (t, text) = (self.theme, self.model.read(cx).text);
+        let (t, text) = (self.theme, self.model.read(cx).text());
         #[cfg(windows)]
         if r.setup.is_some() {
             let r = r.clone();
@@ -137,7 +128,7 @@ impl MainView {
     }
 
     pub fn update_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let text = self.model.read(cx).text;
+        let text = self.model.read(cx).text();
         let (r, working, failed) = match &self.update {
             Update::Available(r) => (r.clone(), false, None),
             Update::Working(r) => (r.clone(), true, None),

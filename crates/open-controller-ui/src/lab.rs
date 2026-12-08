@@ -1,7 +1,7 @@
 //! Controller Lab: explicit opt-ins and per-profile settings for desktop/motion/trigger tools.
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme::Theme;
-use crate::ui::{MainView, Screen, Section};
+use crate::ui::{MainView, Section};
 use crate::widgets::{self, Kind, button, caption, card, labelled, strong};
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -23,6 +23,13 @@ pub struct Number {
     field: Entity<TextField>,
     _events: Subscription,
 }
+
+impl Number {
+    pub fn field(&self) -> &Entity<TextField> {
+        &self.field
+    }
+}
+
 fn field(label: &'static str, control: Div, t: &Theme) -> Div {
     div().flex().flex_col().gap(px(6.)).child(strong(label, t.text)).child(control)
 }
@@ -97,20 +104,20 @@ impl MainView {
         let t = self.theme;
         let key = pad.key;
         let profile = pad.profiles.active;
-        let tab = self.lab_tab;
+        let tab = self.page.lab_tab;
         let range = (range.0.min(range.1), range.1);
-        if self.lab_numbers.get(id).is_none_or(|n| n.key != (key, profile) || n.range != range) {
+        if self.page.lab_numbers.get(id).is_none_or(|n| n.key != (key, profile) || n.range != range) {
             let field = cx.new(|cx| TextField::new(cx, false, 5).placeholder(format!("{}–{}", range.0, range.1)));
             let events = cx.subscribe(&field, move |this, entity, event, cx| {
-                if this.section != Section::Lab
-                    || this.lab_tab != tab
-                    || !matches!(this.screen, Screen::Device(k, _) if k == key)
+                if this.page.section != Section::Lab
+                    || this.page.lab_tab != tab
+                    || !this.on_page(key)
                     || !this.pad(key, cx).is_some_and(|p| p.profiles.active == profile)
                 {
                     return;
                 }
                 if matches!(event, TextFieldEvent::Submit) {
-                    let fallback = this.lab_numbers.get(id).map_or(value, |n| n.last);
+                    let fallback = this.page.lab_numbers.get(id).map_or(value, |n| n.last);
                     let accepted = entity.read(cx).text().trim().parse::<u16>().unwrap_or(fallback).clamp(range.0, range.1);
                     this.lab_edit(key, |cfg| set(cfg, accepted), cx);
                     entity.update(cx, |field, cx| field.set_text(&accepted.to_string(), cx));
@@ -123,9 +130,9 @@ impl MainView {
                 }
             });
             field.update(cx, |field, cx| field.set_text(&value.to_string(), cx));
-            self.lab_numbers.insert(id, Number { key: (key, profile), range, last: value, field, _events: events });
+            self.page.lab_numbers.insert(id, Number { key: (key, profile), range, last: value, field, _events: events });
         }
-        let number = self.lab_numbers.get_mut(id).unwrap();
+        let number = self.page.lab_numbers.get_mut(id).unwrap();
         if number.last != value {
             number.last = value;
             number.field.update(cx, |field, cx| field.set_text(&value.to_string(), cx));
@@ -152,23 +159,23 @@ impl MainView {
         let key = pad.key;
         let cfg = pad.profiles.active().lab;
         let shown = tabs(pad);
-        if !shown.contains(&self.lab_tab)
+        if !shown.contains(&self.page.lab_tab)
             && let Some(&first) = shown.first()
         {
-            self.lab_tab = first;
+            self.page.lab_tab = first;
         }
         let tabs = widgets::segmented(
             "lab-tabs",
             shown.iter().map(|&i| (i, l.tabs[usize::from(i)].into())).collect(),
-            self.lab_tab,
+            self.page.lab_tab,
             &t,
             cx,
             |this, tab, cx| {
-                this.lab_tab = tab;
+                this.page.lab_tab = tab;
                 cx.notify();
             },
         );
-        let content = match self.lab_tab {
+        let content = match self.page.lab_tab {
             0 => self.lab_effects(pad, text, cx),
             1 => {
                 let mode = choices(
@@ -361,7 +368,7 @@ impl MainView {
                     .into_any_element()
             }
         };
-        let content = crate::motion::enter(div().child(content), ("lab-tab", usize::from(self.lab_tab)));
+        let content = crate::motion::enter(div().child(content), ("lab-tab", usize::from(self.page.lab_tab)));
         div().flex().flex_col().gap(px(16.)).child(tabs).child(content).into_any_element()
     }
 

@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-const ID: &str = "io.github.brunovncs.open-controller";
+const ID: &str = open_controller_core::APP_ID;
 
 fn entry() -> Option<PathBuf> {
     Some(dirs::config_dir()?.join("autostart").join(format!("{ID}.desktop")))
@@ -21,7 +21,7 @@ fn entry_contents() -> Option<String> {
     let exe = std::env::current_exe().ok()?;
     Some(format!(
         "[Desktop Entry]\nType=Application\nName=OpenController\nComment=Controllers as Xbox controllers\n\
-         Exec=\"{}\" --minimized\nIcon=io.github.brunovncs.open-controller\nX-GNOME-Autostart-enabled=true\nNoDisplay=true\n",
+         Exec=\"{}\" --minimized\nIcon={ID}\nX-GNOME-Autostart-enabled=true\nNoDisplay=true\n",
         exe.display()
     ))
 }

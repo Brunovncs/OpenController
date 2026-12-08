@@ -38,19 +38,19 @@ impl MainView {
     pub fn start_learning(&mut self, pad: &PadView, cx: &mut Context<Self>) {
         // What it sends at rest, as it was left alone before the first step.
         let Some(rest) = pad.raw.clone() else { return };
-        self.learn = Some(Learn { key: pad.key, guid: pad.guid.clone(), name: pad.name.clone(), learning: Learning::new(rest) });
+        self.page.learn = Some(Learn { key: pad.key, guid: pad.guid.clone(), name: pad.name.clone(), learning: Learning::new(rest) });
         cx.notify();
     }
 
     /// Takes in what the joystick on the open page sends.
     pub fn feed_learning(&mut self, pad: &PadView) {
-        if let (Some(l), Some(raw)) = (self.learn.as_mut().filter(|l| l.key == pad.key), &pad.raw) {
+        if let (Some(l), Some(raw)) = (self.page.learn.as_mut().filter(|l| l.key == pad.key), &pad.raw) {
             l.learning.feed(raw);
         }
     }
 
     fn save_learning(&mut self, cx: &mut Context<Self>) {
-        let Some(l) = self.learn.take().filter(|l| l.learning.any()) else { return };
+        let Some(l) = self.page.learn.take().filter(|l| l.learning.any()) else { return };
         self.follow = Some(Follow { guid: l.guid.clone(), unmapped: false, since: Instant::now() });
         self.send(ToTray::Map { guid: l.guid, name: l.name, fields: l.learning.fields() }, cx);
         cx.notify();
@@ -85,7 +85,7 @@ impl MainView {
 
     /// The drawing while mapping: the part asked for, held.
     pub fn learning_pose(&self, pad: &PadView) -> Option<PadState> {
-        let l = self.learn.as_ref().filter(|l| l.key == pad.key && !l.learning.held())?;
+        let l = self.page.learn.as_ref().filter(|l| l.key == pad.key && !l.learning.held())?;
         let step = STEPS.get(l.learning.step())?;
         let mut pose = PadState::default();
         match step.show {
@@ -101,7 +101,7 @@ impl MainView {
         let t = self.theme;
         let key = pad.key;
         let shell = div().flex().flex_col().gap(px(10.)).mb(px(16.)).px(px(14.)).py(px(12.)).rounded(px(radius::CARD)).bg(t.accent_soft);
-        let Some(l) = self.learn.as_ref().filter(|l| l.key == key) else {
+        let Some(l) = self.page.learn.as_ref().filter(|l| l.key == key) else {
             return shell.child(
                 div()
                     .flex()
@@ -147,7 +147,7 @@ impl MainView {
                     )
                 })
                 .child(button("learn-back", text.learn_back, Kind::Standard, &t).on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(l) = this.learn.as_mut() {
+                    if let Some(l) = this.page.learn.as_mut() {
                         l.learning.back();
                     }
                     cx.notify();
@@ -170,14 +170,14 @@ impl MainView {
             }
             actions = actions
                 .child(button("learn-skip", text.learn_skip, Kind::Standard, &t).on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(l) = this.learn.as_mut() {
+                    if let Some(l) = this.page.learn.as_mut() {
                         l.learning.skip();
                     }
                     cx.notify();
                 })))
                 .when(step > 0, |d| {
                     d.child(button("learn-back", text.learn_back, Kind::Standard, &t).on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(l) = this.learn.as_mut() {
+                        if let Some(l) = this.page.learn.as_mut() {
                             l.learning.back();
                         }
                         cx.notify();
@@ -186,7 +186,7 @@ impl MainView {
         }
         let actions = actions.child(div().flex_1()).child(button("learn-cancel", text.learn_cancel, Kind::Subtle, &t).on_click(
             cx.listener(|this, _, _, cx| {
-                this.learn = None;
+                this.page.learn = None;
                 cx.notify();
             }),
         ));
