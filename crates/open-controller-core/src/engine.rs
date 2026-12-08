@@ -100,6 +100,10 @@ const VIEW_PERIOD_AWAY: Duration = Duration::from_millis(250);
 const HALVES_WAIT: Duration = Duration::from_secs(2);
 /// Below this charge, a light bar set to blink does.
 const LOW_BATTERY: u8 = 15;
+/// The shortest time between two DualShock 4 lights sent with the rumble (`Gamepad::set_ds4_light`):
+/// an animated light changes at every pass, and each report holds the controller's input up while
+/// it is written.
+const DS4_LIGHT_GAP: Duration = Duration::from_millis(100);
 /// A report the bus refused is sent again after this.
 const RESEND_PAUSE: Duration = Duration::from_millis(10);
 /// How long the bus may refuse the reports of a controller it took reports for before it is taken
@@ -436,6 +440,8 @@ struct Phys {
     power: Power,
     /// The colour last given its light bar.
     led: Option<[u8; 3]>,
+    /// The colour last sent to a DualShock 4 with the rumble in one report, and when.
+    ds4_light: Option<([u8; 3], Instant)>,
     /// Whether its gyro reports are on, whether a toggle turned the gyro on, the gyro's push on
     /// the right stick and when it was last read.
     gyro_on: bool,
@@ -1377,6 +1383,7 @@ impl Core {
                 for d in &devices {
                     if let Some(p) = self.phys.get_mut(d) {
                         p.led = None;
+                        p.ds4_light = None;
                     }
                 }
                 continue;
@@ -1796,19 +1803,23 @@ impl Core {
         // A newer Flydigi that SDL reads with its own driver is listed through XInput too, on
         // purpose (`HIDAPI_IsDevicePresent`): silent while Flydigi's app lets third-party apps in,
         // the pad itself otherwise. It shares the pad's slot and is hidden with it, so games never
-        // read a button XInput left held from before.
+        // read a button XInput left held from before. Only with one such pad: XInput tells not
+        // which of two the listing is.
         let xinput = device::is_xinput_path(&path);
-        if vendor == flydigi::V2_VENDOR
-            && xinput
-            && twin_of.is_none()
-            && let Some((&first_id, first)) = self
+        if vendor == flydigi::V2_VENDOR && xinput && twin_of.is_none() {
+            let mut pads = self
                 .phys
                 .iter()
-                .find(|(_, p)| (p.model.vendor, p.model.product) == (vendor, product) && !device::is_xinput_path(&p.path) && !p.twin)
-        {
-            identity = first.identity.clone();
-            twin_of = Some(first_id);
-            instances = devnode::xinput_instances(vendor, product);
+                .filter(|(_, p)| (p.model.vendor, p.model.product) == (vendor, product) && !device::is_xinput_path(&p.path));
+            let found = devnode::xinput_instances(vendor, product);
+            if let (Some((&first_id, first)), None) = (pads.next(), pads.next())
+                && !first.twin
+                && found.len() <= 1
+            {
+                identity = first.identity.clone();
+                twin_of = Some(first_id);
+                instances = found;
+            }
         }
         let mut name = pad.name();
         // Looked up each time: a second device with the same ids may have come since, and then the
@@ -1916,6 +1927,7 @@ impl Core {
             kind: Kind::Pending,
             state: PadState::default(),
             led: None,
+            ds4_light: None,
             gyro_on: false,
             gyro_toggled: false,
             aim: GyroAim::default(),
@@ -1999,12 +2011,13 @@ impl Core {
             let stale: Vec<String> = self.phys[&id].instances.iter().filter(|i| self.hider.is_hidden(i)).cloned().collect();
             self.hider.reveal(stale);
         }
-        // The Flydigi's XInput listing came first, as a controller of its own: it joins this one.
+        // The Flydigi's XInput listing came first, as a controller of its own, or stayed when this
+        // one left before: it joins this one.
         if vendor == flydigi::V2_VENDOR && !xinput {
             let early = self.phys.iter().find(|(_, q)| {
                 (q.model.vendor, q.model.product) == (vendor, product)
                     && device::is_xinput_path(&q.path)
-                    && matches!(q.kind, Kind::Native | Kind::Pending)
+                    && (matches!(q.kind, Kind::Native | Kind::Pending) || matches!(q.kind, Kind::Slot(_)) && !q.twin)
             });
             if let Some((&d, _)) = early {
                 self.removed(d, Instant::now());
@@ -2356,7 +2369,7 @@ impl Core {
         self.lights_at = now;
         // Half a second on, half off.
         let blink_off = now.duration_since(self.started).as_millis() % 1000 >= 500;
-        for p in self.phys.values_mut() {
+        for (&id, p) in self.phys.iter_mut() {
             // Where controllers stay as they are, their lights are still OpenController's to set.
             let player = match p.kind {
                 Kind::Slot(_)
@@ -2364,6 +2377,7 @@ impl Core {
                         && !self.profiles.get(&p.model.store).is_some_and(|x| x.native_light) =>
                 {
                     p.led = None;
+                    p.ds4_light = None;
                     continue;
                 }
                 Kind::Slot(s) => self.targets.get(&s).and_then(|t| t.player),
@@ -2403,17 +2417,23 @@ impl Core {
             };
             if p.led != Some(color) {
                 p.pad.set_led(color);
-                // Only while the rumble is OpenController's: a game playing with the controller
-                // itself would have its rumble stopped.
-                if p.model.family == Family::DualShock4
-                    && let Kind::Slot(s) = p.kind
-                    && !native(&self.profiles, &p.model.store, p.model.form)
-                {
-                    let (low, high) = self.targets.get(&s).map_or((0, 0), |t| t.rumble);
-                    p.pad.set_ds4_light(color, mapping::motor(low), mapping::motor(high));
-                }
                 p.led = Some(color);
                 self.input_changed = true;
+            }
+            // Copies of the DualShock 4 take the light only with the rumble. Only while the rumble
+            // is OpenController's, as a game playing with the controller itself would have its
+            // rumble stopped, and never during a rumble of OpenController's own.
+            if p.model.family == Family::DualShock4
+                && let Kind::Slot(s) = p.kind
+                && !native(&self.profiles, &p.model.store, p.model.form)
+                && p.ds4_light.is_none_or(|(c, at)| c != color && now.duration_since(at) >= DS4_LIGHT_GAP)
+                && p.knock.is_none()
+                && !self.identify.iter().any(|&(d, _)| d == id)
+            {
+                // The slot's rumble is this controller's only while it is the one rumbling.
+                let (low, high) = self.targets.get(&s).filter(|t| t.rumble_to == Some(id)).map_or((0, 0), |t| t.rumble);
+                p.pad.set_ds4_light(color, mapping::motor(low), mapping::motor(high));
+                p.ds4_light = Some((color, now));
             }
         }
     }

@@ -15,8 +15,9 @@ const WIDTH: f32 = 232.;
 const HEIGHT: f32 = 140.;
 const BAR: f32 = 14.;
 const KNOB: f32 = 14.;
-/// The shortest time between two colours sent while dragging, as each one is saved.
-const SEND_GAP: Duration = Duration::from_millis(40);
+/// The shortest time between two colours sent while dragging: each one is saved to disk before
+/// the light takes it, and a slow disk would leave the light behind the mouse.
+const SEND_GAP: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Part {
@@ -193,9 +194,14 @@ fn catcher(view: Entity<MainView>, part: Part) -> impl IntoElement {
             });
             let moved = view.clone();
             window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
-                if phase == DispatchPhase::Bubble && e.pressed_button == Some(MouseButton::Left) {
-                    moved.update(cx, |this, cx| this.palette_at(part, bounds, e.position, false, cx));
+                if phase != DispatchPhase::Bubble {
+                    return;
                 }
+                // The button let go outside the window, where its release went unseen.
+                moved.update(cx, |this, cx| match e.pressed_button {
+                    Some(MouseButton::Left) => this.palette_at(part, bounds, e.position, false, cx),
+                    _ => this.palette_release(cx),
+                });
             });
             let up = view;
             window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
