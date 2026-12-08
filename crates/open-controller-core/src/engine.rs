@@ -1254,7 +1254,9 @@ impl Core {
         for (guid, line) in new {
             self.forgotten.remove(&guid);
             let took = self.sdl.add_mapping(&line);
-            self.note(format!("mapping {} for {guid}", if took { "made" } else { "refused" }));
+            // The layout itself, so a report still tells it once the mapping is taken away.
+            let fields = line.splitn(3, ',').nth(2).unwrap_or_default();
+            self.note(format!("mapping {} for {guid}: {fields}", if took { "made" } else { "refused" }));
         }
         // SDL tells of a joystick it had no layout for becoming a gamepad, but not of one it
         // still had a layout for, taken away here before.
