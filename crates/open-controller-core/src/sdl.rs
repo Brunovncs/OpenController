@@ -327,7 +327,22 @@ impl Sdl {
 struct RumbleRequest {
     /// The latest rumble asked for and not sent yet: low, high, milliseconds.
     want: Option<(u16, u16, u32)>,
+    /// The same for the triggers' motors: left, right, milliseconds.
+    triggers: Option<(u16, u16, u32)>,
     stop: bool,
+}
+
+impl RumbleRequest {
+    fn take(&mut self) -> Option<Rumble> {
+        let r = Rumble { motors: self.want.take(), triggers: self.triggers.take() };
+        (r.motors.is_some() || r.triggers.is_some()).then_some(r)
+    }
+}
+
+/// What a rumble thread sends at once.
+struct Rumble {
+    motors: Option<(u16, u16, u32)>,
+    triggers: Option<(u16, u16, u32)>,
 }
 
 /// Sends one controller's rumble from a thread of its own, so a controller slow to take it
@@ -354,7 +369,7 @@ impl Rumbler {
             let take = || {
                 let Ok(mut r) = lock.lock() else { return None };
                 loop {
-                    if let Some(w) = r.want.take() {
+                    if let Some(w) = r.take() {
                         return Some(w);
                     }
                     if r.stop {
@@ -369,17 +384,21 @@ impl Rumbler {
                 std::thread::sleep(wait);
                 // What was asked for meanwhile replaces it.
                 if let Ok(mut r) = lock.lock()
-                    && let Some(w) = r.want.take()
+                    && let Some(w) = r.take()
                 {
-                    want = w;
+                    want = Rumble { motors: w.motors.or(want.motors), triggers: w.triggers.or(want.triggers) };
                 }
             }
             if stalled {
                 continue;
             }
-            let (low, high, ms) = want;
             let asked = Instant::now();
-            route.send(id, low, high, ms);
+            if let Some((low, high, ms)) = want.motors {
+                route.send(id, low, high, ms);
+            }
+            if let Some((left, right, ms)) = want.triggers {
+                route.send_triggers(id, left, right, ms);
+            }
             sent = Some(asked);
             stalled = asked.elapsed() >= RUMBLE_STALL;
         }
@@ -389,6 +408,14 @@ impl Rumbler {
         let (lock, wake) = &*self.shared;
         if let Ok(mut r) = lock.lock() {
             r.want = Some((low, high, ms));
+            wake.notify_one();
+        }
+    }
+
+    fn send_triggers(&self, left: u16, right: u16, ms: u32) {
+        let (lock, wake) = &*self.shared;
+        if let Ok(mut r) = lock.lock() {
+            r.triggers = Some((left, right, ms));
             wake.notify_one();
         }
     }
@@ -432,6 +459,20 @@ impl Route {
             Route::Node(r) => {
                 let _ = r.set(low, high, ms);
             }
+        }
+    }
+
+    /// Only through SDL: a controller another program makes has no trigger motors to reach.
+    fn send_triggers(&mut self, id: SDL_JoystickID, left: u16, right: u16, ms: u32) {
+        match self {
+            Route::Sdl => unsafe {
+                let gp = SDL_GetGamepadFromID(id);
+                if !gp.is_null() {
+                    SDL_RumbleGamepadTriggers(gp, left, right, ms);
+                }
+            },
+            #[cfg(target_os = "linux")]
+            Route::Node(_) => {}
         }
     }
 }
@@ -871,6 +912,12 @@ impl Gamepad {
     /// rumble thread; this returns at once.
     pub fn rumble(&self, low: u16, high: u16, ms: u32) {
         self.rumbler.send(low, high, ms);
+    }
+
+    /// The motors in the triggers, on controllers SDL gives `trigger_rumble` for. Like `rumble`,
+    /// it stops after `ms` and returns at once.
+    pub fn rumble_triggers(&self, left: u16, right: u16, ms: u32) {
+        self.rumbler.send_triggers(left, right, ms);
     }
 
     /// Lights the player number on controllers that show one (DualSense, Switch) and picks the

@@ -96,6 +96,59 @@ impl Default for TriggerEffect {
         Self { mode: EffectMode::Off, start: 3, end: 7, strength: 3, frequency: 20 }
     }
 }
+/// When the rumble a game sends also shakes the triggers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub enum TriggerRumbleMode {
+    #[default]
+    Off,
+    Always,
+    WhilePressed,
+}
+/// A value a newer version wrote reads as off, not as a Lab that resets.
+impl<'de> Deserialize<'de> for TriggerRumbleMode {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(match serde_json::Value::deserialize(d)?.as_str() {
+            Some("Always") => TriggerRumbleMode::Always,
+            Some("WhilePressed") => TriggerRumbleMode::WhilePressed,
+            _ => TriggerRumbleMode::Off,
+        })
+    }
+}
+/// The game's rumble on the triggers: the left one follows the large motor, the right one the
+/// small motor, as on Xbox controllers with impulse triggers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TriggerRumble {
+    pub mode: TriggerRumbleMode,
+    /// Percent of the motor's strength.
+    pub strength: u8,
+}
+impl Default for TriggerRumble {
+    fn default() -> Self {
+        Self { mode: TriggerRumbleMode::Off, strength: 100 }
+    }
+}
+/// How far a trigger goes before it counts as pressed for `WhilePressed`, out of 32767.
+const TRIGGER_PRESSED: i16 = 2600;
+impl TriggerRumble {
+    /// How hard each trigger shakes, 0 to 255 like the motors, for the motors' `rumble` and the
+    /// triggers' travel.
+    pub fn levels(self, rumble: (u8, u8), triggers: [i16; 2]) -> [u8; 2] {
+        let on = |at: i16| match self.mode {
+            TriggerRumbleMode::Off => false,
+            TriggerRumbleMode::Always => true,
+            TriggerRumbleMode::WhilePressed => at >= TRIGGER_PRESSED,
+        };
+        let scale = |motor: u8| (u32::from(motor) * u32::from(self.strength.min(100)) / 100) as u8;
+        [(rumble.0, triggers[0]), (rumble.1, triggers[1])].map(|(motor, at)| if on(at) { scale(motor) } else { 0 })
+    }
+
+    /// The DualSense effect for a trigger shaking at `level`: vibration over its whole travel.
+    pub fn effect(level: u8) -> TriggerEffect {
+        let strength = (1 + u16::from(level) * 7 / 255) as u8;
+        TriggerEffect { mode: EffectMode::Vibration, start: 0, end: 9, strength, frequency: 30 }
+    }
+}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LightMode {
     #[default]
@@ -127,6 +180,7 @@ pub struct Config {
     pub dynamic: DynamicLight,
     pub adaptive_enabled: bool,
     pub adaptive: [TriggerEffect; 2],
+    pub trigger_rumble: TriggerRumble,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -157,6 +211,7 @@ impl Config {
         self.dynamic.period_ms = self.dynamic.period_ms.clamp(500, 30000);
         self.dynamic.idle_seconds = self.dynamic.idle_seconds.min(600);
         self.adaptive = self.adaptive.map(TriggerEffect::clean);
+        self.trigger_rumble.strength = self.trigger_rumble.strength.clamp(10, 100);
         self
     }
 }
@@ -515,6 +570,21 @@ pub fn dynamic_color(cfg: DynamicLight, base: [u8; 3], brightness: u8, elapsed: 
 mod tests {
     use super::*;
     use crate::mapping::Touch;
+
+    #[test]
+    fn game_rumble_reaches_each_trigger_from_its_own_motor() {
+        let off = TriggerRumble::default();
+        assert_eq!(off.levels((200, 100), [0, 0]), [0, 0]);
+        let always = TriggerRumble { mode: TriggerRumbleMode::Always, strength: 50 };
+        assert_eq!(always.levels((200, 100), [0, 0]), [100, 50]);
+        let pressed = TriggerRumble { mode: TriggerRumbleMode::WhilePressed, strength: 100 };
+        assert_eq!(pressed.levels((200, 100), [32767, 1000]), [200, 0]);
+        assert_eq!(TriggerRumble::effect(1).strength, 1);
+        assert_eq!(TriggerRumble::effect(255).strength, 8);
+        let newer: Config = serde_json::from_str(r#"{"trigger_rumble": {"mode": "Pulses", "strength": 70}, "dsu": true}"#).unwrap();
+        assert_eq!(newer.trigger_rumble, TriggerRumble { mode: TriggerRumbleMode::Off, strength: 70 });
+        assert!(newer.dsu);
+    }
 
     #[test]
     fn touch_mouse_taps_scrolls_and_hands_off_fingers_without_a_jump() {

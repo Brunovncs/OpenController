@@ -11,7 +11,7 @@ use gpui::{
 use open_controller_core::extras::Family;
 use open_controller_core::i18n::Text;
 use open_controller_core::ipc::ToTray;
-use open_controller_core::lab::{Config, EffectMode, LightMode, TouchMode, TriggerMode};
+use open_controller_core::lab::{Config, EffectMode, LightMode, TouchMode, TriggerMode, TriggerRumbleMode};
 use open_controller_core::mapping::{axis, button as b};
 use open_controller_core::profile::Edit;
 use open_controller_core::{PadKey, PadView, Role};
@@ -42,13 +42,13 @@ fn heading(label: &'static str, tip: &'static str, t: &Theme) -> Div {
 }
 
 /// The Lab's tabs that work with this controller as it is set up: trigger effects need triggers
-/// that push back (a DualSense, a Flydigi Apex 3, 4 or 5), mouse output Windows, the mapping tools
-/// a controller that is not kept native.
+/// that push back (a DualSense, a Flydigi Apex 3, 4 or 5) or that shake, mouse output Windows,
+/// the mapping tools a controller that is not kept native.
 pub fn tabs(pad: &PadView) -> Vec<u8> {
     let native = matches!(pad.role, Role::KeptNative | Role::Native { .. });
     let f = pad.features;
     [
-        (0, matches!(pad.family, Family::DualSense | Family::DualSenseEdge) || f.force_triggers),
+        (0, pushes_back(pad) || f.trigger_rumble),
         (1, cfg!(windows) && f.touchpad),
         (2, cfg!(windows) && !native),
         (3, !native),
@@ -59,6 +59,19 @@ pub fn tabs(pad: &PadView) -> Vec<u8> {
     .into_iter()
     .filter_map(|(i, shown)| shown.then_some(i))
     .collect()
+}
+
+fn is_dualsense(pad: &PadView) -> bool {
+    matches!(pad.family, Family::DualSense | Family::DualSenseEdge)
+}
+/// Triggers the Lab's effects reach.
+fn pushes_back(pad: &PadView) -> bool {
+    is_dualsense(pad) || pad.features.force_triggers
+}
+/// Triggers the game's rumble reaches: a DualSense's through a vibration effect, the others'
+/// through their own motors. Games don't reach a controller kept native this way.
+fn shakes(pad: &PadView) -> bool {
+    (is_dualsense(pad) || pad.features.trigger_rumble) && !matches!(pad.role, Role::KeptNative | Role::Native { .. })
 }
 #[allow(clippy::too_many_arguments)]
 fn choices<T: Copy + PartialEq + 'static>(
@@ -446,10 +459,41 @@ impl MainView {
                 ),
             );
         }
+        let rumble = cfg.trigger_rumble;
+        let rumble_card = shakes(pad).then(|| {
+            let modes = choices(
+                "lab-rumble-mode",
+                &l.rumble_modes,
+                &[TriggerRumbleMode::Off, TriggerRumbleMode::Always, TriggerRumbleMode::WhilePressed],
+                rumble.mode,
+                key,
+                &t,
+                |c, mode| c.trigger_rumble.mode = mode,
+                cx,
+            );
+            let strength = self.lab_number(
+                "lab-rumble-strength",
+                l.rumble_strength,
+                u16::from(rumble.strength),
+                (10, 100),
+                10,
+                pad,
+                |c, v| c.trigger_rumble.strength = v as u8,
+                cx,
+            );
+            panel(&t)
+                .child(heading(l.rumble, l.rumble_tip, &t))
+                .child(modes)
+                .when(rumble.mode != TriggerRumbleMode::Off, |d| d.child(strength))
+        });
+        if !pushes_back(pad) {
+            return div().flex().flex_col().gap(px(12.)).children(rumble_card).into_any_element();
+        }
         div()
             .flex()
             .flex_col()
             .gap(px(12.))
+            .children(rumble_card)
             .child(
                 div()
                     .flex()
@@ -607,5 +651,13 @@ mod tests {
         assert!(!tabs(&apex).contains(&0), "a Flydigi until it says it is an Apex 3, 4 or 5");
         apex.features = Features { force_triggers: true, ..Features::default() };
         assert!(tabs(&apex).contains(&0));
+        assert!(!shakes(&apex));
+        let mut vader = pad(PadKey::Slot(3), "Flydigi Vader 5 Pro", Brand::Other, Family::Flydigi, (0x37D7, 0x2401));
+        vader.role = Role::Virtual { player: None };
+        vader.features = Features { trigger_rumble: true, ..Features::default() };
+        assert!(tabs(&vader).contains(&0) && shakes(&vader) && !pushes_back(&vader));
+        assert!(shakes(&dualsense));
+        dualsense.role = Role::KeptNative;
+        assert!(!shakes(&dualsense));
     }
 }

@@ -48,6 +48,10 @@ pub struct Text {
     pub right: &'static str,
     pub raw: &'static str,
     pub output: &'static str,
+    pub rumble: &'static str,
+    pub rumble_tip: &'static str,
+    pub rumble_modes: [&'static str; 3],
+    pub rumble_strength: &'static str,
 }
 pub const EN: Text = Text {
     nav: "Controller Lab",
@@ -98,6 +102,10 @@ pub const EN: Text = Text {
     right: "R2 / RT",
     raw: "Input",
     output: "Output",
+    rumble: "Game rumble on the triggers",
+    rumble_tip: "The left trigger shakes with the large motor and the right one with the small motor.",
+    rumble_modes: ["Off", "Always", "While pressed"],
+    rumble_strength: "Strength (%)",
 };
 pub const ZH: Text = Text {
     nav: "手柄实验室",
@@ -148,6 +156,10 @@ pub const ZH: Text = Text {
     right: "R2 / RT",
     raw: "实际输入",
     output: "映射输出",
+    rumble: "游戏振动传到扳机",
+    rumble_tip: "左扳机随大马达振动，右扳机随小马达振动。",
+    rumble_modes: ["关闭", "始终", "仅按下时"],
+    rumble_strength: "力度（%）",
 };
 pub const PT: Text = Text {
     nav: "Laboratório",
@@ -206,4 +218,8 @@ pub const PT: Text = Text {
     right: "R2 / RT",
     raw: "Entrada",
     output: "Saída",
+    rumble: "Vibração do jogo nos gatilhos",
+    rumble_tip: "O gatilho esquerdo vibra com o motor grande e o direito com o pequeno.",
+    rumble_modes: ["Desligada", "Sempre", "Só apertado"],
+    rumble_strength: "Força (%)",
 };

@@ -89,6 +89,9 @@ const TURN_OFF_WAIT: Duration = Duration::from_secs(10);
 /// SDL stops a rumble after at most 65.5 s; a steady one is renewed well before.
 const RUMBLE_MS: u32 = 20_000;
 const RUMBLE_RENEW: Duration = Duration::from_secs(10);
+/// The least time between two trigger effects sent to a DualSense, whose rumble from a game can
+/// change them on every report.
+const EFFECT_GAP: Duration = Duration::from_millis(50);
 const RETRY: Duration = Duration::from_secs(5);
 const VIEW_PERIOD: Duration = Duration::from_millis(16);
 /// The same while the window is behind another one, a game most likely: it still follows, at a
@@ -781,6 +784,8 @@ impl Phys {
         let Some(r) = sx.read(now) else {
             (m.rate, m.accel) = (None, None);
             return;
+    /// The game's rumble last sent to the triggers' motors, and when.
+    trigger_rumble: Option<([u8; 2], Instant)>,
         };
         let dt = m.tilt_at.map_or(0., |t| now.duration_since(t).as_secs_f32());
         m.tilt_at = Some(now);
@@ -809,6 +814,7 @@ struct Unmapped {
     guid: String,
     vendor: u16,
     product: u16,
+            trigger_rumble: None,
     form: Form,
     /// SDL's device path, for the device tree in a report.
     path: String,
@@ -2752,14 +2758,15 @@ impl Core {
                 p.tools.runtime.active = false;
                 p.tools.trial = None;
             }
-            let (effects, expired) = p.tools.wanted(cfg, owned, now);
+            let (mut effects, expired) = p.tools.wanted(cfg, owned, now);
             self.changed |= expired;
             if p.model.family.is_dualsense() {
                 let active = effects.iter().any(|e| e.mode != crate::lab::EffectMode::Off && e.strength > 0);
                 let due = match p.tools.last_effect {
                     None => active || p.tools.trial.is_some(),
                     Some((last, at)) => {
-                        last != effects || (active || p.tools.error.is_some()) && now.duration_since(at) >= Duration::from_secs(1)
+                        let since = now.duration_since(at);
+                        last != effects && since >= EFFECT_GAP || (active || p.tools.error.is_some()) && since >= Duration::from_secs(1)
                     }
                 };
                 if due {
@@ -2804,6 +2811,10 @@ impl Core {
                 let mut mac = [0; 6];
                 mac.copy_from_slice(&hash.to_le_bytes()[..6]);
                 mac[0] = (mac[0] & 0xfc) | 2;
+            let game_rumble = match kind {
+                Kind::Slot(s) if owned => self.target(s).map(|t| t.rumble).unwrap_or_default(),
+                _ => (0, 0),
+            };
                 let battery = match p.power {
                     Power::Charging(_) => 0xee,
                     Power::Battery(Some(v)) => {
@@ -2837,7 +2848,26 @@ impl Core {
             p.tools.seen = p.state.buttons;
             let after = p.tools.runtime.output;
             let mic_press =
+            let shake = cfg
+                .trigger_rumble
+                .levels(game_rumble, [p.state.axes[mapping::axis::LEFT_TRIGGER], p.state.axes[mapping::axis::RIGHT_TRIGGER]]);
+            if p.model.features.trigger_rumble && !p.model.family.is_dualsense() {
+                let due = match p.tools.trigger_rumble {
+                    None => shake != [0; 2],
+                    Some((last, at)) => last != shake || shake != [0; 2] && now.duration_since(at) >= RUMBLE_RENEW,
+                };
+                if due {
+                    p.pad.rumble_triggers(mapping::motor(shake[0]), mapping::motor(shake[1]), RUMBLE_MS);
+                    p.tools.trigger_rumble = Some((shake, now));
+                }
+            }
                 owned && crate::microphone::pressed(before.buttons, after.buttons) && p.model.family.is_dualsense() && p.resolved.mic;
+                // The game's rumble takes a trigger over from its Lab effect while it lasts.
+                for (effect, level) in effects.iter_mut().zip(shake) {
+                    if level > 0 {
+                        *effect = crate::lab::TriggerRumble::effect(level);
+                    }
+                }
             if mic_press {
                 self.microphone.toggle();
             }
