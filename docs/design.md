@@ -392,6 +392,27 @@ configuration is global and shared with other programs:
 - None of this requires administrator rights.
 - Inverse mode, where the program list means the opposite, is reported and left alone.
 
+### Why XInput controllers stay native
+
+An Xbox controller, or any pad in its Xbox mode, is left to games as it is, so its sticks cannot be
+tuned: tuning needs a virtual controller in between. HidHide can hide one (it filters the
+XnaComposite and XboxComposite classes), but the XInput slot does not follow. Tested in December
+2026 with an 8BitDo Ultimate 2 on its receiver in XInput mode (`examples/xinputhide.rs`):
+
+- In slot 0 and hidden, no program but OpenController sees it.
+- A virtual controller plugged in then goes to slot 1, and slot 0 stays empty: the Xbox 360 driver
+  gives slots as devices arrive, and the hidden one keeps its own. A game that reads only player
+  1 would see no controller at all. ViGEmBus said slot 0 meanwhile, wrongly.
+- Shown again, it is back in slot 0.
+
+The virtual controller only gets slot 0 if the original leaves and comes back after it, which
+means restarting the device, and that needs administrator rights. The receiver also lists the
+pad as a HID game controller (`HID\VID_2DC8&PID_310B&IG_03`) for DirectInput games, which would
+have to be hidden too. Until there is a way past the slot, an empty player 1 costs more than the
+tuning gives. The exception is a Flydigi's XInput listing beside the pad SDL reads through its
+own driver: it is hidden all the same, as its XInput slot held a silent controller, or one stuck
+with buttons down, before; an empty slot is no worse for player 1.
+
 ## Keeping a controller native
 
 A controller can be kept native from its page: games read it as it is, which is what a game with
