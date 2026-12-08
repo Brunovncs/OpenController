@@ -842,6 +842,9 @@ pub static MODELS: &[Row] = &[
     (0x1532, 0x0a4c, Family::Xbox, "Razer Wolverine V3 Pro for Xbox"),
     (0x16c0, 0x05e1, Family::Other, "Ultimate Atari Fight Stick"),
     (0x1781, 0x057e, Family::Other, "Sega Saturn style USB Controller"),
+    // Nordic's vendor id, which Flydigi's Vader 2 and Apex 2 give over Bluetooth LE: SDL_GameControllerDB
+    // names it after a Vader 2, and an Apex 2 owner's report came with the same ids (`ALIASES`).
+    (0x1915, 0x0040, Family::Flydigi, "Flydigi Vader 2 (Bluetooth)"),
     (0x1949, 0x0402, Family::Other, "Redragon Ceres G812 or Ipega gamepad"),
     (0x1a34, 0xf705, Family::GameCube, "HuiJia GameCube controller adapter"),
     (0x1b1c, 0x3a03, Family::Xbox, "SCUF Valor Pro"),
@@ -1033,6 +1036,8 @@ pub static ALIASES: &[Alias] = &[
     (0x057e, 0x2009, "leadjoy-xeno-pro", "LeadJoy", "LeadJoy Xeno Pro", "leadjoyXenoPro"),
     // On its receiver it is 2dc8:3106 like the Ultimate 2.4G, which prints Xbox's letters; it prints Nintendo's.
     (0x2dc8, 0x3106, "8bitdo-ultimate-bluetooth", "8BitDo", "8BitDo Ultimate Bluetooth", "ultimateBluetooth"),
+    // Over Bluetooth the Apex 2 gives the Vader 2's ids and plain HID report.
+    (0x1915, 0x0040, "flydigi-apex-2", "Flydigi", "Flydigi Apex 2", "flydigiApex2"),
 ];
 
 /// (vendor, product, drawing), for `drawing`.
