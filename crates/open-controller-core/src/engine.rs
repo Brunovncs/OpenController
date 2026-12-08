@@ -2403,6 +2403,15 @@ impl Core {
             };
             if p.led != Some(color) {
                 p.pad.set_led(color);
+                // Only while the rumble is OpenController's: a game playing with the controller
+                // itself would have its rumble stopped.
+                if p.model.family == Family::DualShock4
+                    && let Kind::Slot(s) = p.kind
+                    && !native(&self.profiles, &p.model.store, p.model.form)
+                {
+                    let (low, high) = self.targets.get(&s).map_or((0, 0), |t| t.rumble);
+                    p.pad.set_ds4_light(color, mapping::motor(low), mapping::motor(high));
+                }
                 p.led = Some(color);
                 self.input_changed = true;
             }

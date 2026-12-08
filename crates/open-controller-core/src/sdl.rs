@@ -931,6 +931,15 @@ impl Gamepad {
         unsafe { SDL_SetGamepadLED(self.gp, r, g, b) };
     }
 
+    /// The light bar again, in one DualShock 4 output report with the rumble it has. SDL takes
+    /// anything with Sony's ids for Sony's pad and sends it the light alone, which copies of the
+    /// pad that want light and rumble together ignore (a comment in SDL's PS4 driver says so).
+    pub fn set_ds4_light(&self, [r, g, b]: [u8; 3], low: u16, high: u16) {
+        // SDL's `DS4EffectsState_t`: right (small) motor, left (large) motor, red, green, blue.
+        let effect = [(high >> 8) as u8, (low >> 8) as u8, r, g, b, 0, 0];
+        unsafe { SDL_SendGamepadEffect(self.gp, effect.as_ptr().cast(), effect.len() as i32) };
+    }
+
     pub fn trigger_effect(&self, effects: [crate::lab::TriggerEffect; 2]) -> Result<(), String> {
         let data = crate::trigger_effect::report(effects);
         if unsafe { SDL_SendGamepadEffect(self.gp, data.as_ptr().cast(), data.len() as i32) } { Ok(()) } else { Err(error()) }
