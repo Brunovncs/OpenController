@@ -147,6 +147,7 @@ pub struct Text {
     pub mic_live: &'static str,
     pub mic_unavailable: &'static str,
     pub rgb_hex: &'static str,
+    pub more_colors: &'static str,
     pub share: &'static str,
     pub extra_n: &'static str,
 
@@ -624,6 +625,7 @@ pub const EN: Text = Text {
     mic_live: "Windows microphone: unmuted",
     mic_unavailable: "Windows microphone: unavailable",
     rgb_hex: "Colour code",
+    more_colors: "Any colour",
     share: "Share",
     extra_n: "Extra {}",
 
@@ -1105,6 +1107,7 @@ pub const PT: Text = Text {
     mic_live: "Microfone do Windows: aberto",
     mic_unavailable: "Microfone do Windows: indisponível",
     rgb_hex: "Código da cor",
+    more_colors: "Qualquer cor",
     share: "Compartilhar",
     extra_n: "Extra {}",
 

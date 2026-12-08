@@ -14,6 +14,7 @@ mod keys;
 mod lab;
 mod learn;
 mod motion;
+mod palette;
 mod programs;
 mod report;
 mod requirements;

@@ -1161,6 +1161,7 @@ impl MainView {
             input.field.update(cx, |f, cx| f.set_text(&value, cx));
         }
         let color_field = input.field.clone();
+        self.follow_palette(key, current_color);
         let mut swatches = div().flex().flex_wrap().gap(px(8.));
         for (i, c) in SWATCHES.into_iter().enumerate() {
             let on = color_on && current_color == c;
@@ -1177,6 +1178,34 @@ impl MainView {
                     .child(div().size_full().rounded_full().bg(rgb_of(c)).border_1().border_color(t.stroke)),
             );
         }
+        let palette_open = self.palette_open(key);
+        let custom = color_on && !SWATCHES.contains(&current_color);
+        swatches = swatches.child(with_tip(
+            div()
+                .id("swatch-any")
+                .size(px(32.))
+                .rounded_full()
+                .p(px(3.))
+                .border_2()
+                .border_color(if palette_open || custom { t.text } else { gpui::transparent_black() })
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_palette(key, current_color, cx)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size_full()
+                        .rounded_full()
+                        .bg(t.control)
+                        .border_1()
+                        .border_color(t.stroke_strong)
+                        .child(icon(glyph::ADD, 14., t.text2)),
+                ),
+            text.more_colors,
+            &t,
+        ));
+        let palette = self.palette_view(key, &t, cx);
         let mut levels = div().flex().gap(px(4.)).p(px(3.)).rounded(px(radius::CONTROL)).bg(t.control);
         for (i, level) in [25u8, 50, 75, 100].into_iter().enumerate() {
             let on = p.brightness == level;
@@ -1244,6 +1273,7 @@ impl MainView {
                                 .px(px(16.))
                                 .py(px(12.))
                                 .child(swatches)
+                                .children(palette)
                                 .child(caption(text.rgb_hex, t.text2))
                                 .child(div().w(px(140.)).child(color_field)),
                             "colors",

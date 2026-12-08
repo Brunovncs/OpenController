@@ -173,6 +173,7 @@ pub struct MainView {
     /// moves the window.
     pub moving: bool,
     pub color_input: Option<crate::detail::ColorInput>,
+    pub palette: Option<crate::palette::Palette>,
     pub touch_animation: crate::touch_animation::Animation,
     pub lab_tab: u8,
     pub lab_numbers: HashMap<&'static str, crate::lab::Number>,
@@ -236,6 +237,7 @@ impl MainView {
             held: 0,
             moving: false,
             color_input: None,
+            palette: None,
             touch_animation: crate::touch_animation::Animation::default(),
             lab_tab: 0,
             lab_numbers: HashMap::new(),

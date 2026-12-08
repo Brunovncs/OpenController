@@ -132,6 +132,7 @@ pub const ZH: Text = Text {
     mic_live: "Windows 麦克风：未静音",
     mic_unavailable: "Windows 麦克风：不可用",
     rgb_hex: "颜色代码",
+    more_colors: "任意颜色",
     share: "分享键",
     extra_n: "额外按键 {}",
     tab_xbox: "Xbox 按键",
