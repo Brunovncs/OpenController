@@ -10,6 +10,7 @@ plays with OpenController, and whether settings carry over.
 - Light: the + after the colours opens a palette to pick any colour by dragging.
 - DualShock 4 look-alikes that ignored the light bar colour now take it.
 - Flydigi Vader 2 and Apex 2 over Bluetooth are now known. They share an ID, so pick yours on the controller's page to see the right name and drawing.
+- GameSir Super Nova on its receiver is now called by its name, not "GameSir dongle".
 
 Settings carry over.
 

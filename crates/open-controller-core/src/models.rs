@@ -314,7 +314,7 @@ pub static MODELS: &[Row] = &[
     (0x20d6, 0x4001, Family::Xbox, "PowerA Fusion Pro 2"),
     (0x24c6, 0x551a, Family::Xbox, "PowerA FUSION Pro"),
     (0x0e6f, 0x02d6, Family::Xbox, "Victrix Gambit"),
-    (0x3537, 0x103e, Family::Xbox, "GameSir dongle (XInput mode)"),
+    (0x3537, 0x103e, Family::Xbox, "GameSir Super Nova (dongle, XInput mode)"),
     (0x2dc8, 0x6000, Family::EightBitDo, "8BitDo SF30 Pro"),
     (0x2dc8, 0x6100, Family::EightBitDo, "8BitDo SF30 Pro"),
     (0x2dc8, 0x6001, Family::EightBitDo, "8BitDo SN30 Pro"),
