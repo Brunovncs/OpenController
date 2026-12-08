@@ -3,7 +3,7 @@
 //! channel only the user can open: a named pipe local to the session on Windows, a Unix socket
 //! in the user's runtime directory elsewhere.
 
-use crate::engine::{Command, PadKey, Snapshot};
+use crate::engine::{Command, Live, PadKey, Snapshot};
 use crate::i18n::Lang;
 use crate::platform::VirtualDriver;
 use crate::profile::Edit;
@@ -11,6 +11,7 @@ use crate::report::Diagnosis;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::io;
+use std::sync::Arc;
 
 #[cfg_attr(windows, path = "ipc/windows.rs")]
 #[cfg_attr(unix, path = "ipc/unix.rs")]
@@ -25,20 +26,17 @@ pub const PROTO: u32 = 4;
 /// What the resident process tells the window.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToWindow {
-    Snapshot(Snapshot),
+    /// Sent when anything but live input changed.
+    Snapshot(Arc<Snapshot>),
+    /// The live input of the controllers in the last snapshot, while the window watches.
+    Live(Arc<Live>),
     /// The preferences, and whether OpenController starts with the system, which the system
     /// keeps rather than the settings.
-    Prefs {
-        prefs: Prefs,
-        autostart: bool,
-    },
+    Prefs { prefs: Prefs, autostart: bool },
     /// The answer to [`ToTray::Diagnose`]; `None` when the controller is gone.
     Diagnosis(PadKey, Option<Box<Diagnosis>>),
     /// The first message on a connection. Resident processes before it send none.
-    Hello {
-        proto: u32,
-        version: String,
-    },
+    Hello { proto: u32, version: String },
     /// The resident process is quitting on purpose: the window closes with it instead of
     /// starting it again.
     Bye,
@@ -224,6 +222,21 @@ mod tests {
         ToWindow::Prefs { prefs, autostart: true }
     }
 
+    fn live() -> ToWindow {
+        let mut pad = crate::LivePad {
+            key: PadKey::Device(7),
+            input: Default::default(),
+            gyro: Some([0.5, -0.25, 0.]),
+            aim: (120, -40),
+            raw: None,
+            output: Default::default(),
+            led: Some([255, 0, 64]),
+        };
+        pad.input.buttons = 0b101;
+        pad.output.axes[0] = -32768;
+        ToWindow::Live(Arc::new(crate::Live { pads: vec![pad] }))
+    }
+
     #[test]
     fn messages_round_trip_over_a_real_pipe() {
         let name = format!("{}.test{}", pipe_name(), std::process::id());
@@ -235,7 +248,8 @@ mod tests {
             pipe.send(&prefs()).unwrap();
             // A large message, split across several reads.
             let big = Snapshot { sdl_error: Some("x".repeat(100_000)), ..Snapshot::default() };
-            pipe.send(&ToWindow::Snapshot(big)).unwrap();
+            pipe.send(&ToWindow::Snapshot(Arc::new(big))).unwrap();
+            pipe.send(&live()).unwrap();
             let mut r = pipe.reader();
             let got: ToTray = r.recv().unwrap();
             assert_eq!(got, ToTray::Identify(PadKey::Slot(3)));
@@ -252,9 +266,10 @@ mod tests {
         assert_eq!(r.recv::<ToWindow>().unwrap(), ToWindow::Hello { proto: PROTO, version: "1.2.3".into() });
         assert_eq!(r.recv::<ToWindow>().unwrap(), prefs());
         match r.recv::<ToWindow>().unwrap() {
-            ToWindow::Snapshot(s) => assert_eq!(s.sdl_error.map(|e| e.len()), Some(100_000)),
+            ToWindow::Snapshot(s) => assert_eq!(s.sdl_error.as_ref().map(|e| e.len()), Some(100_000)),
             other => panic!("{other:?}"),
         }
+        assert_eq!(r.recv::<ToWindow>().unwrap(), live());
         client.send(&ToTray::Identify(PadKey::Slot(3))).unwrap();
         drop(r);
         drop(client);

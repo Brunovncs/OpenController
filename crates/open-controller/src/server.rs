@@ -1,6 +1,6 @@
 //! Serves the window over the pipe: the latest snapshot whenever the engine has a new one, the
-//! preferences when they change, and the window's requests in the other direction. One window
-//! at a time; while it is connected the engine keeps live input in its snapshots.
+//! live input in between, the preferences when they change, and the window's requests in the
+//! other direction. One window at a time; while it is connected the engine follows live input.
 
 use crate::Control;
 use crossbeam_channel::{Receiver, Sender, bounded};
@@ -137,6 +137,10 @@ fn serve(pipe: &Pipe, control: &Control, notify: &Notify) {
             gone.store(true, Ordering::Release);
             notify.mark(0);
         });
+        // What the window was sent last, kept so it is not sent again, nor freed and its
+        // address taken by a newer one.
+        let mut shown = None;
+        let mut shown_live = None;
         while !gone.load(Ordering::Acquire) {
             let _ = notify.rx.recv_timeout(Duration::from_secs(1));
             let what = notify.pending.swap(0, Ordering::AcqRel);
@@ -145,7 +149,19 @@ fn serve(pipe: &Pipe, control: &Control, notify: &Notify) {
                 sent = pipe.send(&ToWindow::Prefs { prefs: control.prefs(), autostart: crate::autostart::enabled() });
             }
             if sent.is_ok() && what & SNAPSHOT != 0 {
-                sent = pipe.send(&ToWindow::Snapshot(control.engine.snapshot()));
+                let (snapshot, live) = control.engine.published();
+                // A new snapshot is a new `Arc`: the same one again only has new live input.
+                if !shown.as_ref().is_some_and(|s| Arc::ptr_eq(s, &snapshot)) {
+                    sent = pipe.send(&ToWindow::Snapshot(snapshot.clone()));
+                    shown = Some(snapshot);
+                    shown_live = None;
+                }
+                if let Some(l) = live.filter(|l| !shown_live.as_ref().is_some_and(|s| Arc::ptr_eq(s, l)))
+                    && sent.is_ok()
+                {
+                    sent = pipe.send(&ToWindow::Live(l.clone()));
+                    shown_live = Some(l);
+                }
             }
             if sent.is_ok() && what & OUTBOX != 0 {
                 let out = notify.outbox.lock().map(|mut o| std::mem::take(&mut *o)).unwrap_or_default();

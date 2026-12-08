@@ -5,7 +5,7 @@ use crate::keys;
 use crate::requirements::{self, Component, Outcome};
 use crate::theme::{FONT, Theme, icon as glyph, layout, radius};
 use crate::widgets::{caption, icon_button, strong};
-use crate::{Connection, Model};
+use crate::{Connection, Model, Moved};
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, Image, ImageFormat, InteractiveElement, IntoElement, KeyDownEvent,
@@ -259,6 +259,12 @@ impl MainView {
             this.follow_snapshot(window, cx);
             cx.notify();
         });
+        let moved = cx.subscribe_in(&model, window, |this, _, ev: &Moved, window, cx| {
+            if this.draws_live(&ev.0) {
+                this.follow_snapshot(window, cx);
+                cx.notify();
+            }
+        });
         let theme_change = cx.observe_window_appearance(window, |this, window, cx| {
             this.theme = theme(window);
             cx.notify();
@@ -295,7 +301,7 @@ impl MainView {
             moving: false,
             touch_animation: crate::touch_animation::Animation::default(),
             shown: (0, 0),
-            _subscriptions: vec![observe, theme_change, activation],
+            _subscriptions: vec![observe, moved, theme_change, activation],
         };
         view.read_installed(cx);
         view.watch_ds3(cx);
@@ -351,6 +357,19 @@ impl MainView {
     fn page_pad<'a>(&self, snap: &'a Snapshot) -> Option<&'a PadView> {
         let Screen::Device(id) = &self.screen else { return None };
         id.find(snap)
+    }
+
+    /// Whether the screen shows what one of these controllers does: every tile on the home screen
+    /// does, a controller's page and the report on one only theirs, the settings none.
+    fn draws_live(&self, moved: &[PadKey]) -> bool {
+        if self.report.as_ref().is_some_and(|r| moved.contains(&r.id.key)) {
+            return true;
+        }
+        match &self.screen {
+            Screen::Home => true,
+            Screen::Device(id) => moved.contains(&id.key),
+            Screen::Settings => false,
+        }
     }
 
     /// Whether the page open is `key`'s.

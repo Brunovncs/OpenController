@@ -70,7 +70,7 @@ pub mod linux;
 #[cfg(target_os = "macos")]
 pub mod macos;
 
-pub use engine::{Command, Config, Driver, Engine, GRACE, PadKey, PadView, Role, Snapshot};
+pub use engine::{Command, Config, Driver, Engine, GRACE, Live, LivePad, PadKey, PadView, Role, Snapshot};
 
 /// The app's id: its data folder's name, the instance and pipe names' start, the desktop entry's
 /// and the Wayland app id.

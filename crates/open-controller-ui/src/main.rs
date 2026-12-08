@@ -36,7 +36,7 @@ use open_controller_core::i18n::{self, Lang, Text};
 use open_controller_core::instance::{self, Instance};
 use open_controller_core::ipc::{PROTO, Pipe, Pref, Prefs, ToTray, ToWindow};
 use open_controller_core::profile::{Edit, Profiles};
-use open_controller_core::{APP_ID, Snapshot};
+use open_controller_core::{APP_ID, Live, PadKey, Snapshot};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -207,7 +207,30 @@ impl Model {
         self.snapshot = Arc::new(demo::snapshot(&self.last_real, &self.demo_profiles, &self.demo_swaps, &self.demo_mapped));
         cx.notify();
     }
+
+    /// Takes in live input without telling every observer: only the screen, which redraws if it
+    /// shows one of the controllers that moved. The example controllers ignore the real ones'.
+    fn take_live(&mut self, live: &Live, cx: &mut Context<Self>) {
+        if self.demo {
+            return;
+        }
+        let snap = Arc::make_mut(&mut self.snapshot);
+        let mut moved = Vec::new();
+        for l in &live.pads {
+            if snap.pads.iter_mut().find(|p| p.key == l.key).is_some_and(|p| p.set_live(l)) {
+                moved.push(l.key);
+            }
+        }
+        if !moved.is_empty() {
+            cx.emit(Moved(moved));
+        }
+    }
 }
+
+/// The controllers whose live input changed, told without notifying the model's observers.
+pub struct Moved(pub Vec<PadKey>);
+
+impl gpui::EventEmitter<Moved> for Model {}
 
 /// Changes the profiles of the controllers whose settings are kept under `store`, as the
 /// resident process will.
@@ -404,21 +427,24 @@ fn main() {
                 while let Ok(ev) = rx.try_recv() {
                     batch.push(ev);
                 }
-                // Snapshots can come faster than frames are drawn: only the newest of those
-                // waiting is worth taking in.
+                // Snapshots and live input can come faster than frames are drawn: only the newest
+                // of each waiting is worth taking in, as live input holds every controller's.
                 let newest = batch.iter().rposition(|e| matches!(e, Event::FromTray(ToWindow::Snapshot(_))));
+                let newest_live = batch.iter().rposition(|e| matches!(e, Event::FromTray(ToWindow::Live(_))));
                 for (i, ev) in batch.into_iter().enumerate() {
                     match ev {
                         Event::FromTray(ToWindow::Snapshot(_)) if Some(i) != newest => {}
                         Event::FromTray(ToWindow::Snapshot(s)) => model.update(cx, |m, cx| {
                             if m.demo {
-                                m.last_real = s;
+                                m.last_real = Arc::unwrap_or_clone(s);
                                 m.refresh_demo(cx);
                             } else {
-                                m.snapshot = Arc::new(s);
+                                m.snapshot = s;
                                 cx.notify();
                             }
                         }),
+                        Event::FromTray(ToWindow::Live(_)) if Some(i) != newest_live => {}
+                        Event::FromTray(ToWindow::Live(l)) => model.update(cx, |m, cx| m.take_live(&l, cx)),
                         Event::FromTray(ToWindow::Diagnosis(key, d)) => model.update(cx, |m, cx| {
                             m.diagnosis = Some((key, d));
                             cx.notify();
@@ -541,5 +567,33 @@ mod tests {
         apply_edit(&mut snap, &store, &Edit::Sticks(sticks));
         let shown = snap.pads.iter().find(|p| p.store.as_deref() == Some(&store)).unwrap().profiles.active().sticks;
         assert_eq!((shown.left.deadzone, shown.left.anti_deadzone), (21, 7));
+    }
+
+    #[test]
+    fn live_input_is_a_fraction_of_a_snapshot() {
+        let snap = demo::snapshot(&Snapshot::default(), &HashMap::new(), &[], &[]);
+        let live = Live {
+            pads: snap
+                .pads
+                .iter()
+                .map(|p| open_controller_core::LivePad {
+                    key: p.key,
+                    input: p.input,
+                    gyro: p.gyro,
+                    aim: p.aim,
+                    raw: p.raw.clone(),
+                    output: p.lab_status.output,
+                    led: p.lab_status.led,
+                })
+                .collect(),
+        };
+        let whole = serde_json::to_vec(&ToWindow::Snapshot(Arc::new(snap.clone()))).unwrap().len();
+        let part = serde_json::to_vec(&ToWindow::Live(Arc::new(live.clone()))).unwrap().len();
+        println!("{} controllers: snapshot {whole} bytes, live {part} bytes", snap.pads.len());
+        assert!(part * 5 < whole, "snapshot {whole} bytes, live {part} bytes");
+        let mut merged = snap.clone();
+        merged.pads[0].input.buttons ^= 1;
+        merged.apply_live(&live);
+        assert_eq!(merged, snap);
     }
 }

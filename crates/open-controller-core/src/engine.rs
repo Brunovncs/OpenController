@@ -270,6 +270,49 @@ impl PadView {
     pub fn bindings(&self) -> &Bindings {
         &self.profile().bindings
     }
+
+    /// Takes in what it does now; whether that changed anything.
+    pub fn set_live(&mut self, l: &LivePad) -> bool {
+        let s = &mut self.lab_status;
+        let lab = s.output == l.output && s.led == l.led;
+        if lab && self.input == l.input && self.gyro == l.gyro && self.aim == l.aim && self.raw == l.raw {
+            return false;
+        }
+        self.input = l.input;
+        self.gyro = l.gyro;
+        self.aim = l.aim;
+        self.raw.clone_from(&l.raw);
+        s.output = l.output;
+        s.led = l.led;
+        true
+    }
+}
+
+/// What a controller of the last snapshot does from one frame to the next: all of it that
+/// changes without the rest of the snapshot changing.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LivePad {
+    pub key: PadKey,
+    pub input: PadState,
+    pub gyro: Option<[f32; 3]>,
+    pub aim: (i16, i16),
+    pub raw: Option<RawInput>,
+    /// What the Lab's tools made of its input, as [`crate::lab::Status::output`].
+    pub output: PadState,
+    pub led: Option<[u8; 3]>,
+}
+
+impl LivePad {
+    fn at_rest(key: PadKey) -> LivePad {
+        LivePad { key, input: PadState::default(), gyro: None, aim: (0, 0), raw: None, output: PadState::default(), led: None }
+    }
+}
+
+/// The live input of every controller in the last snapshot, sent while someone watches in
+/// place of a whole snapshot at every frame.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Live {
+    pub pads: Vec<LivePad>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -310,6 +353,17 @@ fn unsupported() -> Driver {
     Driver::Unsupported
 }
 
+impl Snapshot {
+    /// Takes in live input that came after it.
+    pub fn apply_live(&mut self, live: &Live) {
+        for l in &live.pads {
+            if let Some(p) = self.pads.iter_mut().find(|p| p.key == l.key) {
+                p.set_live(l);
+            }
+        }
+    }
+}
+
 impl Default for Snapshot {
     fn default() -> Self {
         Snapshot {
@@ -327,9 +381,16 @@ impl Default for Snapshot {
     }
 }
 
+/// What the input thread published last: a snapshot, and the live input that came after it.
+#[derive(Clone, Default)]
+struct Published {
+    snapshot: Arc<Snapshot>,
+    live: Option<Arc<Live>>,
+}
+
 pub struct Engine {
     tx: Sender<Msg>,
-    shared: Arc<Mutex<Snapshot>>,
+    shared: Arc<Mutex<Published>>,
     thread: Mutex<Option<JoinHandle<()>>>,
     /// Told once the virtual controllers are unplugged and the hidden ones shown again; closed
     /// without a word when the thread ends otherwise.
@@ -342,11 +403,12 @@ enum Msg {
 }
 
 impl Engine {
-    /// Starts the input thread. `on_change` is called from it whenever the snapshot changes.
+    /// Starts the input thread. `on_change` is called from it whenever the snapshot or the live
+    /// input after it changes.
     pub fn start(config: Config, on_change: impl Fn() + Send + 'static) -> Engine {
         let (tx, rx) = unbounded();
         let (shown_tx, shown) = crossbeam_channel::bounded(1);
-        let shared = Arc::new(Mutex::new(Snapshot::default()));
+        let shared = Arc::new(Mutex::new(Published::default()));
         let s = shared.clone();
         let thread = std::thread::Builder::new()
             .name("open-controller-input".into())
@@ -355,13 +417,25 @@ impl Engine {
         Engine { tx, shared, thread: Mutex::new(Some(thread)), shown }
     }
 
+    /// A copy of the last snapshot, with the live input that came after it.
     pub fn snapshot(&self) -> Snapshot {
-        self.shared.lock().map(|s| s.clone()).unwrap_or_default()
+        let (snapshot, live) = self.published();
+        let mut s = Arc::unwrap_or_clone(snapshot);
+        if let Some(l) = live {
+            s.apply_live(&l);
+        }
+        s
+    }
+
+    /// The last snapshot and the live input that came after it, if any, shared rather than
+    /// copied. A new snapshot is a new `Arc`.
+    pub fn published(&self) -> (Arc<Snapshot>, Option<Arc<Live>>) {
+        self.shared.lock().map(|p| (p.snapshot.clone(), p.live.clone())).unwrap_or_default()
     }
 
     /// How many controllers the last snapshot lists, without copying it.
     pub fn pad_count(&self) -> usize {
-        self.shared.lock().map(|s| s.pads.len()).unwrap_or(0)
+        self.shared.lock().map(|p| p.snapshot.pads.len()).unwrap_or(0)
     }
 
     /// Asks the input thread about a controller and looks it up in the device tree here. `None`
@@ -710,6 +784,8 @@ struct Tools {
     runtime: crate::lab::Runtime,
     trial: Option<(Instant, [crate::lab::TriggerEffect; 2])>,
     last_effect: Option<([crate::lab::TriggerEffect; 2], Instant)>,
+    /// The game's rumble last sent to the triggers' motors, and when.
+    trigger_rumble: Option<([u8; 2], Instant)>,
     error: Option<String>,
     activity: Instant,
     motion_accel: Option<[f32; 3]>,
@@ -738,6 +814,7 @@ impl Tools {
             runtime: Default::default(),
             trial: None,
             last_effect: None,
+            trigger_rumble: None,
             error: None,
             activity: now,
             motion_accel: None,
@@ -784,8 +861,6 @@ impl Phys {
         let Some(r) = sx.read(now) else {
             (m.rate, m.accel) = (None, None);
             return;
-    /// The game's rumble last sent to the triggers' motors, and when.
-    trigger_rumble: Option<([u8; 2], Instant)>,
         };
         let dt = m.tilt_at.map_or(0., |t| now.duration_since(t).as_secs_f32());
         m.tilt_at = Some(now);
@@ -814,7 +889,6 @@ struct Unmapped {
     guid: String,
     vendor: u16,
     product: u16,
-            trigger_rumble: None,
     form: Form,
     /// SDL's device path, for the device tree in a report.
     path: String,
@@ -987,20 +1061,21 @@ struct Core {
     sdl: Sdl,
 }
 
-fn run(config: Config, rx: Receiver<Msg>, shared: Arc<Mutex<Snapshot>>, on_change: Box<dyn Fn() + Send>, shown: Sender<()>) {
+fn run(config: Config, rx: Receiver<Msg>, shared: Arc<Mutex<Published>>, on_change: Box<dyn Fn() + Send>, shown: Sender<()>) {
     let _boost = rt::boost_current_thread();
     let mut pacer = rt::Pacer::new();
-    let publish = |s: Snapshot| {
+    let publish = |p: Published| {
         if let Ok(mut g) = shared.lock() {
-            *g = s;
+            *g = p;
         }
         on_change();
     };
+    let whole = |s: Snapshot| Published { snapshot: Arc::new(s), live: None };
 
     let sdl = match Sdl::init(config.split_joycons) {
         Ok(s) => s,
         Err(e) => {
-            publish(Snapshot { sdl_error: Some(e), ..Snapshot::default() });
+            publish(whole(Snapshot { sdl_error: Some(e), ..Snapshot::default() }));
             // Nothing to do but wait to be stopped; the window's requests change nothing.
             while let Ok(m) = rx.recv() {
                 if matches!(m, Msg::Quit) {
@@ -1086,6 +1161,7 @@ fn run(config: Config, rx: Receiver<Msg>, shared: Arc<Mutex<Snapshot>>, on_chang
     let mut focused = true;
     let mut last_view = Instant::now() - VIEW_PERIOD;
     let mut last_countdown = Instant::now();
+    let mut last = Arc::new(Snapshot::default());
     'run: loop {
         let now = Instant::now();
         while let Ok(m) = rx.try_recv() {
@@ -1132,14 +1208,21 @@ fn run(config: Config, rx: Receiver<Msg>, shared: Arc<Mutex<Snapshot>>, on_chang
         let countdown = waiting && now.duration_since(last_countdown) >= Duration::from_millis(500);
         let view_period = if focused { VIEW_PERIOD } else { VIEW_PERIOD_AWAY };
         let live = watching && core.input_changed && now.duration_since(last_view) >= view_period;
-        if core.changed || countdown || live {
-            publish(core.snapshot(now));
+        if core.changed || countdown {
+            let p = whole(core.snapshot(now));
+            last = p.snapshot.clone();
+            publish(p);
             core.changed = false;
             core.input_changed = false;
             last_view = now;
             if countdown {
                 last_countdown = now;
             }
+        } else if live {
+            // Only what moves: the rest of the snapshot stays as it was.
+            publish(Published { snapshot: last.clone(), live: Some(Arc::new(core.live(&last.pads))) });
+            core.input_changed = false;
+            last_view = now;
         }
 
         let period = if core.phys.is_empty() && core.targets().next().is_none() { IDLE_PERIOD } else { ACTIVE_PERIOD };
@@ -1150,7 +1233,7 @@ fn run(config: Config, rx: Receiver<Msg>, shared: Arc<Mutex<Snapshot>>, on_chang
     let _ = shown.send(());
     // Closing a controller waits for SDL's lock, which a rumble request still being sent holds.
     core.phys.clear();
-    publish(Snapshot::default());
+    publish(Published::default());
 }
 
 impl Core {
@@ -2727,6 +2810,10 @@ impl Core {
             let cfg = self.phys[&id].resolved.profile.as_ref().map(|p| p.lab).unwrap_or_default();
             // A game mod's effects, over the Lab's, for a controller that plays.
             let from_mods = if owned { self.mods.effects(&self.foreground) } else { [None; 2] };
+            let game_rumble = match kind {
+                Kind::Slot(s) if owned => self.target(s).map(|t| t.rumble).unwrap_or_default(),
+                _ => (0, 0),
+            };
             let p = self.phys.get_mut(&id).unwrap();
             let mut before = p.tools.runtime.output;
             if owned {
@@ -2760,7 +2847,26 @@ impl Core {
             }
             let (mut effects, expired) = p.tools.wanted(cfg, owned, now);
             self.changed |= expired;
+            let shake = cfg
+                .trigger_rumble
+                .levels(game_rumble, [p.state.axes[mapping::axis::LEFT_TRIGGER], p.state.axes[mapping::axis::RIGHT_TRIGGER]]);
+            if p.model.features.trigger_rumble && !p.model.family.is_dualsense() {
+                let due = match p.tools.trigger_rumble {
+                    None => shake != [0; 2],
+                    Some((last, at)) => last != shake || shake != [0; 2] && now.duration_since(at) >= RUMBLE_RENEW,
+                };
+                if due {
+                    p.pad.rumble_triggers(mapping::motor(shake[0]), mapping::motor(shake[1]), RUMBLE_MS);
+                    p.tools.trigger_rumble = Some((shake, now));
+                }
+            }
             if p.model.family.is_dualsense() {
+                // The game's rumble takes a trigger over from its Lab effect while it lasts.
+                for (effect, level) in effects.iter_mut().zip(shake) {
+                    if level > 0 {
+                        *effect = crate::lab::TriggerRumble::effect(level);
+                    }
+                }
                 let active = effects.iter().any(|e| e.mode != crate::lab::EffectMode::Off && e.strength > 0);
                 let due = match p.tools.last_effect {
                     None => active || p.tools.trial.is_some(),
@@ -2811,10 +2917,6 @@ impl Core {
                 let mut mac = [0; 6];
                 mac.copy_from_slice(&hash.to_le_bytes()[..6]);
                 mac[0] = (mac[0] & 0xfc) | 2;
-            let game_rumble = match kind {
-                Kind::Slot(s) if owned => self.target(s).map(|t| t.rumble).unwrap_or_default(),
-                _ => (0, 0),
-            };
                 let battery = match p.power {
                     Power::Charging(_) => 0xee,
                     Power::Battery(Some(v)) => {
@@ -2848,26 +2950,7 @@ impl Core {
             p.tools.seen = p.state.buttons;
             let after = p.tools.runtime.output;
             let mic_press =
-            let shake = cfg
-                .trigger_rumble
-                .levels(game_rumble, [p.state.axes[mapping::axis::LEFT_TRIGGER], p.state.axes[mapping::axis::RIGHT_TRIGGER]]);
-            if p.model.features.trigger_rumble && !p.model.family.is_dualsense() {
-                let due = match p.tools.trigger_rumble {
-                    None => shake != [0; 2],
-                    Some((last, at)) => last != shake || shake != [0; 2] && now.duration_since(at) >= RUMBLE_RENEW,
-                };
-                if due {
-                    p.pad.rumble_triggers(mapping::motor(shake[0]), mapping::motor(shake[1]), RUMBLE_MS);
-                    p.tools.trigger_rumble = Some((shake, now));
-                }
-            }
                 owned && crate::microphone::pressed(before.buttons, after.buttons) && p.model.family.is_dualsense() && p.resolved.mic;
-                // The game's rumble takes a trigger over from its Lab effect while it lasts.
-                for (effect, level) in effects.iter_mut().zip(shake) {
-                    if level > 0 {
-                        *effect = crate::lab::TriggerRumble::effect(level);
-                    }
-                }
             if mic_press {
                 self.microphone.toggle();
             }
@@ -3235,19 +3318,8 @@ impl Core {
             view.power = any.map(|p| p.power).unwrap_or(Power::Unknown);
             view.role = role;
             view.hidden = slot.devices.iter().any(|d| self.is_hidden(*d));
-            view.input = source.map(|p| p.state).unwrap_or_default();
-            view.raw = source.filter(|_| self.raw_watch == Some(PadKey::Slot(slot.id.0))).map(|p| p.raw.clone());
-            view.lab_status = source
-                .map(|p| crate::lab::Status {
-                    testing: p.tools.trial.is_some(),
-                    trigger_error: p.tools.error.clone(),
-                    dsu: self.dsu_seen.clone(),
-                    output: p.tools.runtime.output,
-                    led: p.led,
-                })
-                .unwrap_or_default();
-            view.gyro = source.and_then(|p| p.motion.rate);
-            view.aim = source.map_or((0, 0), |p| p.motion.aim_out);
+            view.lab_status = source.map(|p| self.lab_status(p)).unwrap_or_default();
+            view.set_live(&self.slot_live(view.key, source));
             view.can_power_off = source.is_some_and(|p| p.link == Link::Bluetooth && device::bluetooth_address(&p.identity).is_some());
             pads.push(view);
         }
@@ -3262,15 +3334,8 @@ impl Core {
             view.power = p.power;
             let player = device::xinput_slot(&p.path).or_else(|| if VIRTUAL_PADS { None } else { p.pad.player() });
             view.role = Role::Native { player };
-            view.input = p.state;
-            view.raw = (self.raw_watch == Some(PadKey::Device(id))).then(|| p.raw.clone());
-            view.lab_status = crate::lab::Status {
-                testing: p.tools.trial.is_some(),
-                trigger_error: p.tools.error.clone(),
-                dsu: self.dsu_seen.clone(),
-                output: p.tools.runtime.output,
-                led: p.led,
-            };
+            view.lab_status = self.lab_status(p);
+            view.set_live(&self.native_live(view.key, p));
             pads.push(view);
         }
         // In player order, whoever holds the slot: games number them that way. The sort is
@@ -3295,7 +3360,7 @@ impl Core {
             view.vendor = u.vendor;
             view.product = u.product;
             view.form = u.form;
-            view.raw = u.js.is_some().then(|| u.raw.clone());
+            view.set_live(&unmapped_live(view.key, u));
             view.guid = u.guid.clone();
             pads.push(view);
         }
@@ -3323,6 +3388,61 @@ impl Core {
             foreground: self.foreground.clone(),
             bus: self.bus_driver,
             viiper,
+        }
+    }
+
+    /// What the Lab says of a connected controller.
+    fn lab_status(&self, p: &Phys) -> crate::lab::Status {
+        crate::lab::Status {
+            testing: p.tools.trial.is_some(),
+            trigger_error: p.tools.error.clone(),
+            dsu: self.dsu_seen.clone(),
+            output: p.tools.runtime.output,
+            led: p.led,
+        }
+    }
+
+    /// The live input of the controllers in a snapshot, read again without the rest of it.
+    fn live(&self, pads: &[PadView]) -> Live {
+        let pads = pads
+            .iter()
+            .map(|v| match v.key {
+                PadKey::Slot(s) => {
+                    let source = self.roster.get(SlotId(s)).and_then(|s| s.source).and_then(|d| self.phys.get(&d));
+                    self.slot_live(v.key, source)
+                }
+                PadKey::Device(id) => match (self.phys.get(&id), self.unmapped.get(&id)) {
+                    (Some(p), _) if p.kind == Kind::Native => self.native_live(v.key, p),
+                    (_, Some(u)) => unmapped_live(v.key, u),
+                    _ => LivePad::at_rest(v.key),
+                },
+            })
+            .collect();
+        Live { pads }
+    }
+
+    /// What a slot's controller does, from the connection it reads.
+    fn slot_live(&self, key: PadKey, source: Option<&Phys>) -> LivePad {
+        let Some(p) = source else { return LivePad::at_rest(key) };
+        LivePad {
+            key,
+            input: p.state,
+            gyro: p.motion.rate,
+            aim: p.motion.aim_out,
+            raw: (self.raw_watch == Some(key)).then(|| p.raw.clone()),
+            output: p.tools.runtime.output,
+            led: p.led,
+        }
+    }
+
+    /// What a controller games read directly does; its gyro is not shown.
+    fn native_live(&self, key: PadKey, p: &Phys) -> LivePad {
+        LivePad {
+            input: p.state,
+            raw: (self.raw_watch == Some(key)).then(|| p.raw.clone()),
+            output: p.tools.runtime.output,
+            led: p.led,
+            ..LivePad::at_rest(key)
         }
     }
 
@@ -3405,6 +3525,11 @@ fn bus_gone(code: u32, accepted: bool, refusing: Duration) -> bool {
 #[cfg(not(windows))]
 fn gone(_: u32) -> bool {
     false
+}
+
+/// What a joystick without a gamepad layout sends, by its own numbering.
+fn unmapped_live(key: PadKey, u: &Unmapped) -> LivePad {
+    LivePad { raw: u.js.is_some().then(|| u.raw.clone()), ..LivePad::at_rest(key) }
 }
 
 /// Whether the gyro moved enough from the reading the window last had to tell it again: by more

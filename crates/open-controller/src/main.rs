@@ -24,12 +24,12 @@ use open_controller_core::i18n::Lang;
 use open_controller_core::instance::{self, Instance};
 use open_controller_core::ipc::{Prefs, ToTray, ToWindow};
 use open_controller_core::report::Diagnosis;
-use open_controller_core::{APP_ID, Command, Config, Engine, PadKey, Snapshot, learn};
+use open_controller_core::{APP_ID, Command, Config, Engine, Live, PadKey, Snapshot, learn};
 use server::Notify;
 use settings::Settings;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 #[cfg(unix)]
@@ -103,8 +103,8 @@ impl Input {
         }
     }
 
-    pub fn snapshot(&self) -> Snapshot {
-        self.engine.read().unwrap_or_else(PoisonError::into_inner).as_ref().map(Engine::snapshot).unwrap_or_default()
+    pub fn published(&self) -> (Arc<Snapshot>, Option<Arc<Live>>) {
+        self.engine.read().unwrap_or_else(PoisonError::into_inner).as_ref().map(Engine::published).unwrap_or_default()
     }
 
     pub fn pad_count(&self) -> usize {
@@ -456,9 +456,15 @@ fn main() {
     let on_change = {
         let notify = notify.clone();
         let waker = waker.clone();
+        // The tray shows only how many controllers there are: it is woken when that changes,
+        // not at every frame of live input.
+        let pads = AtomicUsize::new(usize::MAX);
         move || {
             notify.snapshot();
-            waker.post(Msg::Snapshot);
+            let n = CONTROL.get().map_or(0, |c| c.engine.pad_count());
+            if pads.swap(n, Ordering::AcqRel) != n {
+                waker.post(Msg::Snapshot);
+            }
         }
     };
     if args.smoke {
