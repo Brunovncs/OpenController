@@ -5,8 +5,12 @@
 //! On Windows every interface of the controller's USB device is read, not only the one SDL opened:
 //! a receiver SDL reads as a plain gamepad (Flydigi's 2.4G receiver) sends its maker's full report
 //! on another interface.
+//!
+//! On macOS SDL reads some controllers through Apple's GameController framework, which gives it no
+//! path and Apple's stand-in ids, and names the buttons and axes by its own guess. The HID device
+//! is then found by its name, and its real ids and descriptor go in the report too.
 
-use crate::mapping::{HidBytes, HidSource};
+use crate::mapping::{HidBytes, HidDevice, HidSource};
 use crate::platform::devnode;
 use sdl3_sys::everything::*;
 use std::ffi::{CStr, CString};
@@ -15,20 +19,49 @@ use std::ffi::{CStr, CString};
 const MOST_PER_LOOK: usize = 64;
 /// The most interfaces opened: a controller has a few, a receiver for several pads a few more.
 const MOST_INTERFACES: usize = 6;
+/// HIDAPI's own limit for a report descriptor.
+const MOST_DESCRIPTOR: usize = 4096;
+
+/// The vendor id SDL gives a controller Apple's GameController framework reads, with product 1
+/// (an extended gamepad), 3 (a micro gamepad) or 4 (any other, from macOS 11).
+const APPLE: u16 = 0x05AC;
 
 pub struct HidTap {
     devs: Vec<(Option<HidSource>, *mut SDL_hid_device)>,
+    /// The device found behind Apple's stand-in ids, told to the report once.
+    device: Option<HidDevice>,
+}
+
+/// A controller SDL reads through Apple's GameController framework, with stand-in ids and no path.
+pub fn is_apple_stand_in(path: &str, vendor: u16, product: u16) -> bool {
+    path.is_empty() && vendor == APPLE && matches!(product, 1 | 3 | 4)
+}
+
+/// Names compared as HID devices and Apple's framework give them: case and spacing aside.
+fn same_name(a: &str, b: &str) -> bool {
+    let words = |s: &str| s.split_whitespace().map(str::to_lowercase).collect::<Vec<_>>();
+    !a.trim().is_empty() && words(a) == words(b)
 }
 
 impl HidTap {
     /// Opens the device at SDL's path for the controller, beside SDL's own handle (each handle gets
     /// every report), and the other interfaces of the same USB device. `None` for a controller with
     /// no HID device of its own, such as one read through XInput.
-    pub fn open(path: &str, vendor: u16, product: u16) -> Option<HidTap> {
+    ///
+    /// Behind Apple's stand-in ids, the one gamepad HID device with SDL's `name` is opened instead;
+    /// `None` when there is not exactly one, as two of the same controller cannot be told apart.
+    pub fn open(path: &str, vendor: u16, product: u16, name: &str) -> Option<HidTap> {
         unsafe {
             if SDL_hid_init() != 0 {
                 return None;
             }
+        }
+        if is_apple_stand_in(path, vendor, product) {
+            let tap = Self::open_named(name);
+            if tap.is_none() {
+                unsafe { SDL_hid_exit() };
+            }
+            return tap;
         }
         let mut devs = Vec::new();
         let own = devnode::usb_device(path);
@@ -52,7 +85,16 @@ impl HidTap {
             unsafe { SDL_hid_exit() };
             return None;
         }
-        Some(HidTap { devs })
+        Some(HidTap { devs, device: None })
+    }
+
+    fn open_named(name: &str) -> Option<HidTap> {
+        let [(path, vendor, product, found)] = named_gamepads(name).try_into().ok()?;
+        let dev = open_path(&path)?;
+        let mut buf = vec![0u8; MOST_DESCRIPTOR];
+        let n = unsafe { SDL_hid_get_report_descriptor(dev, buf.as_mut_ptr(), buf.len()) };
+        buf.truncate(usize::try_from(n).unwrap_or(0));
+        Some(HidTap { devs: vec![(None, dev)], device: Some(HidDevice { vendor, product, name: found, descriptor: buf }) })
     }
 
     /// Takes in what the controller sent since the last look, without waiting. Whether `out`
@@ -60,6 +102,10 @@ impl HidTap {
     pub fn read(&mut self, out: &mut HidBytes) -> bool {
         let mut buf = [0u8; 128];
         let mut changed = false;
+        if out.device.is_none() && self.device.is_some() {
+            out.device.clone_from(&self.device);
+            changed = true;
+        }
         // Told apart by interface only when there is more than one.
         let many = self.devs.len() > 1;
         for &(source, dev) in &self.devs {
@@ -79,6 +125,33 @@ fn open_path(node: &str) -> Option<*mut SDL_hid_device> {
     let path = CString::new(node).ok()?;
     let dev = crate::platform::own_open(node, || unsafe { SDL_hid_open_path(path.as_ptr()) });
     (!dev.is_null()).then_some(dev)
+}
+
+/// The joystick, gamepad and multi-axis HID devices with this name, as SDL keeps them in its own
+/// list: path, ids and their own name. HIDAPI must be initialized.
+fn named_gamepads(name: &str) -> Vec<(String, u16, u16, String)> {
+    const GENERIC_DESKTOP: u16 = 0x01;
+    let mut out = Vec::new();
+    unsafe {
+        let list = SDL_hid_enumerate(0, 0);
+        let mut d = list;
+        while !d.is_null() {
+            let info = &*d;
+            let found = crate::sdl::wide_text(info.product_string);
+            if info.usage_page == GENERIC_DESKTOP
+                && matches!(info.usage, 0x04 | 0x05 | 0x08)
+                && !info.path.is_null()
+                && same_name(&found, name)
+            {
+                out.push((CStr::from_ptr(info.path).to_string_lossy().into_owned(), info.vendor_id, info.product_id, found));
+            }
+            d = info.next;
+        }
+        if !list.is_null() {
+            SDL_hid_free_enumeration(list);
+        }
+    }
+    out
 }
 
 /// One list at a time: the setting [`interfaces`] turns off is SDL's, for every thread.
@@ -116,6 +189,41 @@ pub(crate) fn interfaces(vendor: u16, product: u16) -> Vec<(String, HidSource)> 
         }
     }
     out
+}
+
+impl Drop for HidTap {
+    fn drop(&mut self) {
+        unsafe {
+            for &(_, dev) in &self.devs {
+                SDL_hid_close(dev);
+            }
+            SDL_hid_exit();
+        }
+    }
+}
+
+#[cfg(test)]
+mod apple_tests {
+    use super::*;
+
+    /// The ids SDL makes up for what Apple's framework reads, from a macOS owner's report: an
+    /// XTRAD pad came as `05ac:0004` "USB Joystick" with no path.
+    #[test]
+    fn apples_stand_in_ids() {
+        assert!(is_apple_stand_in("", 0x05AC, 0x0004));
+        assert!(is_apple_stand_in("", 0x05AC, 0x0001));
+        assert!(!is_apple_stand_in("", 0x05AC, 0x057A), "GameSir G5, a real Apple-vendor id");
+        assert!(!is_apple_stand_in("DevSrvsID:4294968795", 0x05AC, 0x0004), "with a path SDL read it itself");
+        assert!(!is_apple_stand_in("", 0x0079, 0x0006));
+    }
+
+    #[test]
+    fn names_match_aside_from_case_and_spacing() {
+        assert!(same_name("USB Joystick", "USB Joystick"));
+        assert!(same_name("Generic   USB  Joystick  ", "generic usb joystick"));
+        assert!(!same_name("USB Joystick", "Twin USB Joystick"));
+        assert!(!same_name("", ""), "a device without a name matches nothing");
+    }
 }
 
 #[cfg(all(test, windows))]
@@ -177,17 +285,6 @@ mod tests {
                     .all(|(p, _)| p.to_ascii_uppercase().contains(ids)),
                 "{usb}: {ifs:?}"
             );
-        }
-    }
-}
-
-impl Drop for HidTap {
-    fn drop(&mut self) {
-        unsafe {
-            for &(_, dev) in &self.devs {
-                SDL_hid_close(dev);
-            }
-            SDL_hid_exit();
         }
     }
 }

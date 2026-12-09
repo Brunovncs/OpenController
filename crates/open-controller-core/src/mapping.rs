@@ -131,6 +131,20 @@ pub struct RawInput {
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct HidBytes {
     pub reports: Vec<HidReport>,
+    /// The HID device read, when SDL could not say which: see [`HidDevice`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<HidDevice>,
+}
+
+/// The HID device behind a controller SDL reads through Apple's GameController framework on
+/// macOS, which gives SDL no path and Apple's stand-in ids: its real ids, and the descriptor that
+/// says which bytes are which buttons and axes, the facts that framework's guess is made from.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct HidDevice {
+    pub vendor: u16,
+    pub product: u16,
+    pub name: String,
+    pub descriptor: Vec<u8>,
 }
 
 /// The interface of the controller a report came on, when more than SDL's own is read: its

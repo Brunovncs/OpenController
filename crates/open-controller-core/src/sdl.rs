@@ -57,7 +57,7 @@ fn display_name(name: String) -> String {
 ///
 /// # Safety
 /// `p` is null or points to a string ending in a zero.
-unsafe fn wide_text<T: Copy + Into<i64>>(p: *const T) -> String {
+pub(crate) unsafe fn wide_text<T: Copy + Into<i64>>(p: *const T) -> String {
     let mut out = String::new();
     if p.is_null() {
         return out;

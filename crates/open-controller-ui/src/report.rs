@@ -373,6 +373,18 @@ fn assignments(bindings: &Bindings) -> String {
 /// the bits that changed and the values it went between.
 fn hid_lines(h: &HidBytes) -> Vec<String> {
     let mut out = Vec::new();
+    if let Some(d) = &h.device {
+        let listed = match open_controller_core::models::model(d.vendor, d.product) {
+            Some(m) => format!("on the list as {}", m.name()),
+            None => "not on the list".to_string(),
+        };
+        out.push(format!(
+            "Read from the HID device itself, which macOS hides behind Apple's ids: {:04x}:{:04x} \"{}\", {listed}",
+            d.vendor, d.product, d.name
+        ));
+        let bytes: Vec<String> = d.descriptor.iter().map(|b| format!("{b:02x}")).collect();
+        out.push(format!("Descriptor, {} bytes: {}", d.descriptor.len(), bytes.join(" ")));
+    }
     for r in &h.reports {
         let rest: Vec<String> = r.first.iter().map(|b| format!("{b:02x}")).collect();
         let on = r.source.map(|s| format!(" on interface {} (usage page {:04x})", s.interface, s.usage_page)).unwrap_or_default();
@@ -517,7 +529,7 @@ pub fn compose(r: &Report, diagnosis: Option<&Diagnosis>, snapshot: &Snapshot, l
             mapping::PRESSURE.iter().zip(r.pressure_peak).map(|(&b, v)| format!("{} {v}", BUTTON_NAMES[b as usize])).collect();
         let _ = writeln!(s, "Hardest press (0 to 255): {}", peaks.join(", "));
     }
-    if let Some(h) = r.hid.as_ref().filter(|h| !h.reports.is_empty()) {
+    if let Some(h) = r.hid.as_ref().filter(|h| !h.reports.is_empty() || h.device.is_some()) {
         let _ = writeln!(
             s,
             "
@@ -1024,6 +1036,21 @@ mod tests {
         let source = Some(open_controller_core::mapping::HidSource { interface: 2, usage_page: 0xFFA0 });
         h.feed_from(source, &[0x04, 0xFE]);
         assert_eq!(hid_lines(&h)[0], "Report 04 on interface 2 (usage page ffa0), 2 bytes, 1 received. At rest: 04 fe");
+        // Behind Apple's stand-in ids on macOS, the device itself comes first, as ingest.py reads it.
+        let h = HidBytes {
+            device: Some(open_controller_core::mapping::HidDevice {
+                vendor: 0x0079,
+                product: 0x0006,
+                name: "USB Joystick".into(),
+                descriptor: vec![0x05, 0x01, 0x09, 0x04],
+            }),
+            ..Default::default()
+        };
+        let lines = hid_lines(&h);
+        assert!(lines[0].starts_with(
+            "Read from the HID device itself, which macOS hides behind Apple's ids: 0079:0006 \"USB Joystick\", on the list as "
+        ));
+        assert_eq!(lines[1], "Descriptor, 4 bytes: 05 01 09 04");
     }
 
     #[test]

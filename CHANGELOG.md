@@ -26,6 +26,7 @@ plays with OpenController, and whether settings carry over.
 - Network, install and update errors are shown in your language.
 - After a crash OpenController starts again on its own and shows your controllers. If it crashes three times in ten minutes it stays closed and says so in the window.
 - Report a problem includes the last lines of a new diagnostic log.
+- macOS: Report a problem includes the real IDs and raw input of controllers that macOS reads through its own game controller support.
 - Flydigi Apex 3, 4 and 5: setting the force triggers no longer holds up the other controllers.
 - Linux: a controller can be shown to games as a DualShock 4, gyro included.
 - Linux: .deb, .rpm and AUR packages.

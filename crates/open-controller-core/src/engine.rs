@@ -1319,7 +1319,7 @@ impl Core {
         if let Some(p) = self.phys.get_mut(&d) {
             self.input_changed |= p.pad.read_raw(&mut p.raw);
             if self.hid_tap.as_ref().is_none_or(|(id, _)| *id != d) {
-                self.hid_tap = Some((d, HidTap::open(&p.path, p.model.vendor, p.model.product)));
+                self.hid_tap = Some((d, HidTap::open(&p.path, p.model.vendor, p.model.product, &p.pad.name())));
             }
             if let Some((_, Some(tap))) = &mut self.hid_tap {
                 self.input_changed |= tap.read(p.raw.hid.get_or_insert_default());

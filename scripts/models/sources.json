@@ -6894,6 +6894,10 @@
    "why": "racing wheel"
   },
   {
+   "id": "05ac:0004",
+   "why": "not a controller's id: SDL gives it on macOS to any controller Apple's GameController framework reads, which hides the real one"
+  },
+  {
    "id": "04b4:010a",
    "why": "Cypress's generic id, shared with unrelated devices"
   },
