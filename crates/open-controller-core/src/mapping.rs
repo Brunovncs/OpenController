@@ -88,6 +88,10 @@ pub struct PadState {
     /// 0 on a controller without them.
     #[serde(default)]
     pub pressure: [u8; PRESSURE.len()],
+    /// How far a Flydigi Apex 2's ABXY wheel is slid, x then y as a stick's (`wheel`); 0 on
+    /// every other controller.
+    #[serde(default)]
+    pub wheel: [i16; 2],
 }
 
 /// Bits OpenController sets in [`PadState::buttons`] for the triggers, past the handheld's

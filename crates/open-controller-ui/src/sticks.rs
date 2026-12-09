@@ -498,7 +498,14 @@ impl MainView {
             .children(centre_note)
             .children(rows)
             .child(setting(text.dpad_stick, "", text.dpad_stick_desc, false, &t).child(dpad));
-        div().flex().flex_col().gap(px(20.)).child(main).children(self.flick_card(pad, text, cx)).into_any_element()
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(20.))
+            .child(main)
+            .children(self.wheel_card(pad, text, cx))
+            .children(self.flick_card(pad, text, cx))
+            .into_any_element()
     }
 }
 

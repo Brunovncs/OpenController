@@ -181,6 +181,8 @@ pub struct Config {
     pub adaptive_enabled: bool,
     pub adaptive: [TriggerEffect; 2],
     pub trigger_rumble: TriggerRumble,
+    /// A Flydigi Apex 2's ABXY wheel.
+    pub wheel: crate::wheel::Wheel,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -212,6 +214,7 @@ impl Config {
         self.dynamic.idle_seconds = self.dynamic.idle_seconds.min(600);
         self.adaptive = self.adaptive.map(TriggerEffect::clean);
         self.trigger_rumble.strength = self.trigger_rumble.strength.clamp(10, 100);
+        self.wheel = self.wheel.clean();
         self
     }
 }
@@ -495,6 +498,7 @@ pub struct Runtime {
     triggers: [TriggerState; 2],
     touch: TouchState,
     flick: FlickState,
+    wheel: crate::wheel::State,
 }
 impl Runtime {
     pub fn update(&mut self, raw: PadState, cfg: Config, mapped: bool, rate: Option<[f32; 3]>, now: Instant) -> Mouse {
@@ -526,9 +530,17 @@ impl Runtime {
                 output.axes[axis::RIGHT_X] = 0;
                 output.axes[axis::RIGHT_Y] = 0;
             }
+            // A touchpad that moves the mouse is not a game's too.
+            if cfg!(windows) && cfg.touch.mode != TouchMode::Off {
+                output.touches = Default::default();
+            }
+            let (dx, dy) = self.wheel.apply(&raw, &mut output, cfg.wheel, dt);
+            mouse.dx += dx;
+            mouse.dy += dy;
         } else {
             self.flick = FlickState::default();
             self.triggers = Default::default();
+            self.wheel = Default::default();
         }
         output.trigger_buttons(self.output.buttons);
         self.output = output;

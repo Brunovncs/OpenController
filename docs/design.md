@@ -216,7 +216,9 @@ profile, since changing it makes the virtual controller again). Both drivers mak
 first-model DualShock 4 with `DS4_SUBMIT_REPORT_EX`, the 63-byte report with the sensors, and
 VIIPER's with its own 31-byte stream. The report is built from the Xbox report every controller
 already gets (`ds4::from_xusb`), so assignments, triggers from pressure and the stick as d-pad all
-carry over, plus the gyro and accelerometer in SDL's frame, which is a DualShock 4's own. Each
+carry over, plus the gyro and accelerometer in SDL's frame, which is a DualShock 4's own, and the
+fingers on the touchpad as the tools leave them (none while the touchpad moves the mouse, one where
+an Apex 2's wheel slides it). Each
 driver's controller answers the calibration request (feature 0x02) with its own numbers, and games
 read the sensors through them, so the values are scaled to what that report says: SDL reads back
 what was sent to within a thousandth (`examples/ds4_loopback.rs`). It has no XInput slot, so it is
@@ -232,8 +234,8 @@ motion). The `uniq` is a MAC address hashed from the DualShock 4's place among t
 hhd and InputPlumber make theirs, so the same place gets the same one on every start. The device
 rule gives the motion device to the user at the seat (`uaccess`), as systemd already does for
 gamepads. A uhid DualShock 4 would have to answer the kernel driver's whole start-up exchange, so
-it is not used. The touchpad click has no place: `hid-playstation` puts it on a touchpad device of
-its own, which is not made.
+it is not used. The touchpad has no place, click or fingers: `hid-playstation` puts it on a
+touchpad device of its own, which is not made.
 
 ## Handhelds
 

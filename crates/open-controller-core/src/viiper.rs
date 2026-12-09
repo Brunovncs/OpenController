@@ -240,6 +240,13 @@ fn wire_ds4(r: &Ds4Report) -> [u8; 31] {
     b[6] = r.dpad;
     b[7] = r.l2;
     b[8] = r.r2;
+    for (i, t) in r.touches.iter().enumerate() {
+        let at = 9 + 5 * i;
+        let (x, y) = crate::ds4::touch_at(*t);
+        b[at..at + 2].copy_from_slice(&x.to_le_bytes());
+        b[at + 2..at + 4].copy_from_slice(&y.to_le_bytes());
+        b[at + 4] = u8::from(t.down);
+    }
     let (gyro, accel) = Calibration::VIIPER.encode(&r.motion);
     for i in 0..3 {
         b[19 + 2 * i..21 + 2 * i].copy_from_slice(&gyro[i].to_le_bytes());
@@ -904,6 +911,7 @@ mod tests {
             ps: true,
             l2: 77,
             motion: Motion { gyro: [0., 1., 0.], ..Motion::REST },
+            touches: [Default::default(), crate::mapping::Touch { down: true, x: 0, y: 65535 }],
             ..Ds4Report::default()
         };
         bus.submit_ds4(serial, &r).unwrap();
@@ -913,6 +921,8 @@ mod tests {
         assert_eq!((b[0] as i8, b[1] as i8, b[2] as i8), (-128, 127, 0), "sticks around 0");
         assert_eq!(u16::from_le_bytes([b[4], b[5]]), 0x0080 | 0x0001, "Triangle and PS");
         assert_eq!((b[6], b[7]), (dpad::UP, 77));
+        assert_eq!(b[13], 0, "the first finger up");
+        assert_eq!((u16::from_le_bytes([b[14], b[15]]), u16::from_le_bytes([b[16], b[17]]), b[18]), (0, 941, 1));
         // 1 rad/s is 57.3 °/s, 16 counts each.
         assert_eq!(i16::from_le_bytes([b[21], b[22]]), 917);
         assert_eq!(i16::from_le_bytes([b[27], b[28]]), 8192, "1 g up");

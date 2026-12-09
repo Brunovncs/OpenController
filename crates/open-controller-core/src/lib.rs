@@ -32,6 +32,7 @@ pub mod rating;
 pub mod report;
 pub mod roster;
 pub mod trigger_effect;
+pub mod wheel;
 
 mod engine;
 pub mod handheld;

@@ -327,6 +327,7 @@ fn apex2() -> PadView {
         extras::MISC5,
         extras::MISC6,
     ];
+    p.extras.extend(open_controller_core::wheel::DIRECTIONS);
     p.input = input(&[u32::from(extras::MISC2)], [0, 0, 0, 0, i16::MAX, 0]);
     p
 }

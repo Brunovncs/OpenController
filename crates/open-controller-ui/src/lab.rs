@@ -1,7 +1,7 @@
 //! The experimental tools, each a card in the section of the control it works with and marked as
 //! such there: trigger modes, effects and the game's rumble in Triggers, Flick Stick in Sticks,
 //! its gyro and the emulators' motion in Motion, the touchpad mouse in Touchpad, the button
-//! filter in Buttons and light effects in Light.
+//! filter in Buttons and light effects in Light. A Flydigi Apex 2's ABXY wheel is in Sticks too.
 use crate::numbers::{heading, setting};
 use crate::theme::{Theme, radius};
 use crate::ui::{MainView, Section};
@@ -17,7 +17,8 @@ use open_controller_core::ipc::ToTray;
 use open_controller_core::lab::{Config, EffectMode, LightMode, TouchMode, TriggerMode, TriggerRumbleMode};
 use open_controller_core::mapping::{axis, button as b};
 use open_controller_core::number::{self, reset};
-use open_controller_core::profile::{Edit, StickAxis, Sticks};
+use open_controller_core::profile::{Edit, Output, StickAxis, Sticks};
+use open_controller_core::wheel::{self, Mode};
 use open_controller_core::{PadKey, PadView, Role};
 
 /// One of the experimental tools.
@@ -27,6 +28,7 @@ pub enum Tool {
     TriggerEffects,
     TriggerRumble,
     FlickStick,
+    Wheel,
     TouchpadMouse,
     ButtonFilter,
     Emulators,
@@ -38,7 +40,7 @@ impl Tool {
     pub fn section(self) -> Section {
         match self {
             Tool::TriggerModes | Tool::TriggerEffects | Tool::TriggerRumble => Section::Triggers,
-            Tool::FlickStick => Section::Sticks,
+            Tool::FlickStick | Tool::Wheel => Section::Sticks,
             Tool::TouchpadMouse => Section::Touchpad,
             Tool::ButtonFilter => Section::Buttons,
             Tool::Emulators => Section::Motion,
@@ -67,6 +69,7 @@ pub fn tools(pad: &PadView) -> Vec<Tool> {
         (Tool::TriggerEffects, pushes_back(pad)),
         (Tool::TriggerRumble, shakes(pad)),
         (Tool::FlickStick, cfg!(windows) && !native),
+        (Tool::Wheel, pad.family == Family::FlydigiApex2 && !native),
         (Tool::TouchpadMouse, cfg!(windows) && f.touchpad),
         (Tool::ButtonFilter, !native),
         (Tool::Emulators, f.motion),
@@ -491,6 +494,66 @@ impl MainView {
                         .child(self.number(pad, &number::FLICK_THRESHOLD, 0, text, cx))
                         .when(pad.features.motion, |d| d.child(caption(text.tuning.flick_gyro_elsewhere, t.text2)))
                 }),
+        )
+    }
+
+    /// What a Flydigi Apex 2's ABXY wheel moves, alone and with X, Y or B held, and how far it
+    /// slides, for the Sticks section.
+    pub fn wheel_card(&self, pad: &PadView, text: &'static Text, cx: &mut Context<Self>) -> Option<Div> {
+        if !has(pad, Tool::Wheel) {
+            return None;
+        }
+        let t = self.theme;
+        let w = text.wheel;
+        let key = pad.key;
+        let cfg = pad.profiles.active().lab;
+        let c = cfg.wheel;
+        let modes: Vec<(Mode, &'static str)> =
+            Mode::ALL.iter().zip(w.modes).filter(|(m, _)| m.available()).map(|(&m, label)| (m, label)).collect();
+        let alone = choices(
+            "wheel-mode",
+            &modes.iter().map(|m| m.1).collect::<Vec<_>>(),
+            &modes.iter().map(|m| m.0).collect::<Vec<_>>(),
+            c.mode,
+            Mode::RightStick,
+            key,
+            &t,
+            |cfg, m| cfg.wheel.mode = m,
+            cx,
+        );
+        const HELD_IDS: [&str; 3] = ["wheel-x", "wheel-y", "wheel-b"];
+        let held: Vec<Div> = (0..wheel::HOLD.len())
+            .map(|i| {
+                let labels: Vec<&'static str> = std::iter::once(w.same).chain(modes.iter().map(|m| m.1)).collect();
+                let values: Vec<Option<Mode>> = std::iter::once(None).chain(modes.iter().map(|m| Some(m.0))).collect();
+                let pick = choices(HELD_IDS[i], &labels, &values, c.held[i], None, key, &t, move |cfg, m| cfg.wheel.held[i] = m, cx);
+                setting(w.held[i], "", "", false, &t).child(pick)
+            })
+            .collect();
+        let used: Vec<Mode> = std::iter::once(c.mode).chain(c.held.iter().flatten().copied()).collect();
+        let ds4 = pad.profiles.output == Output::DualShock4;
+        let notes = [
+            (used.contains(&Mode::Buttons), w.buttons_note),
+            (used.contains(&Mode::Racing), w.racing_note),
+            (used.contains(&Mode::Touchpad) && !ds4, w.touchpad_note),
+        ];
+        let lock = Edit::Lab(Config { wheel: wheel::Wheel { lock_stick: !c.lock_stick, ..c }, ..cfg });
+        Some(
+            panel(&t)
+                .child(self.tool_heading("wheel", w.title, w.title_tip, reset_edit(cfg, reset::wheel), pad, cx))
+                .child(setting(w.alone, "", w.alone_desc, true, &t).child(alone))
+                .children(held)
+                .child(caption(w.held_desc, t.text2))
+                .children(notes.into_iter().filter(|n| n.0).map(|n| caption(n.1, t.text2)))
+                .child(self.number(pad, &number::WHEEL_START, 0, text, cx))
+                .child(self.number(pad, &number::WHEEL_FULL, 0, text, cx))
+                .child(self.number(pad, &number::WHEEL_CURVE, 0, text, cx))
+                .when(c.uses_mouse(), |d| d.child(self.number(pad, &number::WHEEL_MOUSE, 0, text, cx)))
+                .when(c.uses(Mode::Buttons), |d| d.child(self.number(pad, &number::WHEEL_PRESS, 0, text, cx)))
+                .when(c.uses(Mode::Touchpad) && Mode::Touchpad.available(), |d| {
+                    d.child(self.number(pad, &number::WHEEL_TOUCH, 0, text, cx))
+                })
+                .child(self.toggle("wheel-lock", (w.lock, w.lock_tip), c.lock_stick, lock, key, cx)),
         )
     }
 

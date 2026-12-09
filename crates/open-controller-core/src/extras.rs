@@ -27,6 +27,12 @@ pub const TOUCH_TWO: u8 = 28;
 /// Buttons of a handheld's built-in controller that reach Windows as keys or through the maker's
 /// own HID interface rather than as gamepad buttons.
 pub const HANDHELD: [u8; 12] = [29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40];
+/// The Flydigi Apex 2's ABXY wheel slid up, down, left and right, past the triggers' buttons
+/// (`mapping::LEFT_TRIGGER_BUTTON`), when its profile makes the directions buttons (`wheel`).
+pub const WHEEL_UP: u8 = 43;
+pub const WHEEL_DOWN: u8 = 44;
+pub const WHEEL_LEFT: u8 = 45;
+pub const WHEEL_RIGHT: u8 = 46;
 
 /// SDL button indices with no Xbox equivalent, in the order they are listed: back buttons
 /// first, then the rest.
@@ -140,6 +146,10 @@ pub fn printed_name(family: Family, art: Art, b: u8) -> Option<&'static str> {
         };
     }
     Some(match (family, b) {
+        (_, WHEEL_UP) => "↑",
+        (_, WHEEL_DOWN) => "↓",
+        (_, WHEEL_LEFT) => "←",
+        (_, WHEEL_RIGHT) => "→",
         (EightBitDoFour, RIGHT_PADDLE1) => "R4",
         (EightBitDoFour, LEFT_PADDLE1) => "L4",
         (EightBitDoFour, RIGHT_PADDLE2) => "PR",
@@ -203,6 +213,10 @@ pub enum Kind {
     /// The shoulder button and the trigger on the end of a Joy-Con held sideways.
     EndButton,
     EndTrigger,
+    WheelUp,
+    WheelDown,
+    WheelLeft,
+    WheelRight,
     Extra(u8),
 }
 
@@ -221,6 +235,10 @@ pub fn kind(family: Family, art: Art, b: u8) -> Kind {
         (_, TOUCH_LEFT) => Kind::TouchLeft,
         (_, TOUCH_RIGHT) => Kind::TouchRight,
         (_, TOUCH_TWO) => Kind::TouchTwo,
+        (_, WHEEL_UP) => Kind::WheelUp,
+        (_, WHEEL_DOWN) => Kind::WheelDown,
+        (_, WHEEL_LEFT) => Kind::WheelLeft,
+        (_, WHEEL_RIGHT) => Kind::WheelRight,
         (_, LEFT_PADDLE1) => Kind::BackLeft,
         (_, RIGHT_PADDLE1) => Kind::BackRight,
         (_, LEFT_PADDLE2) => Kind::BackLeft2,

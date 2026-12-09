@@ -10,6 +10,7 @@ pub mod lab;
 pub mod locale;
 pub mod profiles;
 pub mod tuning;
+pub mod wheel;
 mod zh;
 pub use zh::ZH;
 
@@ -42,6 +43,7 @@ pub struct Text {
     pub errors: &'static errors::Text,
     pub profiles: &'static profiles::Text,
     pub tuning: &'static tuning::Text,
+    pub wheel: &'static wheel::Text,
     pub a11y: &'static a11y::Text,
     pub controllers: &'static str,
     pub controllers_one: &'static str,
@@ -507,6 +509,7 @@ pub const EN: Text = Text {
     errors: &errors::EN,
     profiles: &profiles::EN,
     tuning: &tuning::EN,
+    wheel: &wheel::EN,
     a11y: &a11y::EN,
     controllers: "Controllers",
     controllers_one: "1 controller",
@@ -993,6 +996,7 @@ pub const PT: Text = Text {
     errors: &errors::PT,
     profiles: &profiles::PT,
     tuning: &tuning::PT,
+    wheel: &wheel::PT,
     a11y: &a11y::PT,
     controllers: "Controles",
     controllers_one: "1 controle",

@@ -492,3 +492,21 @@ fn replies_and_motion_change_nothing() {
     }
     assert_eq!(run.fixed(), held);
 }
+
+#[test]
+fn the_wheel_moves_what_its_profile_says_and_lets_the_right_stick_go() {
+    let mut run = Run::new();
+    run.hold(REST);
+    // Slid right all the way: the firmware adds the slide to the right stick too.
+    run.hold(Pad { wheel: (0xff, 0x80), right: (0xff, 0x7f), ..REST });
+    let raw = run.fixed();
+    let cfg = crate::lab::Config {
+        wheel: crate::wheel::Wheel { mode: crate::wheel::Mode::LeftStick, ..Default::default() },
+        ..Default::default()
+    };
+    let mut tools = crate::lab::Runtime::default();
+    tools.update(raw, cfg, true, None, Instant::now());
+    let x = to_xusb(&tools.output);
+    assert_eq!((x.thumb_lx, x.thumb_rx, x.thumb_ry), (i16::MAX, 0, 0));
+    assert_eq!((x.left_trigger, x.right_trigger), (0, 0));
+}

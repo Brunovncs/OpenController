@@ -133,9 +133,18 @@ fn ds4_report(r: &Ds4Report, cal: &Calibration, timestamp: u16) -> [u8; 63] {
         b[18 + 2 * i..20 + 2 * i].copy_from_slice(&accel[i].to_le_bytes());
     }
     b[29] = r.battery;
-    // No finger on the touchpad: both touches marked up.
-    b[34] = 0x80;
-    b[38] = 0x80;
+    // One touch packet, numbered with the time, each finger with its number, its up bit and its
+    // place as two 12-bit numbers.
+    b[32] = 1;
+    b[33] = (timestamp >> 8) as u8;
+    for (i, t) in r.touches.iter().enumerate() {
+        let at = 34 + 4 * i;
+        b[at] = i as u8 | if t.down { 0 } else { 0x80 };
+        let (x, y) = ds4::touch_at(*t);
+        b[at + 1] = x as u8;
+        b[at + 2] = (x >> 8) as u8 & 0x0F | (y as u8 & 0x0F) << 4;
+        b[at + 3] = (y >> 4) as u8;
+    }
     b
 }
 
@@ -387,6 +396,7 @@ mod tests {
             r2: 10,
             battery: 0x15,
             motion: Motion::REST,
+            touches: [crate::mapping::Touch { down: true, x: 65535, y: 0 }, Default::default()],
         };
         let cal = Calibration::VIIPER;
         let b = ds4_report(&r, &cal, 0x1234);
@@ -398,7 +408,10 @@ mod tests {
         assert_eq!(&b[12..18], &[0; 6]);
         assert_eq!(i16::from_le_bytes([b[20], b[21]]), 8192);
         assert_eq!(b[29], 0x15);
-        assert_eq!((b[34], b[38]), (0x80, 0x80), "no finger on the touchpad");
+        // The first finger down at the top right corner, 1919 and 0; the second up.
+        assert_eq!((b[32], b[33]), (1, 0x12));
+        assert_eq!(&b[34..38], &[0, 0x7F, 0x07, 0]);
+        assert_eq!(b[38], 0x81);
     }
 
     #[test]

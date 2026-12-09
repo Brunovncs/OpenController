@@ -653,8 +653,92 @@ pub static RUMBLE_STRENGTH: NumberSetting = NumberSetting {
     edit: lab_edit,
 };
 
+pub static WHEEL_START: NumberSetting = NumberSetting {
+    id: "wheel-start",
+    label: |t| t.wheel.start,
+    tip: |t| t.wheel.start_tip,
+    unit: Unit::Percent,
+    range: |_, _| (0, u16::from(crate::wheel::Wheel::MAX_START)),
+    presets: &[0, 5, 10, 15, 20],
+    names: &[],
+    advanced: false,
+    get: |p, _| u16::from(p.lab.wheel.start),
+    set: |p, _, v| p.lab.wheel.start = v as u8,
+    edit: lab_edit,
+};
+
+pub static WHEEL_FULL: NumberSetting = NumberSetting {
+    id: "wheel-full",
+    label: |t| t.wheel.full,
+    tip: |t| t.wheel.full_tip,
+    unit: Unit::Percent,
+    range: |p, _| (u16::from(crate::wheel::Wheel::MIN_FULL.max(p.lab.wheel.start + 1)), 100),
+    presets: &[100, 90, 80, 70, 60],
+    names: &[],
+    advanced: false,
+    get: |p, _| u16::from(p.lab.wheel.full),
+    set: |p, _, v| p.lab.wheel.full = v as u8,
+    edit: lab_edit,
+};
+
+pub static WHEEL_MOUSE: NumberSetting = NumberSetting {
+    id: "wheel-mouse",
+    label: |t| t.wheel.mouse_speed,
+    tip: |t| t.wheel.mouse_speed_tip,
+    unit: Unit::None,
+    range: |_, _| crate::wheel::Wheel::MOUSE_SPEED,
+    presets: &[600, 1200, 2400, 4000],
+    names: &[],
+    advanced: false,
+    get: |p, _| p.lab.wheel.mouse_speed,
+    set: |p, _, v| p.lab.wheel.mouse_speed = v,
+    edit: lab_edit,
+};
+
+pub static WHEEL_CURVE: NumberSetting = NumberSetting {
+    id: "wheel-curve",
+    label: |t| t.curve,
+    tip: |t| t.wheel.curve_tip,
+    unit: Unit::Power,
+    range: |_, _| (Shape::MIN_CURVE, Shape::MAX_CURVE),
+    presets: &[Shape::LINEAR, 150, 200, 70],
+    names: &[(Shape::LINEAR, |t| t.curve_linear), (150, |t| t.curve_precise), (200, |t| t.curve_very_precise), (70, |t| t.curve_quick)],
+    advanced: false,
+    get: |p, _| p.lab.wheel.curve,
+    set: |p, _, v| p.lab.wheel.curve = v,
+    edit: lab_edit,
+};
+
+pub static WHEEL_PRESS: NumberSetting = NumberSetting {
+    id: "wheel-press",
+    label: |t| t.wheel.press,
+    tip: |t| t.wheel.press_tip,
+    unit: Unit::Percent,
+    range: |_, _| (u16::from(crate::wheel::Wheel::PRESS.0), u16::from(crate::wheel::Wheel::PRESS.1)),
+    presets: &[30, 50, 70, 90],
+    names: &[],
+    advanced: false,
+    get: |p, _| u16::from(p.lab.wheel.press),
+    set: |p, _, v| p.lab.wheel.press = v as u8,
+    edit: lab_edit,
+};
+
+pub static WHEEL_TOUCH: NumberSetting = NumberSetting {
+    id: "wheel-touch",
+    label: |t| t.wheel.touch_reach,
+    tip: |t| t.wheel.touch_reach_tip,
+    unit: Unit::Percent,
+    range: |_, _| (u16::from(crate::wheel::Wheel::TOUCH_REACH.0), u16::from(crate::wheel::Wheel::TOUCH_REACH.1)),
+    presets: &[100, 75, 50, 25],
+    names: &[],
+    advanced: false,
+    get: |p, _| u16::from(p.lab.wheel.touch_reach),
+    set: |p, _, v| p.lab.wheel.touch_reach = v as u8,
+    edit: lab_edit,
+};
+
 /// Every setting, for the checks below and anyone who lists them.
-pub static ALL: [&NumberSetting; 32] = [
+pub static ALL: [&NumberSetting; 38] = [
     &DEADZONE,
     &ANTI_DEADZONE,
     &FULL_TILT,
@@ -687,6 +771,12 @@ pub static ALL: [&NumberSetting; 32] = [
     &EFFECT_STRENGTH,
     &EFFECT_FREQUENCY,
     &RUMBLE_STRENGTH,
+    &WHEEL_START,
+    &WHEEL_FULL,
+    &WHEEL_MOUSE,
+    &WHEEL_CURVE,
+    &WHEEL_PRESS,
+    &WHEEL_TOUCH,
 ];
 
 /// The settings of a section back to a new profile's, its choices of what is on left as they are:
@@ -748,6 +838,12 @@ pub mod reset {
 
     pub fn button_filter(c: Config) -> Config {
         Config { debounce_ms: Config::default().debounce_ms, ..c }
+    }
+
+    /// The wheel's numbers; what it moves stays, and so does the right stick letting go.
+    pub fn wheel(c: Config) -> Config {
+        let d = crate::wheel::Wheel::default();
+        Config { wheel: crate::wheel::Wheel { mode: c.wheel.mode, held: c.wheel.held, lock_stick: c.wheel.lock_stick, ..d }, ..c }
     }
 
     pub fn light_effects(c: Config) -> Config {

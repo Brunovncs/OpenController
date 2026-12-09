@@ -75,6 +75,10 @@ pub fn place_name(text: &Text, pad: &PadView, b: u8) -> String {
         extras::Kind::TouchLeft => text.touch_left.into(),
         extras::Kind::TouchRight => text.touch_right.into(),
         extras::Kind::TouchTwo => text.touch_two.into(),
+        extras::Kind::WheelUp => text.wheel.directions[0].into(),
+        extras::Kind::WheelDown => text.wheel.directions[1].into(),
+        extras::Kind::WheelLeft => text.wheel.directions[2].into(),
+        extras::Kind::WheelRight => text.wheel.directions[3].into(),
         extras::Kind::Extra(_) if family == Family::Handheld => text.handheld_button.into(),
         extras::Kind::Extra(n) => fill(text.extra_n, n),
     }

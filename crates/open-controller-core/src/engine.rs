@@ -2128,7 +2128,11 @@ impl Core {
                     None => p.tools.runtime.output.pressed(mapping::button::TOUCHPAD),
                 });
                 let battery = ds4::battery(p.map_or(Power::Unknown, |p| p.power));
-                Report::Ds4(ds4::from_xusb(&report, touchpad, battery, p.map_or(Motion::REST, |p| p.motion.reading())))
+                let touches = p.map_or_else(Default::default, |p| p.tools.runtime.output.touches);
+                Report::Ds4(ds4::Ds4Report {
+                    touches,
+                    ..ds4::from_xusb(&report, touchpad, battery, p.map_or(Motion::REST, |p| p.motion.reading()))
+                })
             }
         };
         self.send(s);
@@ -2515,7 +2519,8 @@ impl Core {
                 }
                 let mouse = p.tools.runtime.update(p.state, cfg, mapped, p.motion.rate, now);
                 p.tools.runtime.active = true;
-                let mouse_on = cfg!(windows) && (cfg.touch.mode != crate::lab::TouchMode::Off || mapped && cfg.flick.enabled);
+                let mouse_on = cfg!(windows)
+                    && (cfg.touch.mode != crate::lab::TouchMode::Off || mapped && (cfg.flick.enabled || cfg.wheel.uses_mouse()));
                 if mouse_on || p.tools.mouse_on {
                     self.desktop.send(id, mouse);
                 }

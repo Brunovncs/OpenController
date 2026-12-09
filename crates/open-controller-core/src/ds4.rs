@@ -6,7 +6,7 @@
 //! uinput (`linux::uinput`).
 
 use crate::device::Power;
-use crate::mapping::{XusbReport, xusb};
+use crate::mapping::{Touch, XusbReport, xusb};
 
 pub const STANDARD_GRAVITY: f32 = 9.80665;
 
@@ -68,6 +68,17 @@ pub struct Ds4Report {
     /// of the report has it.
     pub battery: u8,
     pub motion: Motion,
+    /// Fingers on the touchpad, ViGEmBus's and VIIPER's; uinput makes no touchpad.
+    pub touches: [Touch; 2],
+}
+
+/// The touchpad's size in the report's units.
+pub const TOUCHPAD: (u16, u16) = (1920, 942);
+
+/// Where a finger is, in the touchpad's units: x then y, within [`TOUCHPAD`].
+pub fn touch_at(t: Touch) -> (u16, u16) {
+    let scale = |v: u16, size: u16| (u32::from(v) * u32::from(size - 1) / 65535) as u16;
+    (scale(t.x, TOUCHPAD.0), scale(t.y, TOUCHPAD.1))
 }
 
 impl Default for Ds4Report {
@@ -85,6 +96,7 @@ impl Default for Ds4Report {
             r2: 0,
             battery: CABLE | 11,
             motion: Motion::REST,
+            touches: [Touch::default(); 2],
         }
     }
 }
@@ -138,6 +150,7 @@ pub fn from_xusb(r: &XusbReport, touchpad: bool, battery: u8, motion: Motion) ->
         r2: r.right_trigger,
         battery,
         motion,
+        touches: [Touch::default(); 2],
     }
 }
 

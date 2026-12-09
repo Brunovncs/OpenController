@@ -326,7 +326,7 @@ pub const ON_RECEIVER: [u8; 19] = [
 /// The extra buttons of an Apex 2 SDL gave `have`: SDL's and those read here.
 pub fn extras(have: &[u8], receiver: bool) -> Vec<u8> {
     let ours = |b: &u8| EXTRAS.contains(b) || receiver && PADDLES.contains(b);
-    crate::extras::ALL.iter().copied().filter(|b| have.contains(b) || ours(b)).collect()
+    crate::extras::ALL.iter().copied().filter(|b| have.contains(b) || ours(b)).chain(crate::wheel::DIRECTIONS).collect()
 }
 
 /// What the report says that SDL leaves out or gets wrong.
@@ -340,6 +340,8 @@ pub struct Apex2 {
     pub on_receiver: u64,
     /// Left x and y, right x and y, as SDL reads them on the cable.
     pub sticks: [i16; 4],
+    /// How far the ABXY wheel is slid, as [`crate::wheel::from_byte`] reads it.
+    pub wheel: [i16; 2],
 }
 
 /// ))) is the bit SDL leaves out on purpose, as the Vader's gyro mouse button.
@@ -365,6 +367,8 @@ const RECEIVER_BITS: [(usize, u8, u8); 15] = [
 ];
 /// Where the sticks are: left x and y, right x and y.
 const STICK_BYTES: [usize; 4] = [17, 19, 21, 22];
+/// How far the ABXY wheel is slid, right and down: the bytes SDL takes for the Vader's triggers.
+const WHEEL_BYTES: [usize; 2] = [23, 24];
 
 /// A stick byte as SDL scales it, 0x7F as the middle.
 fn stick(v: u8) -> i16 {
@@ -392,6 +396,7 @@ pub fn parse(r: &[u8]) -> Option<Apex2> {
         buttons: bits(r, &BUTTON_BITS),
         on_receiver: bits(r, &RECEIVER_BITS) | dpad,
         sticks: STICK_BYTES.map(|at| stick(r[at])),
+        wheel: WHEEL_BYTES.map(|at| crate::wheel::from_byte(r[at])),
     })
 }
 
@@ -472,6 +477,7 @@ impl Apex2 {
         s.axes[axis::LEFT_TRIGGER] = full(self.lt);
         s.axes[axis::RIGHT_TRIGGER] = full(self.rt);
         s.buttons = s.buttons & !mask(&EXTRAS) | self.buttons;
+        s.wheel = self.wheel;
     }
 
     /// Puts the rest of the pad in a state SDL gave without M1 to M4 and Home, or with nothing at
@@ -877,10 +883,15 @@ mod tests {
 
     #[test]
     fn at_rest_nothing_is_held_whatever_the_wheel_says() {
-        let rest = Apex2 { sticks: [stick(0x84), 0, stick(0x7e), 0], ..Apex2::default() };
+        let wheel = [crate::wheel::from_byte(0x81), crate::wheel::from_byte(0x85)];
+        let rest = Apex2 { sticks: [stick(0x84), 0, stick(0x7e), 0], wheel, ..Apex2::default() };
         assert_eq!(parse(&REST), Some(rest));
-        // The wheel dragged all the way: SDL would read full triggers.
-        assert_eq!(parse(&with(&[(23, 0xff), (24, 0x00)])), Some(rest));
+        // The wheel dragged all the way: SDL would read full triggers. Only the wheel moves.
+        let dragged = Apex2 { wheel: [i16::MAX, i16::MIN], ..rest };
+        assert_eq!(parse(&with(&[(23, 0xff), (24, 0x00)])), Some(dragged));
+        let mut s = PadState::default();
+        dragged.apply(&mut s);
+        assert_eq!((s.axes[axis::LEFT_TRIGGER], s.axes[axis::RIGHT_TRIGGER], s.wheel), (0, 0, dragged.wheel));
     }
 
     #[test]

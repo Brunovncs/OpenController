@@ -269,10 +269,11 @@ impl Lcg {
 }
 
 /// What a decoder makes of a report, from a state where SDL holds nothing. The sticks it reads are
-/// left out: they are checked on their own.
+/// left out: they are checked on their own, and an Apex 2's wheel in `flydigi`'s tests.
 fn decode(d: &Decoder, report: &[u8]) -> PadState {
     let mut s = PadState::default();
     (d.apply)(report, &mut s);
+    s.wheel = [0; 2];
     for (i, a) in s.axes.iter_mut().enumerate() {
         if (d.owns)(Target::Axis(i)) {
             *a = 0;

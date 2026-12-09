@@ -7,6 +7,7 @@ pub const ZH: Text = Text {
     errors: &super::errors::ZH,
     profiles: &super::profiles::ZH,
     tuning: &super::tuning::ZH,
+    wheel: &super::wheel::ZH,
     a11y: &super::a11y::ZH,
     controllers: "手柄",
     controllers_one: "1 个手柄",
