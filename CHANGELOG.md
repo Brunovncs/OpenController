@@ -30,6 +30,7 @@ plays with OpenController, and whether settings carry over.
 - Linux: a controller can be shown to games as a DualShock 4, gyro included.
 - Linux: .deb, .rpm and AUR packages.
 - Linux: updates no longer ask for your password again unless a newly supported controller is connected.
+- Linux: a hidden controller no longer shows up in games such as TowerFall as a second controller that does nothing. OpenController asks for your password once to update its device rule.
 
 Settings carry over.
 

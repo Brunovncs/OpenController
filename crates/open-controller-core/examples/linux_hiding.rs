@@ -4,6 +4,7 @@
 //!
 //!     cargo build -p open-controller-core --example linux_hiding
 //!     ./target/debug/examples/linux_hiding            # the whole check
+//!     ./target/debug/examples/linux_hiding hold       # hides until Enter, to try a game meanwhile
 //!     ./target/debug/examples/linux_hiding crash      # hides, then dies without showing it again
 //!     ./target/debug/examples/linux_hiding recover    # the next start opens what was left closed
 //!

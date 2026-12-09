@@ -1,21 +1,22 @@
 //! Hiding a controller from games on Linux: OpenController holds an exclusive grab on every
 //! event node the kernel made for it, so programs reading event devices get nothing from them.
 //!
-//! A grab leaves the `hidraw` node alone, and SDL in games and Wine read controllers there when
-//! they may. OpenController's own SDL already has it open by the time it hides the controller,
-//! so the node, which the device rule gives to the user, is then closed to everyone: no one can
-//! open it again, and those who have it open keep reading. SDL in a game then falls back to the
-//! grabbed event node. Programs that opened the node before, such as Steam, still see the
-//! controller.
+//! A grab sends a program nothing, but leaves it free to open the node and list the controller.
+//! It also leaves the `hidraw` node alone, and SDL in games and Wine read controllers there when
+//! they may. So the device rule gives the user the controller's `hidraw` node and its gamepad
+//! nodes (`event` and `js`), and while it is hidden OpenController closes them to everyone: no
+//! one can open them again, and those who have them open keep reading, as OpenController's own
+//! SDL and its grabs do. A game started then finds no node of the controller to open. Programs
+//! that opened one before, such as Steam, still see the controller.
 //!
 //! Grabs end with the process. A closed node outlives a crash, so the next start opens what is
-//! left closed, and reconnecting the controller makes the node anew.
+//! left closed, and reconnecting the controller makes the nodes anew.
 //!
 //! The `hidraw` node can come before the event nodes: `hid-playstation` reads a few reports from
 //! a DualSense before it makes them, which takes a moment over Bluetooth. A controller hidden
 //! then is watched for a while, and each event node is grabbed as it appears.
 
-use super::devnode::{event_nodes, hidraw_nodes};
+use super::devnode::{event_nodes, hidraw_nodes, js_nodes};
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions, Permissions};
 use std::os::fd::AsRawFd;
@@ -56,12 +57,12 @@ impl std::fmt::Display for CloakError {
     }
 }
 
-/// The event nodes of one hidden device that are grabbed, and its closed `hidraw` node.
+/// The event nodes of one hidden device that are grabbed, and the nodes closed to games.
 struct Held {
     nodes: Vec<(PathBuf, File)>,
     /// Whether one of them is the gamepad itself, not its motion sensors or touchpad.
     gamepad: bool,
-    /// Each closed node with the mode it had.
+    /// Each closed node with the mode it had: `hidraw`, and the gamepad's `event` and `js`.
     closed: Vec<(PathBuf, u32)>,
     since: Instant,
 }
@@ -102,7 +103,8 @@ fn is_closed(meta: &std::fs::Metadata) -> bool {
 }
 
 /// Closes a node to everyone. Returns the mode to give back, or `None` when the node is not this
-/// user's to change (a rule from before OpenController owned them).
+/// user's to change: a rule from before OpenController owned them, or a node the rule leaves to
+/// the system, such as motion sensors.
 fn close(node: &Path) -> Option<u32> {
     let _held = MODES.lock().unwrap_or_else(|e| e.into_inner());
     let meta = std::fs::metadata(node).ok()?;
@@ -137,16 +139,21 @@ pub fn own_open<T>(path: &str, open: impl FnOnce() -> T) -> T {
 
 /// Opens the nodes a crash left closed. Every closed node of this user's is OpenController's.
 fn reopen_left_closed() {
-    let Ok(entries) = std::fs::read_dir("/dev") else { return };
-    for e in entries.flatten() {
-        if e.file_name().to_string_lossy().starts_with("hidraw") {
-            reopen(&e.path(), OWNER_ONLY);
+    for (dir, prefixes) in [("/dev", &["hidraw"][..]), ("/dev/input", &["event", "js"][..])] {
+        let Ok(entries) = std::fs::read_dir(dir) else { continue };
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if prefixes.iter().any(|p| name.starts_with(p)) {
+                reopen(&e.path(), OWNER_ONLY);
+            }
         }
     }
 }
 
 impl Held {
-    /// Grabs the device's event nodes that are not held yet, and closes its `hidraw` node.
+    /// Grabs the device's event nodes that are not held yet, then closes the nodes a game could
+    /// still open: `hidraw`, and the gamepad's `event` and `js`. A node is closed only once
+    /// grabbed, so OpenController's handle on it is already open.
     fn catch_up(&mut self, id: &str) {
         for n in event_nodes(id) {
             if self.nodes.iter().any(|(p, _)| *p == n) {
@@ -157,7 +164,8 @@ impl Held {
                 self.nodes.push((n, f));
             }
         }
-        for n in hidraw_nodes(id) {
+        let grabbed: Vec<PathBuf> = self.nodes.iter().map(|(p, _)| p.clone()).collect();
+        for n in hidraw_nodes(id).into_iter().chain(grabbed).chain(js_nodes(id)) {
             if self.closed.iter().any(|(p, _)| *p == n) {
                 continue;
             }
@@ -168,7 +176,7 @@ impl Held {
     }
 }
 
-/// Showing a controller again opens its `hidraw` node back up; its grabs end as the handles close.
+/// Showing a controller again opens its nodes back up; its grabs end as the handles close.
 impl Drop for Held {
     fn drop(&mut self) {
         for (n, mode) in &self.closed {
@@ -219,7 +227,7 @@ impl Cloak {
         watching.then_some(WATCH_PERIOD)
     }
 
-    /// Closing a grabbing handle ends its grab; dropping what is held opens the `hidraw` node.
+    /// Closing a grabbing handle ends its grab; dropping what is held opens the closed nodes.
     pub fn reveal(&mut self, ids: &[String]) -> Result<(), CloakError> {
         for id in ids {
             self.held.remove(id);

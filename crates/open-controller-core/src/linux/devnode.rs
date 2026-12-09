@@ -21,13 +21,22 @@ pub fn instance_id(path: &str) -> Option<String> {
 /// The event nodes the kernel made for a HID device: the gamepad, and for PlayStation and
 /// Nintendo controllers their motion sensors and touchpad.
 pub fn event_nodes(hid_device: &str) -> Vec<PathBuf> {
+    input_nodes(hid_device, "event")
+}
+
+/// The `js` nodes of a HID device, the old joystick interface some games still read.
+pub fn js_nodes(hid_device: &str) -> Vec<PathBuf> {
+    input_nodes(hid_device, "js")
+}
+
+fn input_nodes(hid_device: &str, prefix: &str) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let Ok(inputs) = std::fs::read_dir(Path::new(hid_device).join("input")) else { return out };
     for input in inputs.flatten() {
         let Ok(entries) = std::fs::read_dir(input.path()) else { continue };
         for e in entries.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
-            if name.starts_with("event") {
+            if name.strip_prefix(prefix).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) {
                 out.push(PathBuf::from("/dev/input").join(name));
             }
         }

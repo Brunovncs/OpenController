@@ -2,9 +2,9 @@
 //! virtual controllers (`/dev/uinput`), read their motion sensors, and read the HID reports of
 //! known controllers, which carry their extra buttons, gyro and light. The access goes to whoever
 //! is at the seat (`uaccess`), as Steam's own rules do, and only for controllers in the model
-//! table, so no keyboard's raw reports become readable. Those `hidraw` nodes also belong to the
-//! user who set the rule up, so OpenController can close them to games while it hides a
-//! controller.
+//! table, so no keyboard's raw reports become readable. Those `hidraw` nodes, and the gamepad
+//! nodes beside them, also belong to the user who set the rule up, so OpenController can close
+//! them to games while it hides a controller.
 //!
 //! A package (.deb, .rpm, AUR) installs the same rule without an owner under `/usr/lib`, since it
 //! is written for no one user. Everything works with it except closing `hidraw` nodes while
@@ -25,7 +25,8 @@ pub const MODULES_PATH: &str = "/etc/modules-load.d/open-controller.conf";
 
 /// Goes up when the rule's lines change, not when the model table does: a controller added since
 /// the rule was written only asks for it again once one is connected (see [`rule_state`]). 1 was
-/// the rule before it carried a format; 2 added the motion sensors of virtual controllers.
+/// the rule before it carried a format; 2 added the motion sensors of virtual controllers and the
+/// gamepad nodes of known controllers.
 const FORMAT: u32 = 2;
 
 /// The rule for the user running OpenController.
@@ -47,14 +48,22 @@ fn rule_for(owner: Option<libc::uid_t>) -> String {
          SUBSYSTEM==\"input\", KERNEL==\"event*\", ATTRS{{phys}}==\"{}*\", ATTRS{{name}}==\"* Motion Sensors\", TAG+=\"uaccess\"\n",
         super::uinput::PHYS
     );
-    let owner = owner.map(|uid| format!(" OWNER=\"{uid}\",")).unwrap_or_default();
-    for v in WHOLE_VENDORS {
-        out += &format!("KERNEL==\"hidraw*\", KERNELS==\"*:{v:04X}:*\",{owner} TAG+=\"uaccess\"\n");
-    }
     let rest: BTreeSet<(u16, u16)> =
         MODELS.iter().filter(|m| !WHOLE_VENDORS.contains(&m.vendor())).map(|m| (m.vendor(), m.product())).collect();
-    for (v, p) in rest {
-        out += &format!("KERNEL==\"hidraw*\", KERNELS==\"*:{v:04X}:{p:04X}.*\",{owner} TAG+=\"uaccess\"\n");
+    let devices: Vec<String> =
+        WHOLE_VENDORS.iter().map(|v| format!("*:{v:04X}:*")).chain(rest.iter().map(|(v, p)| format!("*:{v:04X}:{p:04X}.*"))).collect();
+    let owner_key = owner.map(|uid| format!(" OWNER=\"{uid}\",")).unwrap_or_default();
+    for d in &devices {
+        out += &format!("KERNEL==\"hidraw*\", KERNELS==\"{d}\",{owner_key} TAG+=\"uaccess\"\n");
+    }
+    // The gamepad nodes the kernel makes beside `hidraw`, so OpenController can close them too.
+    // Only the user's rule needs them: the system already lets the seat user read gamepads.
+    if owner.is_some() {
+        for d in &devices {
+            out += &format!(
+                "SUBSYSTEM==\"input\", KERNEL==\"event*|js*\", ENV{{ID_INPUT_JOYSTICK}}==\"1\", KERNELS==\"{d}\",{owner_key} TAG+=\"uaccess\"\n"
+            );
+        }
     }
     out
 }
@@ -197,9 +206,15 @@ mod tests {
         assert!(r.lines().filter(|l| l.contains("hidraw")).all(|l| l.contains("OWNER=\"1000\"")));
         assert!(r.contains("ATTRS{phys}==\"open-controller/*\", ATTRS{name}==\"* Motion Sensors\""));
         assert!(!r.contains("MODE="), "no node is opened to everyone");
+        // Gamepad nodes of the same controllers, and no keyboard's or sensor's.
+        let gamepads: Vec<&str> = r.lines().filter(|l| l.contains("KERNEL==\"event*|js*\"")).collect();
+        assert_eq!(gamepads.len(), r.lines().filter(|l| l.contains("hidraw")).count());
+        assert!(gamepads.iter().all(|l| l.contains("ENV{ID_INPUT_JOYSTICK}==\"1\"") && l.contains("OWNER=\"1000\"")));
+        assert!(r.contains("KERNEL==\"event*|js*\", ENV{ID_INPUT_JOYSTICK}==\"1\", KERNELS==\"*:0F0D:00C1.*\""));
         let packaged = packaged_rule();
         assert!(!packaged.contains("OWNER="));
-        assert_eq!(packaged.lines().count(), r.lines().count());
+        assert!(!packaged.contains("event*|js*"), "the system already gives gamepads to the seat");
+        assert_eq!(packaged.lines().count(), r.lines().count() - gamepads.len());
         assert!(packaged.contains("KERNELS==\"*:0F0D:00C1.*\", TAG+=\"uaccess\""));
     }
 

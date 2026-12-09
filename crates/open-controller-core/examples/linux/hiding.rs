@@ -1,4 +1,4 @@
-use open_controller_core::linux::devnode::{hidraw_nodes, instance_id};
+use open_controller_core::linux::devnode::{event_nodes, hidraw_nodes, instance_id, js_nodes};
 use open_controller_core::linux::grab::{Cloak, own_open};
 use open_controller_core::linux::setup::rule;
 use sdl3_sys::everything::*;
@@ -44,6 +44,17 @@ fn start_sdl() {
 fn game_sees() -> Vec<String> {
     let out = Command::new(std::env::current_exe().unwrap()).arg("game").output().expect("could not start the game");
     String::from_utf8_lossy(&out.stdout).lines().map(str::to_string).collect()
+}
+
+fn is_closed(node: &Path) -> bool {
+    std::fs::metadata(node).is_ok_and(|m| m.mode() & 0o777 == 0)
+}
+
+/// An event node udev tags as a joystick, as opposed to motion sensors or a touchpad.
+#[allow(clippy::disallowed_methods)]
+fn is_joystick(node: &Path) -> bool {
+    let out = Command::new("udevadm").args(["info", "--query=property"]).arg(node).output();
+    out.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).lines().any(|l| l == "ID_INPUT_JOYSTICK=1"))
 }
 
 fn mode_of(node: &Path) -> String {
@@ -93,6 +104,19 @@ fn main() {
             }
         }
         Some("rule") => print!("{}", rule()),
+        Some("hold") => {
+            let (path, id) = open_controller();
+            let mut cloak = Cloak::start(Path::new("")).unwrap();
+            cloak.hide(std::slice::from_ref(&id)).unwrap();
+            let until = Instant::now() + Duration::from_secs(2);
+            while Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(50));
+                cloak.follow_up();
+            }
+            println!("hidden, node {}; press Enter to show it again", mode_of(Path::new(&path)));
+            let _ = std::io::stdin().read_line(&mut String::new());
+            cloak.reveal(std::slice::from_ref(&id)).unwrap();
+        }
         Some("crash") => {
             let (path, id) = open_controller();
             let mut cloak = Cloak::start(Path::new("")).unwrap();
@@ -133,22 +157,27 @@ fn whole_check() {
     }
     println!("node while hidden: {}", mode_of(node));
     check("the event nodes are grabbed", cloak.is_hidden(&id), &mut failures);
-    check("the node is closed", std::fs::metadata(node).is_ok_and(|m| m.mode() & 0o777 == 0), &mut failures);
+    check("the node is closed", is_closed(node), &mut failures);
+    let gamepad_nodes: Vec<_> = event_nodes(&id).into_iter().filter(|n| is_joystick(n)).chain(js_nodes(&id)).collect();
+    for n in &gamepad_nodes {
+        println!("  {} while hidden: {}", n.display(), mode_of(n));
+    }
+    check("its gamepad nodes are closed", !gamepad_nodes.is_empty() && gamepad_nodes.iter().all(|n| is_closed(n)), &mut failures);
     let hidden = game_sees();
     println!("the game sees, while hidden: {hidden:?}");
-    check("the game no longer finds the controller", !hidden.iter().any(|l| l.contains("/dev/hidraw") && l.ends_with(&path)), &mut failures);
-    // A grabbed event node may still be listed: it sends that game nothing.
-    if hidden.iter().any(|l| l.contains("/dev/input/event")) {
-        println!("  (the game lists the grabbed event node, which sends it nothing)");
-    }
+    check("the game no longer finds the controller", !hidden.iter().any(|l| l.ends_with(&path)), &mut failures);
+    // A grabbed event node sends a game nothing, but listed it still takes a player's place.
+    let listed: Vec<_> = event_nodes(&id).into_iter().filter(|n| hidden.iter().any(|l| l.ends_with(&*n.to_string_lossy()))).collect();
+    check("nor lists its event node", listed.is_empty(), &mut failures);
     check("a plain open is refused", !hid_opens(&path), &mut failures);
     check("OpenController's own open works", own_open(&path, || hid_opens(&path)), &mut failures);
-    check("and the node is closed again after it", std::fs::metadata(node).is_ok_and(|m| m.mode() & 0o777 == 0), &mut failures);
+    check("and the node is closed again after it", is_closed(node), &mut failures);
     unsafe { SDL_PumpEvents() };
     check("OpenController's SDL still has it", gamepads().iter().any(|(_, _, p)| *p == path), &mut failures);
 
     cloak.reveal(std::slice::from_ref(&id)).unwrap();
     println!("node after showing it: {}", mode_of(node));
+    check("its gamepad nodes are open again", gamepad_nodes.iter().all(|n| !is_closed(n)), &mut failures);
     let after = game_sees();
     println!("the game sees, after showing it: {after:?}");
     check("the game finds it again", after.iter().any(|l| l.ends_with(&path)), &mut failures);
