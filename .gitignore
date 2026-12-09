@@ -4,6 +4,7 @@ __pycache__/
 
 # Notes for AI assistants, kept on this machine only
 CLAUDE.local.md
+/.claude/skills/add-controller/
 
 # Replies to users, kept on this machine only
 /support/

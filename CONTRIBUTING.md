@@ -54,7 +54,6 @@ tells the computer it is, then give it a name and a drawing:
    own gets a row of its own, with its sources in `scripts/models/sources.json`.
 4. Give it a drawing in `assets/pads.json` if none fits.
 
-The full steps are in [.claude/skills/add-controller/SKILL.md](.claude/skills/add-controller/SKILL.md).
 Where the table's ids come from is in [scripts/models/README.md](scripts/models/README.md). A
 controller OpenController reads from its own reports also gets a file in the test bench, described
 in [crates/open-controller-core/src/testbench/README.md](crates/open-controller-core/src/testbench/README.md).
