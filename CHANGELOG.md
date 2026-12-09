@@ -3,9 +3,9 @@
 Each release's section here is its release notes on GitHub. It says what changed for someone who
 plays with OpenController, and whether settings carry over.
 
-## Unreleased
+## 1.0.1
 
-- Flydigi Apex 2: the ABXY wheel can now move the left stick, the mouse, four buttons you assign, the triggers and left stick for racing games, or a DualShock 4's touchpad. Holding X, Y or B can pick another of these. You can set how far it slides, and the right stick lets go while it slides unless you turn that off. It is under Sticks.
+- Flydigi Apex 2: the ABXY wheel can now move the left stick, the mouse, four buttons you assign, the triggers and left stick for racing games, or a DualShock 4's touchpad. Holding X, Y or B can pick another of these. You can set how far it slides and how it responds, and the right stick lets go while it slides unless you turn that off. It is under Sticks.
 - DualShock 4 on Windows: games now get the fingers on the touchpad, not only its click.
 
 Settings carry over.
