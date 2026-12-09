@@ -1,0 +1,99 @@
+# The .deb and .rpm, built by packaging/package.sh with nFPM (https://nfpm.goreleaser.com) from
+# the same files as the tarball. The package puts the programs in /usr/bin and the udev rule in
+# /usr/lib/udev/rules.d without an owner, for whoever is at the seat; OpenController can still
+# write one for its user to /etc under the same name (see crates/open-controller-core/src/linux/setup.rs).
+# package.sh runs it from the repository's root, with VERSION, ARCH (amd64 or arm64) and STAGE
+# (the tarball's folder) set.
+name: open-controller
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+section: games
+priority: optional
+maintainer: Brunovncs <79229183+Brunovncs@users.noreply.github.com>
+description: |
+  Any controller, as an Xbox controller
+  OpenController shows DualSense, DualShock, Switch, 8BitDo, Flydigi and hundreds of other
+  controllers to games as an Xbox controller or a DualShock 4, with their extra buttons, gyro
+  and light, and lets you remap them.
+vendor: OpenController
+homepage: https://github.com/Brunovncs/OpenController
+license: MIT
+
+# The libraries the window loads; the resident process needs none of them.
+overrides:
+  deb:
+    depends:
+      - libxkbcommon0
+      - libxkbcommon-x11-0
+      - libxcb1
+      - libxcb-xkb1
+      - libvulkan1
+  rpm:
+    depends:
+      - libxkbcommon
+      - libxkbcommon-x11
+      - libxcb
+      - vulkan-loader
+
+contents:
+  - src: ${STAGE}/open-controller
+    dst: /usr/bin/open-controller
+    expand: true
+    file_info:
+      mode: 0755
+  - src: ${STAGE}/open-controller-ui
+    dst: /usr/bin/open-controller-ui
+    expand: true
+    file_info:
+      mode: 0755
+  - src: ${STAGE}/io.github.brunovncs.open-controller.desktop
+    dst: /usr/share/applications/io.github.brunovncs.open-controller.desktop
+    expand: true
+    file_info:
+      mode: 0644
+  - src: ${STAGE}/icon-512.png
+    dst: /usr/share/icons/hicolor/512x512/apps/io.github.brunovncs.open-controller.png
+    expand: true
+    file_info:
+      mode: 0644
+  - src: ${STAGE}/icon.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/io.github.brunovncs.open-controller.svg
+    expand: true
+    file_info:
+      mode: 0644
+  - src: ${STAGE}/70-open-controller.rules
+    dst: /usr/lib/udev/rules.d/70-open-controller.rules
+    expand: true
+    file_info:
+      mode: 0644
+  - src: packaging/linux/modules-load.conf
+    dst: /usr/lib/modules-load.d/open-controller.conf
+    file_info:
+      mode: 0644
+  - src: ${STAGE}/LICENSE
+    dst: /usr/share/doc/open-controller/copyright
+    expand: true
+    packager: deb
+    file_info:
+      mode: 0644
+  - src: ${STAGE}/LICENSE
+    dst: /usr/share/licenses/open-controller/LICENSE
+    expand: true
+    packager: rpm
+    file_info:
+      mode: 0644
+  - src: ${STAGE}/THIRD_PARTY_NOTICES.md
+    dst: /usr/share/doc/open-controller/THIRD_PARTY_NOTICES.md
+    expand: true
+    file_info:
+      mode: 0644
+  - src: ${STAGE}/README.md
+    dst: /usr/share/doc/open-controller/README.md
+    expand: true
+    file_info:
+      mode: 0644
+
+scripts:
+  postinstall: packaging/linux/postinstall.sh
+  postremove: packaging/linux/postremove.sh

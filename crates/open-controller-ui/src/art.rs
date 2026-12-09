@@ -4,15 +4,16 @@
 //! which the website draws from too, and are lit here as buttons are pressed.
 
 use crate::theme::Theme;
+use crate::ui::MainView;
 use gpui::{
-    AnyElement, Background, Bounds, ContentMask, Hsla, IntoElement, ParentElement, PathBuilder, Pixels, Point, Styled, Window, canvas, div,
-    hsla, linear_color_stop, linear_gradient, point, px, rgb, size,
+    AnyElement, AppContext, Background, Bounds, ContentMask, Context, Entity, Hsla, IntoElement, ParentElement, PathBuilder, Pixels, Point,
+    Render, Styled, Subscription, WeakEntity, Window, canvas, div, hsla, linear_color_stop, linear_gradient, point, px, rgb, size,
 };
-use open_controller_core::PadView;
 use open_controller_core::device::{Brand, Form};
 use open_controller_core::extras::{self, Art, Family};
 use open_controller_core::mapping::{PadState, axis, button};
 use open_controller_core::models;
+use open_controller_core::{PadKey, PadView};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -1474,6 +1475,109 @@ mod tests {
             for &input in faces.iter().chain(dpad) {
                 let i = super::input(input);
                 assert!(p.buttons.iter().any(|b| b.input == i), "{l:?}: {input}");
+            }
+        }
+    }
+}
+
+/// Where a drawing is shown, which decides what it shows besides the controller itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Place {
+    /// On its tile on the home screen.
+    Tile,
+    /// On its page: turned over, the button being assigned outlined, touches played back.
+    Page,
+}
+
+/// One controller's drawing as a view of its own, kept as drawn while nothing it shows changes.
+/// A frame of live input redraws the drawings of the controllers that moved and leaves the
+/// others, and frames that come from elsewhere (a caret blinking, the pointer over a button)
+/// leave every drawing. Anything the window changes redraws them all, as before.
+pub struct Drawing {
+    key: PadKey,
+    place: Place,
+    scale: f32,
+    model: Entity<crate::Model>,
+    main: WeakEntity<MainView>,
+    _subscriptions: [Subscription; 3],
+}
+
+impl Drawing {
+    fn new(key: PadKey, place: Place, scale: f32, model: Entity<crate::Model>, cx: &mut Context<MainView>) -> Entity<Drawing> {
+        let main = cx.entity();
+        cx.new(|cx| Drawing {
+            key,
+            place,
+            scale,
+            _subscriptions: [
+                cx.observe(&model, |_, _, cx| cx.notify()),
+                cx.observe(&main, |_, _, cx| cx.notify()),
+                cx.subscribe(&model, |this: &mut Drawing, _, moved: &crate::Moved, cx| {
+                    if moved.0.contains(&this.key) {
+                        cx.notify();
+                    }
+                }),
+            ],
+            model,
+            main: main.downgrade(),
+        })
+    }
+
+    /// Its size, which the window lays it out at without asking it.
+    fn style(&self) -> gpui::StyleRefinement {
+        let k = self.scale * UNIT;
+        gpui::StyleRefinement::default().flex_none().w(px(W * k)).h(px(H * k))
+    }
+}
+
+impl Render for Drawing {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let snap = self.model.read(cx).snapshot.clone();
+        let (Some(pad), Some(main)) = (snap.pads.iter().find(|p| p.key == self.key), self.main.upgrade()) else {
+            return div().into_any_element();
+        };
+        let (place, scale) = (self.place, self.scale);
+        main.update(cx, |m, cx| match place {
+            Place::Tile => controller(pad, scale, &m.theme),
+            Place::Page => m.page_drawing(pad, scale, window, cx),
+        })
+    }
+}
+
+impl MainView {
+    /// `pad`'s drawing at `place`, made once and kept while it is shown.
+    pub fn drawing(&mut self, pad: &PadView, place: Place, scale: f32, cx: &mut Context<Self>) -> AnyElement {
+        let model = self.model.clone();
+        let view = self.drawings.entry((pad.key, place)).or_insert_with(|| Drawing::new(pad.key, place, scale, model, cx)).clone();
+        let style = view.read(cx).style();
+        view.cached(style).into_any_element()
+    }
+
+    /// Drops the drawings of controllers that left.
+    pub fn forget_drawings(&mut self, snap: &open_controller_core::Snapshot) {
+        self.drawings.retain(|(key, _), _| snap.pads.iter().any(|p| p.key == *key));
+    }
+
+    /// The drawing on a controller's page: from behind while a button on the back is being
+    /// assigned or when turned over by hand, the button being assigned outlined, touches played
+    /// back, and while it is being mapped, the part asked for.
+    fn page_drawing(&mut self, pad: &PadView, scale: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.theme;
+        let selected = self.page.editor.as_ref().map(|e| e.button);
+        let has_back = back_view(pad).is_some();
+        let back = has_back && self.page.back.unwrap_or_else(|| self.page.editor.as_ref().is_some_and(|e| on_back(pad, e.button)));
+        match self.learning_pose(pad) {
+            Some(input) => controller(&PadView { input, ..pad.clone() }, scale, &t),
+            None if !window.is_window_active() || cx.reduce_motion() => {
+                self.touch_animation = crate::touch_animation::Animation::default();
+                controller_side(pad, scale, &t, crate::touch_animation::Frame::immediate(pad.input.touches), back, selected)
+            }
+            None => {
+                let frame = self.touch_animation.frame(pad.key, pad.input.touches, std::time::Instant::now());
+                if frame.animating {
+                    window.request_animation_frame();
+                }
+                controller_side(pad, scale, &t, frame, back, selected)
             }
         }
     }

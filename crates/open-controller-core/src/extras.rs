@@ -344,21 +344,17 @@ pub enum Hint {
     PlayStationInXboxMode,
 }
 
+/// What to tell the owner of a controller with these ids: what its row in `models` says, or what
+/// its family or maker does.
 pub fn hint(vendor: u16, product: u16, family: Family) -> Option<Hint> {
-    match (vendor, product, family) {
-        (0x2DC8, 0x310B | 0x3109, _) => Some(Hint::EightBitDoDInput),
-        (0x2DC8, 0x3106, _) => Some(Hint::EightBitDoSwitchD),
-        (0x2DC8, 0x310A, _) => Some(Hint::EightBitDo2CBluetooth),
-        (0x2DC8, 0x2000 | 0x2002 | 0x200F | 0x2003 | 0x2015 | 0x2019 | 0x201B | 0x201E | 0x2025 | 0x2027 | 0x2030 | 0x901B, _) => {
-            Some(Hint::EightBitDoForXbox)
-        }
-        (0x0F0D, 0x00ED | 0x0164, _) | (0x146B, 0x0603..=0x0606 | 0x0609, _) | (0x2C22, 0x2303 | 0x2503, _) | (0x9886, 0x0024, _) => {
-            Some(Hint::PlayStationInXboxMode)
-        }
-        (_, _, Family::XboxElite) => Some(Hint::XboxPaddlesHidden),
-        (_, _, Family::SteamController | Family::SteamDeck) => Some(Hint::SteamInput),
-        (0x37D7, _, Family::Flydigi | Family::FlydigiApex) => Some(Hint::FlydigiThirdParty),
-        (_, _, Family::Switch2) => Some(Hint::Switch2Unsupported),
+    if let Some(h) = models::model(vendor, product).and_then(|m| m.hint) {
+        return Some(h);
+    }
+    match (vendor, family) {
+        (_, Family::XboxElite) => Some(Hint::XboxPaddlesHidden),
+        (_, Family::SteamController | Family::SteamDeck) => Some(Hint::SteamInput),
+        (0x37D7, Family::Flydigi | Family::FlydigiApex) => Some(Hint::FlydigiThirdParty),
+        (_, Family::Switch2) => Some(Hint::Switch2Unsupported),
         _ => None,
     }
 }
@@ -372,11 +368,7 @@ pub fn name_hint(name: &str, xinput: bool) -> Option<Hint> {
 /// Mappings SDL 3.4 lacks for buttons its drivers do report: the joystick buttons each
 /// controller's extra buttons arrive on, as the SDL gamepad mapping fields to add.
 pub fn missing_mapping(vendor: u16, product: u16) -> Option<&'static str> {
-    match (vendor, product) {
-        // 8BitDo Ultimate 3: L4, R4, PL, PR and Share are joystick buttons 11 to 15.
-        (0x2DC8, 0x202F) => Some("paddle1:b12,paddle2:b11,paddle3:b14,paddle4:b13,misc1:b15"),
-        _ => None,
-    }
+    models::model(vendor, product).and_then(|m| m.mapping)
 }
 
 #[cfg(test)]

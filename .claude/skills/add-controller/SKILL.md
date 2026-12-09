@@ -18,13 +18,43 @@ The app is this repository. The website is the sibling repository `open-controll
 Search before researching. Names vary between stores, so try the brand alone, the model number,
 regional names (the Redragon G820 is also "Darkflame"), and the ids if you have them.
 
-- `crates/open-controller-core/src/models.rs`: `MODELS` (name and ids), `ALIASES`, `DRAWINGS`, `LAYOUTS`.
+- `crates/open-controller-core/src/models.rs`: the `MODELS` table, one row per pair of ids with
+  everything known about that controller (see "The table" below). Search it for the ids
+  (`0x2dc8, 0x6012`) and for the name, which may sit in an alias of another row.
 - `scripts/models/sources.json`: the `models` list of each row names every product known to use
   that id, and `left_out` lists ids found and rejected on purpose, with the reason. A controller
   in `left_out` needs a new fact to come back, not a second guess.
 - `assets/pads.json` keys and the table in `scripts/pads/README.md`, for an existing drawing.
 
 If it is there, say so and stop, or fix what the report says is wrong.
+
+## The table
+
+Every fact about one controller is in its row of `MODELS`, in `models.rs`, and nowhere else. A row
+is plain Rust, so a misspelt family, shape or hint does not compile:
+
+    m(0x2dc8, 0x3106, Family::EightBitDoPro2, "8BitDo Ultimate 2.4G / Pro 2 wired")
+        .hint(Hint::EightBitDoSwitchD)
+        .aliases(&[("8bitdo-ultimate-bluetooth", "8BitDo", "8BitDo Ultimate Bluetooth", "ultimateBluetooth")]),
+
+`m(vendor, product, family, name)` is required; add only the methods that apply:
+
+- `.drawing("key")`: its own drawing, by its key in `assets/pads.json`.
+- `.layout(Art::Symmetric)` or `Art::Retro`: its shape, when the family does not tell it.
+- `.shown("Name")`: what the window calls it instead of the clumsy name SDL gives.
+- `.hint(Hint::...)`: advice its ids alone give (hints that follow from the family stay in
+  `extras::hint`).
+- `.mapping("paddle1:b12,...")`: SDL mapping fields SDL lacks for buttons its driver reports.
+- `.receiver()`, `.listed_twice()`: a receiver that shows up as its own USB device, or one
+  Windows lists as two gamepads.
+- `.aliases(&[(key, brand, name, drawing), ...])`: controllers that copy these ids.
+- `.told_apart(&[(family, name, drawing)])`: controllers OpenController tells apart by what they
+  say under these ids.
+
+The old names (`lookup`, `drawing`, `layout`, `aliases`, `ALIASES`, `DRAWINGS`,
+`extras::hint`, `extras::missing_mapping`, `flydigi::LISTED_TWICE`) all read from the rows, so
+nothing else needs editing. The Linux udev rule is generated from the table too; adding a
+controller does not make users set it up again (see `linux/setup.rs`).
 
 ## 2. Collect what the report gives
 
@@ -72,9 +102,9 @@ and a port of SDL's driver as in `flydigi/sim.rs`.
 as a known controller and answer its protocol: Xbox 360 clones are `045e:028e`, PlayStation 4
 clones `054c:05c4` or `054c:09cc`, Switch Pro clones `057e:2009`, basic PC pads `0079:0006` or
 `0810:0001`. Nothing SDL reads tells the copy from the original, and it already works as that
-controller. Add it to `ALIASES` in `models.rs`:
+controller. Add it to the `.aliases(&[...])` of the row with the ids it copies:
 
-    (vendor, product, "brand-model", "Brand", "Brand Model", "drawingKey")
+    ("brand-model", "Brand", "Brand Model", "drawingKey")
 
 The key is what the owner's settings keep once they pick it under Model on the Information page,
 so it is permanent: lowercase, hyphenated, never renamed afterwards. Extend the
@@ -87,7 +117,7 @@ a matching row in `scripts/models/sources.json` with `models`, `reported`, `mode
 and `sources`. The `Family` decides the extra buttons' names, gyro, light bar and advice, so pick
 it by the protocol the controller speaks, not by its looks: a pad that speaks Switch Pro is
 `SwitchPro` whatever its shape. Use `Family::Other` when no family fits. A pad in `Other` whose
-shape is not Xbox-like (sticks side by side, or no sticks) needs a `LAYOUTS` entry.
+shape is not Xbox-like (sticks side by side, or no sticks) needs `.layout(Art::Symmetric)` or `.layout(Art::Retro)` on its row.
 
 **Both.** One controller can copy ids in one mode and have its own in another. Do both, and say
 in `sources.json` which mode shows which ids.
@@ -102,7 +132,7 @@ Unless someone tested the controller itself with OpenController, it is not `VERI
 ## 5. Draw it
 
 Every controller added gets a drawing of its own, unless an existing look is truly the same
-shell (then reuse that key in `DRAWINGS` or in the alias). `scripts/pads/README.md` explains the
+shell (then reuse that key in the row's `.drawing(...)` or in the alias). `scripts/pads/README.md` explains the
 tools; in short:
 
 1. Find a straight front view. In order of preference: the vector drawing in the maker's manual
@@ -120,7 +150,7 @@ tools; in short:
 6. `python build_pads.py --add ../../assets/pads.json <key>=out/<key>.json` adds it and keeps the
    rest. `python preview.py ../../assets/pads.json out/preview.png <key>` draws it as the app does.
 7. Add a row to the table in `scripts/pads/README.md` saying exactly where the source came from.
-8. Point the ids at it in `DRAWINGS`, or put the key in the alias.
+8. Point the ids at it with `.drawing("key")` on their row, or put the key in the alias.
 
 Check the face button letters too. A Switch-style pad has B and A on the bottom and right, and the
 look's `glyphs` decide what the window and the site print on them.

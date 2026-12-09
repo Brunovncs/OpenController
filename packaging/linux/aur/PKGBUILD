@@ -1,0 +1,34 @@
+# Maintainer: Brunovncs <79229183+Brunovncs@users.noreply.github.com>
+# The AUR's open-controller-bin, from the release tarballs. This is a template: the release
+# workflow fills in @VERSION@ and the checksums and attaches the result to the release as PKGBUILD.
+pkgname=open-controller-bin
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc="Any controller, as an Xbox controller: extra buttons, gyro and remapping for hundreds of controllers"
+arch=('x86_64' 'aarch64')
+url="https://github.com/Brunovncs/OpenController"
+license=('MIT')
+depends=('libxkbcommon' 'libxkbcommon-x11' 'libxcb' 'vulkan-icd-loader')
+provides=('open-controller')
+conflicts=('open-controller')
+source_x86_64=("https://github.com/Brunovncs/OpenController/releases/download/v$pkgver/open-controller-$pkgver-linux-x64.tar.gz")
+source_aarch64=("https://github.com/Brunovncs/OpenController/releases/download/v$pkgver/open-controller-$pkgver-linux-arm64.tar.gz")
+sha256sums_x86_64=('@SHA256_X64@')
+sha256sums_aarch64=('@SHA256_ARM64@')
+
+package() {
+    local arch=x64
+    [ "$CARCH" = aarch64 ] && arch=arm64
+    cd "open-controller-$pkgver-linux-$arch"
+    local id=io.github.brunovncs.open-controller
+    install -Dm755 open-controller open-controller-ui -t "$pkgdir/usr/bin/"
+    install -Dm644 "$id.desktop" -t "$pkgdir/usr/share/applications/"
+    install -Dm644 icon-512.png "$pkgdir/usr/share/icons/hicolor/512x512/apps/$id.png"
+    install -Dm644 icon.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/$id.svg"
+    # The rule for whoever is at the seat; OpenController can write one for its user to /etc.
+    install -Dm644 70-open-controller.rules -t "$pkgdir/usr/lib/udev/rules.d/"
+    install -dm755 "$pkgdir/usr/lib/modules-load.d"
+    echo uinput > "$pkgdir/usr/lib/modules-load.d/open-controller.conf"
+    install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname/"
+    install -Dm644 README.md THIRD_PARTY_NOTICES.md -t "$pkgdir/usr/share/doc/$pkgname/"
+}

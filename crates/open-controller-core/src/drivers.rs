@@ -4,11 +4,12 @@
 //! program rather than a driver, is unpacked next to OpenController instead. Nothing is installed
 //! on its own.
 
+use crate::i18n::{Text, fill};
+use crate::net::{NetError, Request, Timing};
+use crate::proc::system32;
 use crate::win::{from_wide, wide};
 use sha2::{Digest, Sha256};
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, GetLastError};
 use windows_sys::Win32::System::Registry::{
     HKEY, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW, RegGetValueW,
@@ -18,7 +19,6 @@ use windows_sys::Win32::System::SystemInformation::IMAGE_FILE_MACHINE_ARM64;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetExitCodeProcess, INFINITE, IsWow64Process2, WaitForSingleObject};
 use windows_sys::Win32::UI::Shell::{SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// What Windows Installer and most setups return when the change needs a restart.
 const RESTART_NEEDED: u32 = 3010;
 /// The user said no to an installer's own cancel prompt.
@@ -267,28 +267,84 @@ pub enum Outcome {
     Cancelled,
 }
 
+/// Why a driver did not install.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InstallError {
+    /// The download failed, or what arrived is not the file this version knows.
+    Net(NetError),
+    /// The checked installer changed before it could run.
+    Changed,
+    /// VIIPER's zip could not be unpacked.
+    Unpack(String),
+    /// The installer ran and failed with this exit code.
+    InstallerExit(u32),
+    /// The installer did not start.
+    NotStarted(String),
+    /// A file could not be written or read.
+    Disk(String),
+}
+
+impl InstallError {
+    /// What went wrong, in the user's language, as a clause that goes into a sentence.
+    pub fn message(&self, text: &Text) -> String {
+        let t = text.errors;
+        match self {
+            InstallError::Net(e) => e.message(text),
+            InstallError::Changed => t.changed.into(),
+            InstallError::Unpack(_) => t.unpack.into(),
+            InstallError::InstallerExit(code) => fill(t.installer_exit, code),
+            InstallError::NotStarted(_) => t.not_started.into(),
+            InstallError::Disk(_) => t.disk.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for InstallError {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            InstallError::Net(e) => write!(f, "download: {e}"),
+            InstallError::Changed => f.write_str("the downloaded installer changed before it could run"),
+            InstallError::Unpack(e) => write!(f, "could not unpack it: {e}"),
+            InstallError::InstallerExit(code) => write!(f, "the installer ended with code {code}"),
+            InstallError::NotStarted(e) => write!(f, "the installer did not start: {e}"),
+            InstallError::Disk(e) => f.write_str(e),
+        }
+    }
+}
+
+fn disk(e: std::io::Error) -> InstallError {
+    InstallError::Disk(e.to_string())
+}
+
 /// Downloads `c`'s installer into `dir`, checks it and runs it as administrator, waiting for it
 /// to finish. `silent` runs it without its own windows; otherwise its setup wizard shows, which
 /// an update of HidHide needs, since it may ask to restart halfway.
-pub fn install(c: Component, dir: &Path, silent: bool) -> Result<Outcome, String> {
-    run_setup(c, dir, silent, None)
+pub fn install(c: Component, dir: &Path, silent: bool) -> Result<Outcome, InstallError> {
+    logged(c, run_setup(c, dir, silent, None))
+}
+
+fn logged(c: Component, r: Result<Outcome, InstallError>) -> Result<Outcome, InstallError> {
+    if let Err(e) = &r {
+        crate::oc_log!("installing {}: {e}", package(c).name);
+    }
+    r
 }
 
 /// Uninstalls `c` and installs it again, for a driver that is installed but does not work. Both
 /// run under one administrator prompt. A package Windows Installer does not know is installed
 /// over, which its own setup takes as a repair.
-pub fn reinstall(c: Component, dir: &Path) -> Result<Outcome, String> {
+pub fn reinstall(c: Component, dir: &Path) -> Result<Outcome, InstallError> {
     // HidHide and BthPS3 are filters that cannot be stopped: the driver running stays until
     // Windows restarts, and replacing it is what a reinstall is for. ViGEmBus makes its bus again
     // at once, and DsHidMini's controllers start again on the new one.
-    Ok(match run_setup(c, dir, true, product_code(c).as_deref())? {
+    Ok(match logged(c, run_setup(c, dir, true, product_code(c).as_deref()))? {
         Outcome::Installed if matches!(c, Component::HidHide | Component::BthPs3) => Outcome::RestartNeeded,
         o => o,
     })
 }
 
 /// [`install`], after uninstalling the product `remove` when given.
-fn run_setup(c: Component, dir: &Path, silent: bool, remove: Option<&str>) -> Result<Outcome, String> {
+fn run_setup(c: Component, dir: &Path, silent: bool, remove: Option<&str>) -> Result<Outcome, InstallError> {
     let p = package(c);
     let file = download(p, dir)?;
     if p.setup == Setup::Zip {
@@ -308,7 +364,7 @@ fn run_setup(c: Component, dir: &Path, silent: bool, remove: Option<&str>) -> Re
         _ => (file.display().to_string(), if silent { "/exenoui /qn /norestart".to_string() } else { String::new() }),
     };
     let (exe, args) = match remove {
-        Some(code) => (system32("cmd.exe").display().to_string(), uninstall_first(code, &exe, &args)?),
+        Some(code) => (system32("cmd.exe").display().to_string(), uninstall_first(code, &exe, &args).map_err(InstallError::NotStarted)?),
         None => (exe, args),
     };
     let code = run_elevated(&exe, &args);
@@ -320,7 +376,7 @@ fn run_setup(c: Component, dir: &Path, silent: bool, remove: Option<&str>) -> Re
         (0, _) => Ok(Outcome::Installed),
         (RESTART_NEEDED, _) => Ok(Outcome::RestartNeeded),
         (USER_EXIT, _) | (INNO_CANCELLED | INNO_ABORTED, Setup::Inno) => Ok(Outcome::Cancelled),
-        (n, _) => Err(format!("the installer ended with code {n}")),
+        (n, _) => Err(InstallError::InstallerExit(n)),
     }
 }
 
@@ -336,54 +392,39 @@ fn uninstall_first(code: &str, exe: &str, args: &str) -> Result<String, String> 
 
 /// Unpacks VIIPER's zip (the server and its licenses) into `dir` with the `tar` that comes with
 /// Windows, and checks the server it holds.
-fn unpack(zip: &Path, dir: &Path, version: &str) -> Result<(), String> {
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let tar = system32("tar.exe");
-    let out = Command::new(tar)
+fn unpack(zip: &Path, dir: &Path, version: &str) -> Result<(), InstallError> {
+    std::fs::create_dir_all(dir).map_err(disk)?;
+    let out = crate::proc::hidden(system32("tar.exe"))
         .arg("-xf")
         .arg(zip)
         .arg("-C")
         .arg(dir)
-        .creation_flags(CREATE_NO_WINDOW)
         .output()
-        .map_err(|e| format!("could not unpack it: {e}"))?;
+        .map_err(|e| InstallError::Unpack(e.to_string()))?;
     if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+        return Err(InstallError::Unpack(String::from_utf8_lossy(&out.stderr).trim().to_string()));
     }
     let exe = dir.join("viiper.exe");
     if !is_pinned_server(&exe) {
         let _ = std::fs::remove_file(&exe);
-        return Err("the unpacked VIIPER server is not the one this version of OpenController knows".into());
+        crate::oc_log!("the unpacked VIIPER server is not the one this version of OpenController knows");
+        return Err(InstallError::Net(NetError::Integrity));
     }
-    std::fs::write(dir.join(VERSION_FILE), version).map_err(|e| e.to_string())
+    std::fs::write(dir.join(VERSION_FILE), version).map_err(disk)
 }
 
-fn system32(program: &str) -> PathBuf {
-    std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| "C:\\Windows".into()).join("System32").join(program)
-}
-
-fn download(p: &Package, dir: &Path) -> Result<PathBuf, String> {
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+fn download(p: &Package, dir: &Path) -> Result<PathBuf, InstallError> {
+    std::fs::create_dir_all(dir).map_err(disk)?;
     let Source { url, sha256 } = source(p);
     let name = url.rsplit('/').next().unwrap_or("setup.exe");
     let file = dir.join(name);
     if !matches(&file, sha256) {
         // curl and tar ship with Windows 10 1803 and later.
-        let out = Command::new(system32("curl.exe"))
-            .args(["--silent", "--show-error", "--fail", "--location", "--proto", "=https", "--proto-redir", "=https", "--retry", "2"])
-            // Given up on when it stalls, not after a set time: slow connections take minutes.
-            .args(["--connect-timeout", "15", "--speed-limit", "1024", "--speed-time", "30", "--output"])
-            .arg(&file)
-            .arg(url)
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-            .map_err(|e| format!("could not start the download: {e}"))?;
-        if !out.status.success() {
-            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
-        }
+        Request::get(url).timing(Timing::Long).output(&file).send().map_err(InstallError::Net)?;
         if !matches(&file, sha256) {
             let _ = std::fs::remove_file(&file);
-            return Err(format!("the downloaded {} is not the one this version of OpenController knows", p.name));
+            crate::oc_log!("the downloaded {} is not the one this version of OpenController knows", p.name);
+            return Err(InstallError::Net(NetError::Integrity));
         }
     }
     Ok(file)
@@ -391,15 +432,15 @@ fn download(p: &Package, dir: &Path) -> Result<PathBuf, String> {
 
 /// `file` opened so that others can read it but neither change nor delete it, once its contents
 /// are checked through that same handle.
-fn locked(file: &Path, sha256: &str) -> Result<std::fs::File, String> {
+fn locked(file: &Path, sha256: &str) -> Result<std::fs::File, InstallError> {
     use std::io::Read;
     use std::os::windows::fs::OpenOptionsExt;
     use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
-    let mut f = std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(file).map_err(|e| e.to_string())?;
+    let mut f = std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(file).map_err(disk)?;
     let mut bytes = Vec::new();
-    f.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    f.read_to_end(&mut bytes).map_err(disk)?;
     if hex(&Sha256::digest(&bytes)) != sha256 {
-        return Err("the downloaded installer changed before it could run".into());
+        return Err(InstallError::Changed);
     }
     Ok(f)
 }
@@ -412,7 +453,7 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn run_elevated(exe: &str, args: &str) -> Result<u32, String> {
+fn run_elevated(exe: &str, args: &str) -> Result<u32, InstallError> {
     let (verb, exe, args) = (wide("runas"), wide(exe), wide(args));
     let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
     info.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
@@ -423,10 +464,14 @@ fn run_elevated(exe: &str, args: &str) -> Result<u32, String> {
     info.nShow = 1;
     if unsafe { ShellExecuteExW(&mut info) } == 0 {
         let e = unsafe { GetLastError() };
-        return if e == ERROR_CANCELLED { Ok(USER_EXIT) } else { Err(std::io::Error::from_raw_os_error(e as i32).to_string()) };
+        return if e == ERROR_CANCELLED {
+            Ok(USER_EXIT)
+        } else {
+            Err(InstallError::NotStarted(std::io::Error::from_raw_os_error(e as i32).to_string()))
+        };
     }
     if info.hProcess.is_null() {
-        return Err("the installer did not start".into());
+        return Err(InstallError::NotStarted("no process".into()));
     }
     let mut code = 0u32;
     unsafe {

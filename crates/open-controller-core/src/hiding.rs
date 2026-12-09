@@ -64,6 +64,14 @@ impl Hider {
         Hider { tx, rx, thread: Some(thread), state, hidden: HashSet::new() }
     }
 
+    /// One that hides nothing and touches no driver, for tests that run the engine.
+    #[cfg(test)]
+    pub fn inert() -> Hider {
+        let (tx, _) = unbounded();
+        let (_, rx) = unbounded();
+        Hider { tx, rx, thread: None, state: Driver::Unsupported, hidden: HashSet::new() }
+    }
+
     pub fn hide(&self, ids: Vec<String>) {
         if !ids.is_empty() {
             let _ = self.tx.send(Request::Hide(ids));
@@ -229,7 +237,7 @@ fn run(journal: &Path, requests: &Receiver<Request>, reports: &Sender<Report>) {
         if matches!(request, Request::Stop) {
             if let Err(e) = result {
                 // The journal stays; the next start shows them again.
-                eprintln!("open-controller: could not show the hidden controllers again: {e}");
+                crate::oc_log!("could not show the hidden controllers again: {e}");
             }
             return;
         }

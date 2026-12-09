@@ -1,5 +1,6 @@
 //! Preferences, kept in `settings.json` in the app data folder.
 
+use open_controller_core::i18n::{Lang, locale};
 use open_controller_core::ipc::Prefs;
 use open_controller_core::profile::{Profiles, readable_fields};
 use serde::{Deserialize, Serialize};
@@ -33,15 +34,28 @@ pub struct Settings {
 
 impl Settings {
     pub fn load(dir: &Path) -> Settings {
+        Settings::load_seeded(dir, locale::system)
+    }
+
+    /// [`Settings::load`], with `system` for the language when the settings have none yet: on
+    /// the first start, or from a version before the language could be picked. A language once
+    /// saved, English included, is kept.
+    fn load_seeded(dir: &Path, system: impl FnOnce() -> Lang) -> Settings {
         let path = dir.join(FILE_NAME);
-        let Some(bytes) = read(&path) else { return Settings::default() };
-        let mut s = serde_json::from_slice::<Settings>(&bytes).unwrap_or_else(|_| {
+        let Some(bytes) = read(&path) else {
+            return Settings { prefs: Prefs { language: system(), ..Prefs::default() }, ..Settings::default() };
+        };
+        let mut s = serde_json::from_slice::<Settings>(&bytes).unwrap_or_else(|e| {
             // A value this version does not know (written by a newer one, or edited by hand)
             // must not take every assignment with it on the next save: the file is kept as it
             // was, and whatever can be read of it is.
+            open_controller_core::oc_log!("the settings did not read as a whole, so a copy is kept: {e}");
             keep_bad(dir, &bytes);
             Settings::salvage(&bytes)
         });
+        if !matches!(serde_json::from_slice::<Value>(&bytes), Ok(Value::Object(m)) if m.contains_key("language")) {
+            s.prefs.language = system();
+        }
         s.controllers = std::mem::take(&mut s.controllers).into_iter().map(|(k, v)| (k, v.sanitised())).collect();
         s
     }
@@ -63,7 +77,7 @@ impl Settings {
         let path = dir.join(FILE_NAME);
         if UNREAD.load(Ordering::Relaxed) {
             if let Err(e) = std::fs::rename(&path, path.with_extension("json.unread")) {
-                eprintln!("open-controller: not saving the settings over a file that could not be read: {e}");
+                open_controller_core::oc_log!("not saving the settings over a file that could not be read: {e}");
                 return;
             }
             UNREAD.store(false, Ordering::Relaxed);
@@ -80,12 +94,12 @@ impl Settings {
             #[cfg(unix)]
             Ok(()) => {
                 if let Err(e) = std::fs::File::open(dir).and_then(|d| d.sync_all()) {
-                    eprintln!("open-controller: could not flush the settings folder: {e}");
+                    open_controller_core::oc_log!("could not flush the settings folder: {e}");
                 }
             }
             #[cfg(not(unix))]
             Ok(()) => {}
-            Err(e) => eprintln!("open-controller: could not save the settings: {e}"),
+            Err(e) => open_controller_core::oc_log!("could not save the settings: {e}"),
         }
     }
 }
@@ -102,7 +116,7 @@ fn keep_bad(dir: &Path, bytes: &[u8]) {
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(mut f) => {
                 if let Err(e) = f.write_all(bytes).and_then(|()| f.sync_all()) {
-                    eprintln!("open-controller: could not keep a copy of the settings: {e}");
+                    open_controller_core::oc_log!("could not keep a copy of the settings: {e}");
                 }
                 return;
             }
@@ -124,7 +138,7 @@ fn read(path: &Path) -> Option<Vec<u8>> {
             Err(e) if tries == 20 => {
                 // Moved aside, so the defaults the app starts with never overwrite it. When even
                 // that fails, `save` tries again and leaves the file alone until it can.
-                eprintln!("open-controller: could not read the settings: {e}");
+                open_controller_core::oc_log!("could not read the settings: {e}");
                 if std::fs::rename(path, path.with_extension("json.unread")).is_err() {
                     UNREAD.store(true, Ordering::Relaxed);
                 }
@@ -139,10 +153,43 @@ fn read(path: &Path) -> Option<Vec<u8>> {
 }
 
 #[cfg(test)]
+mod fixtures;
+
+#[cfg(test)]
 mod tests {
     use super::*;
-    use open_controller_core::i18n::Lang;
     use open_controller_core::platform::VirtualDriver;
+
+    #[test]
+    fn the_first_start_takes_the_systems_language() {
+        let dir = std::env::temp_dir().join(format!("oc-settings-lang-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(Settings::load_seeded(&dir, || Lang::Pt).prefs.language, Lang::Pt, "no file yet");
+        // A file from before the language could be picked.
+        std::fs::write(dir.join(FILE_NAME), r#"{"hide_originals": false, "controllers": {}}"#).unwrap();
+        let s = Settings::load_seeded(&dir, || Lang::ZhCn);
+        assert_eq!(s.prefs.language, Lang::ZhCn);
+        assert!(!s.prefs.hide_originals);
+        // Once saved, it stays, whatever the system says later.
+        s.save(&dir);
+        assert_eq!(Settings::load_seeded(&dir, || Lang::Pt).prefs.language, Lang::ZhCn);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_saved_language_is_kept_whatever_the_system_says() {
+        let dir = std::env::temp_dir().join(format!("oc-settings-lang-kept-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(FILE_NAME), r#"{"language": "en", "controllers": {}}"#).unwrap();
+        let s = Settings::load_seeded(&dir, || panic!("the system is not asked"));
+        assert_eq!(s.prefs.language, Lang::En);
+        // Even when the file needs salvaging.
+        std::fs::write(dir.join(FILE_NAME), r#"{"language": "en", "hide_originals": 3}"#).unwrap();
+        assert_eq!(Settings::load_seeded(&dir, || Lang::Pt).prefs.language, Lang::En);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn missing_and_unknown_fields_are_tolerated() {

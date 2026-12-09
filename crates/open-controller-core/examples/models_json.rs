@@ -8,7 +8,8 @@ use open_controller_core::rating;
 fn main() {
     let mut rows: Vec<serde_json::Value> = MODELS
         .iter()
-        .map(|&(vendor, product, family, name)| {
+        .map(|m| {
+            let (vendor, product, family, name) = m.row;
             let hint = extras::hint(vendor, product, family);
             serde_json::json!({
                 "vendor": format!("{vendor:04x}"),
@@ -41,7 +42,7 @@ fn main() {
         }));
     }
     // Models the app tells apart by what they say, under the ids of the model listed with them.
-    for &(vendor, product, family, name, drawing) in models::TOLD_APART {
+    for (vendor, product, family, name, drawing) in models::told_apart() {
         let Some(&(.., original)) = models::lookup(vendor, product) else { continue };
         let hint = extras::hint(vendor, product, family);
         rows.push(serde_json::json!({

@@ -4,13 +4,14 @@
 
 use crate::theme::{Theme, icon as glyph, layout, radius};
 use crate::ui::MainView;
-use crate::widgets::{icon, icon_button};
+use crate::widgets::{Reach, icon, icon_button};
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, BoxShadow, Context, CursorStyle, Decorations, Div, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ParentElement, ResizeEdge, Stateful, StatefulInteractiveElement, Styled, Tiling, Window, WindowButton,
+    MouseMoveEvent, ParentElement, ResizeEdge, Role, Stateful, StatefulInteractiveElement, Styled, Tiling, Window, WindowButton,
     WindowButtonLayout, div, hsla, point, px, rgb,
 };
+use open_controller_core::i18n::Text;
 
 /// How far the shadow and the resize edges reach around the window.
 const INSET: f32 = 10.;
@@ -151,6 +152,7 @@ impl MainView {
             return bar.child(row);
         }
         let t = self.theme;
+        let text = self.model.read(cx).text();
         let (left, right) = buttons(window, cx);
         let can = window.window_controls();
         let maximized = window.is_maximized();
@@ -173,7 +175,7 @@ impl MainView {
                 .flex()
                 .items_center()
                 .gap(px(GAP))
-                .children(list.into_iter().map(|b| window_button(b, maximized, &t, cx)))
+                .children(list.into_iter().map(|b| window_button(b, maximized, text, &t, cx)))
         };
         let (left, right) = (side(left), side(right));
         bar.relative()
@@ -203,10 +205,12 @@ impl MainView {
 }
 
 /// Minimize, maximize or close, in the style of the window's other icon buttons; close turns red.
-fn window_button(b: WindowButton, maximized: bool, t: &Theme, cx: &mut Context<MainView>) -> Stateful<Div> {
+fn window_button(b: WindowButton, maximized: bool, text: &Text, t: &Theme, cx: &mut Context<MainView>) -> Stateful<Div> {
+    let a = text.a11y;
     let d = match b {
-        WindowButton::Minimize => icon_button(b.id(), glyph::MINIMIZE, t),
-        WindowButton::Maximize => icon_button(b.id(), if maximized { glyph::RESTORE } else { glyph::MAXIMIZE }, t),
+        WindowButton::Minimize => icon_button(b.id(), glyph::MINIMIZE, a.minimize, t),
+        WindowButton::Maximize if maximized => icon_button(b.id(), glyph::RESTORE, a.restore, t),
+        WindowButton::Maximize => icon_button(b.id(), glyph::MAXIMIZE, a.maximize, t),
         WindowButton::Close => {
             let red = rgb(0xc42b1c);
             let at = (BUTTON - 16.) / 2.;
@@ -219,6 +223,7 @@ fn window_button(b: WindowButton, maximized: bool, t: &Theme, cx: &mut Context<M
                 .rounded(px(radius::CONTROL))
                 .cursor_pointer()
                 .hover(move |s| s.bg(red))
+                .reach(Role::Button, a.close, t)
                 .child(icon(glyph::CLOSE, 16., t.text).absolute().top(px(at)).left(px(at)).group_hover(b.id(), |s| s.invisible()))
                 .child(
                     icon(glyph::CLOSE, 16., hsla(0., 0., 1., 1.))
@@ -230,9 +235,12 @@ fn window_button(b: WindowButton, maximized: bool, t: &Theme, cx: &mut Context<M
                 )
         }
     };
-    d.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(cx.listener(move |_, _, window, _| match b {
-        WindowButton::Minimize => window.minimize_window(),
-        WindowButton::Maximize => toggle_maximized(window),
-        WindowButton::Close => window.remove_window(),
-    }))
+    // Out of the Tab order, as the caption buttons Windows draws are.
+    d.tab_stop(false).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(cx.listener(
+        move |_, _, window, _| match b {
+            WindowButton::Minimize => window.minimize_window(),
+            WindowButton::Maximize => toggle_maximized(window),
+            WindowButton::Close => window.remove_window(),
+        },
+    ))
 }

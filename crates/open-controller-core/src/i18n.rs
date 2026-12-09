@@ -1,10 +1,15 @@
-//! Interface text in English, Brazilian Portuguese and Simplified Chinese. English until the
-//! user picks another language in the settings, which keep the choice. Strings with `{}` take
-//! one value, filled in by [`fill`].
+//! Interface text in English, Brazilian Portuguese and Simplified Chinese. The first start takes
+//! the system's language ([`locale`]); the user can pick another in the settings, which keep the
+//! choice. Strings with `{}` take one value, filled in by [`fill`].
 
 use serde::{Deserialize, Serialize};
 
+pub mod a11y;
+pub mod errors;
 pub mod lab;
+pub mod locale;
+pub mod profiles;
+pub mod tuning;
 mod zh;
 pub use zh::ZH;
 
@@ -34,6 +39,10 @@ impl Lang {
 
 pub struct Text {
     pub lab: &'static lab::Text,
+    pub errors: &'static errors::Text,
+    pub profiles: &'static profiles::Text,
+    pub tuning: &'static tuning::Text,
+    pub a11y: &'static a11y::Text,
     pub controllers: &'static str,
     pub controllers_one: &'static str,
     pub controllers_many: &'static str,
@@ -495,6 +504,10 @@ pub struct Text {
 
 pub const EN: Text = Text {
     lab: &lab::EN,
+    errors: &errors::EN,
+    profiles: &profiles::EN,
+    tuning: &tuning::EN,
+    a11y: &a11y::EN,
     controllers: "Controllers",
     controllers_one: "1 controller",
     controllers_many: "controllers",
@@ -706,14 +719,14 @@ pub const EN: Text = Text {
     update: "Update",
     installing: "Installing",
     restart_needed: "Restart Windows to finish installing.",
-    install_failed: "Could not install: {}",
+    install_failed: "Could not install: {}.",
     install_cancelled: "Installation cancelled.",
     app_update: "OpenController {} is out.",
     update_now: "Update now",
     update_download: "Download",
     update_notes: "What's new",
     update_working: "Downloading the update...",
-    update_failed: "The update could not be downloaded ({}).",
+    update_failed: "The update failed: {}.",
     check_updates: "Check for updates",
     check_updates_hint: "Only asks GitHub if there is a new version.",
     language: "Language",
@@ -722,7 +735,7 @@ pub const EN: Text = Text {
     device_access: "Device access",
     device_access_desc: "A udev rule that lets you create Xbox controllers and read known controllers in full. Your password is asked once.",
     device_access_missing: "OpenController can't create controllers yet. Set up device access in Settings.",
-    device_access_outdated: "This version knows more controllers. Update the rule to cover them.",
+    device_access_outdated: "Update the rule so every connected controller is read in full and can be hidden from games.",
     reconnect_controllers: "Done. Reconnect your controllers so they are read in full.",
     no_uinput: "This system's kernel has no uinput module, so OpenController can't create controllers. This happens on WSL and with some custom kernels.",
     no_password_prompt: "Couldn't ask for the administrator password. Run install.sh in a terminal, or the commands in the README.",
@@ -965,7 +978,7 @@ pub const EN: Text = Text {
     report_gone: "The controller is no longer connected. Connect it again to send its details.",
     report_sent_title: "Sent. Thank you!",
     report_sent_body: "If you left an email, you may get a reply.",
-    report_failed: "It could not be sent: {}",
+    report_failed: "It could not be sent: {}.",
     report_rate: "Too many reports from this network. Try again in an hour, or copy the details and send them by email.",
     report_bad_email: "This email does not look right.",
     link_starting: "Starting OpenController…",
@@ -977,6 +990,10 @@ pub const EN: Text = Text {
 
 pub const PT: Text = Text {
     lab: &lab::PT,
+    errors: &errors::PT,
+    profiles: &profiles::PT,
+    tuning: &tuning::PT,
+    a11y: &a11y::PT,
     controllers: "Controles",
     controllers_one: "1 controle",
     controllers_many: "controles",
@@ -1188,14 +1205,14 @@ pub const PT: Text = Text {
     update: "Atualizar",
     installing: "Instalando",
     restart_needed: "Reinicie o Windows para concluir a instalação.",
-    install_failed: "Não deu para instalar: {}",
+    install_failed: "Não deu para instalar: {}.",
     install_cancelled: "Instalação cancelada.",
     app_update: "O OpenController {} saiu.",
     update_now: "Atualizar agora",
     update_download: "Baixar",
     update_notes: "Novidades",
     update_working: "Baixando a atualização...",
-    update_failed: "Não foi possível baixar a atualização ({}).",
+    update_failed: "A atualização falhou: {}.",
     check_updates: "Procurar atualizações",
     check_updates_hint: "Só pergunta ao GitHub se há versão nova.",
     language: "Idioma",
@@ -1204,7 +1221,7 @@ pub const PT: Text = Text {
     device_access: "Acesso aos dispositivos",
     device_access_desc: "Uma regra do udev que permite criar controles de Xbox e ler por completo os controles conhecidos. A senha é pedida uma vez.",
     device_access_missing: "O OpenController ainda não consegue criar controles. Configure o acesso aos dispositivos nas Configurações.",
-    device_access_outdated: "Esta versão conhece mais controles. Atualize a regra para incluí-los.",
+    device_access_outdated: "Atualize a regra para que todo controle conectado seja lido por completo e possa ser escondido dos jogos.",
     reconnect_controllers: "Pronto. Reconecte seus controles para que sejam lidos por completo.",
     no_uinput: "O kernel deste sistema não tem o módulo uinput, então o OpenController não consegue criar controles. Isso acontece no WSL e em alguns kernels customizados.",
     no_password_prompt: "Não deu para pedir a senha do administrador. Rode o install.sh no terminal ou os comandos do README.",
@@ -1447,7 +1464,7 @@ pub const PT: Text = Text {
     report_gone: "O controle não está mais conectado. Conecte de novo para enviar os dados.",
     report_sent_title: "Enviado. Obrigado!",
     report_sent_body: "Se você deixou um e-mail, pode receber uma resposta.",
-    report_failed: "Não foi possível enviar: {}",
+    report_failed: "Não foi possível enviar: {}.",
     report_rate: "Muitos envios desta rede. Tente de novo em uma hora, ou copie os dados e mande por e-mail.",
     report_bad_email: "Este e-mail não parece certo.",
     link_starting: "Iniciando o OpenController…",

@@ -6,8 +6,10 @@
 //! `cfg` in [`platform`] and its modules; the mapping, device and roster logic is plain Rust and
 //! tested on its own.
 
+// Printing reaches no one in a release build on Windows: `oc_log!` writes to the log instead.
+#![cfg_attr(not(test), deny(clippy::print_stdout, clippy::print_stderr))]
+
 pub mod binding;
-pub mod crash;
 mod desktop;
 pub mod device;
 pub mod ds3;
@@ -17,10 +19,13 @@ pub mod extras;
 pub mod flydigi;
 pub mod i18n;
 pub mod lab;
+pub mod log;
 pub mod mapping;
 mod microphone;
 pub mod models;
 pub mod motion;
+pub mod net;
+pub mod number;
 pub mod paths;
 pub mod profile;
 pub mod rating;
@@ -32,17 +37,22 @@ mod engine;
 pub mod handheld;
 mod hiding;
 pub mod hidtap;
+mod input;
 pub mod instance;
 pub mod ipc;
 pub mod keyboard;
 pub mod learn;
 pub mod platform;
 mod plug;
+pub mod proc;
 pub mod rt;
 pub mod sdl;
+mod side;
 #[cfg(test)]
 mod testbench;
 pub mod update;
+mod vbus;
+pub mod wire;
 
 #[cfg(windows)]
 pub mod bluetooth;

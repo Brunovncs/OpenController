@@ -180,6 +180,7 @@ fn child(server: PathBuf, attach: Option<SocketAddr>) {
 }
 
 /// V3: kills a program that made a controller and times how long the controller stays.
+#[allow(clippy::disallowed_methods)]
 fn v3(server: &std::path::Path, attach: Option<SocketAddr>) {
     let how = if attach.is_some() { "server left running by another program" } else { "server in the program's Job Object" };
     println!("\n== V3: the program is killed, {how}");

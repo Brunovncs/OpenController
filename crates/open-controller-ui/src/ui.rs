@@ -4,18 +4,18 @@
 use crate::keys;
 use crate::requirements::{self, Component, Outcome};
 use crate::theme::{FONT, Theme, icon as glyph, layout, radius};
-use crate::widgets::{caption, icon_button, strong};
+use crate::widgets::{Reach, caption, icon_button, strong};
 use crate::{Connection, Model, Moved};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, Image, ImageFormat, InteractiveElement, IntoElement, KeyDownEvent,
-    ModifiersChangedEvent, MouseButton, ParentElement, Render, StatefulInteractiveElement, Styled, Subscription, Window, WindowAppearance,
-    div, img, px,
+    AnyElement, App, AppContext, Context, Entity, FocusHandle, Image, ImageFormat, InteractiveElement, IntoElement, KeyBinding, KeyContext,
+    KeyDownEvent, ModifiersChangedEvent, MouseButton, ParentElement, Render, Role, StatefulInteractiveElement, Styled, Subscription,
+    Window, WindowAppearance, actions, div, img, px,
 };
 use open_controller_core::binding::{self, Action, Buttons, Step};
 use open_controller_core::ipc::ToTray;
 use open_controller_core::platform::VirtualDriver;
-use open_controller_core::profile::Edit;
+use open_controller_core::profile::{Edit, History};
 use open_controller_core::{PadKey, PadView, Snapshot};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -61,36 +61,87 @@ impl PadId {
     }
 }
 
-/// What has the keyboard to itself, or keeps a press on the controller from changing what the
-/// page shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Modal {
-    None,
-    Report,
-    /// A stick setting's value being typed.
-    Custom,
-    /// The controller's name being typed.
-    Naming,
-    /// A profile's name being typed.
-    Renaming,
-    /// The colour or a Lab value being typed.
-    Typing,
-    /// A macro's key step being changed: the next key takes its place.
-    Replacing,
-    /// Listening for keys, and on the Macro tab for the controller's Xbox buttons.
-    Recording,
-    Measuring,
-    /// The colour palette being dragged.
-    Dragging,
+actions!(
+    open_controller,
+    [
+        /// Escape: closes what is on top, or lets go of what is being typed or listened for.
+        Cancel,
+        FocusNext,
+        FocusPrev,
+        /// Ctrl+Z, Cmd+Z on a Mac: takes back the last change to the open controller's profiles.
+        Undo,
+    ]
+);
+
+/// The key contexts of the window, outermost first. What has the focus answers Escape first;
+/// the root answers for the focus anywhere else.
+pub const ROOT: &str = "OpenController";
+/// Added to the root while a key is listened for: every key is taken as it is, Tab too.
+const LISTENING: &str = "Listening";
+pub const PAGE: &str = "ControllerPage";
+pub const PROFILE_MENU: &str = "ProfileMenu";
+pub const EDITOR: &str = "ButtonEditor";
+pub const REPORT: &str = "ReportDialog";
+
+/// The window's own keys. Bound once, at startup, next to the text fields'.
+pub fn bind_keys(cx: &mut App) {
+    let not_listening = format!("!{LISTENING}");
+    let not_listening = Some(not_listening.as_str());
+    cx.bind_keys([
+        KeyBinding::new("escape", Cancel, None),
+        KeyBinding::new("tab", FocusNext, not_listening),
+        KeyBinding::new("shift-tab", FocusPrev, not_listening),
+        KeyBinding::new("secondary-z", Undo, not_listening),
+    ]);
+}
+
+/// Whether a text box has the keyboard.
+pub fn typing(window: &Window) -> bool {
+    window.context_stack().iter().any(|c| c.contains(crate::text_field::CONTEXT))
+}
+
+/// Moves the focus to the next or the previous tab stop inside `scope`, coming round at its
+/// ends, so a dialog keeps Tab to itself.
+pub fn focus_within(scope: &FocusHandle, back: bool, window: &mut Window, cx: &mut App) {
+    let start = window.focused(cx);
+    // The tab stops of the whole window are walked; the scope's come round within a lap.
+    let mut seen = Vec::new();
+    for _ in 0..512 {
+        if back {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+        if scope.contains_focused(window, cx) && !scope.is_focused(window) {
+            return;
+        }
+        let Some(now) = window.focused(cx) else { break };
+        if seen.contains(&now) {
+            break;
+        }
+        seen.push(now);
+    }
+    if let Some(start) = start {
+        window.focus(&start, cx);
+    }
+}
+
+/// Where Escape and Tab are answered besides the root: each a focus handle on what it is set on.
+pub struct Scopes {
+    pub page: FocusHandle,
+    pub profile_menu: FocusHandle,
+    pub editor: FocusHandle,
+    pub report: FocusHandle,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum Section {
-    Lab,
     #[default]
     Buttons,
     Motion,
     Sticks,
+    Triggers,
+    Touchpad,
     Light,
     Info,
 }
@@ -100,6 +151,8 @@ pub enum Tab {
     Xbox,
     Key,
     Macro,
+    /// Switches the controller's profile.
+    Profile,
     /// One of the buttons every gamepad has, made to do nothing.
     Off,
     /// Not assigned: an extra button does nothing, one every gamepad has is itself.
@@ -175,8 +228,10 @@ pub struct DevicePage {
     pub learn: Option<crate::learn::Learn>,
     // What the section shown holds, dropped when another one is shown.
     pub editor: Option<Editor>,
-    /// The assignments "Restore defaults" just cleared, and when, while Undo can bring them back.
-    pub reset_undo: Option<(PadKey, open_controller_core::binding::Bindings, std::time::Instant)>,
+    /// The open controller's profiles before each edit, by where they are kept, for Undo.
+    pub history: Option<(String, History)>,
+    /// What an edit just undid that cannot be seen undone, and when, while a chip offers Undo.
+    pub undo_chip: Option<(Undone, Instant)>,
     /// The profile menu, while it is open.
     pub profile_menu: Option<crate::detail::ProfileMenu>,
     /// The side of the controller its drawing shows, when picked with the button on it: `None`
@@ -190,14 +245,12 @@ pub struct DevicePage {
     /// Whether the list of every button is open; `None` until opened or closed, when it is open if a
     /// button already does something else.
     pub all_buttons: Option<bool>,
-    /// The box a stick setting's value is being typed into.
-    pub custom: Option<crate::sticks::Custom>,
+    /// The box a number setting's value is being typed into.
+    pub custom: Option<crate::numbers::Custom>,
     /// The open controller's sticks being measured, or the outcome of the last time.
     pub measuring: Option<crate::sticks::Measuring>,
     pub color_input: Option<crate::detail::ColorInput>,
     pub palette: Option<crate::palette::Palette>,
-    pub lab_tab: u8,
-    pub lab_numbers: HashMap<&'static str, crate::lab::Number>,
 }
 
 impl DevicePage {
@@ -209,9 +262,22 @@ impl DevicePage {
             stick_right: self.stick_right,
             gyro_advanced: self.gyro_advanced,
             learn: self.learn.take(),
+            history: self.history.take(),
             ..DevicePage::default()
         };
     }
+}
+
+/// An edit whose undoing has a chip of its own for a while, since nothing else on the page shows
+/// what it took away.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Undone {
+    /// "Restore defaults".
+    Reset,
+    /// A profile deleted.
+    Delete,
+    /// A card's settings put back to their defaults, by the card's id.
+    Section(&'static str),
 }
 
 /// Where installing a driver from the settings stands.
@@ -219,13 +285,15 @@ impl DevicePage {
 pub enum Install {
     Running,
     Done(Outcome),
-    Failed(String),
+    Failed(requirements::Error),
 }
 
 pub struct MainView {
     pub model: Entity<Model>,
     pub theme: Theme,
+    /// The root's: has the keyboard when nothing else does.
     pub focus: FocusHandle,
+    pub scopes: Scopes,
     pub screen: Screen,
     /// What the controller's page holds, while one is open.
     pub page: DevicePage,
@@ -247,6 +315,10 @@ pub struct MainView {
     /// moves the window.
     pub moving: bool,
     pub touch_animation: crate::touch_animation::Animation,
+    /// Each controller's drawing where it is shown, kept as drawn between frames.
+    pub drawings: HashMap<(PadKey, crate::art::Place), Entity<crate::art::Drawing>>,
+    /// Notified to redraw the window for live input without notifying the window itself.
+    pulse: Entity<Pulse>,
     /// Counts the screens and sections shown, so what takes another's place plays its entrance.
     pub shown: (usize, usize),
     _subscriptions: Vec<Subscription>,
@@ -254,15 +326,18 @@ pub struct MainView {
 
 impl MainView {
     pub fn new(model: Entity<Model>, window: &mut Window, cx: &mut Context<Self>) -> MainView {
-        let observe = cx.observe_in(&model, window, |this, _, window, cx| {
+        let observe = cx.observe_in(&model, window, |this, model, window, cx| {
             this.maybe_check_updates(cx);
+            this.forget_drawings(&model.read(cx).snapshot.clone());
             this.follow_snapshot(window, cx);
             cx.notify();
         });
+        // Live input redraws the window without notifying it, so what is kept as drawn stays:
+        // the drawings of the controllers that moved redraw themselves.
         let moved = cx.subscribe_in(&model, window, |this, _, ev: &Moved, window, cx| {
             if this.draws_live(&ev.0) {
                 this.follow_snapshot(window, cx);
-                cx.notify();
+                this.pulse.update(cx, |_, cx| cx.notify());
             }
         });
         let theme_change = cx.observe_window_appearance(window, |this, window, cx| {
@@ -289,6 +364,12 @@ impl MainView {
             model,
             theme: theme(window),
             focus,
+            scopes: Scopes {
+                page: cx.focus_handle(),
+                profile_menu: cx.focus_handle(),
+                editor: cx.focus_handle(),
+                report: cx.focus_handle(),
+            },
             screen: Screen::Home,
             page: DevicePage::default(),
             installs: HashMap::new(),
@@ -300,6 +381,8 @@ impl MainView {
             brand: brand(window.scale_factor()),
             moving: false,
             touch_animation: crate::touch_animation::Animation::default(),
+            drawings: HashMap::new(),
+            pulse: cx.new(|_| Pulse),
             shown: (0, 0),
             _subscriptions: vec![observe, moved, theme_change, activation],
         };
@@ -308,7 +391,8 @@ impl MainView {
         // `--demo` with `OPEN_CONTROLLER_PAGE` set: the first example controller's page, an extra
         // button picked, for the screenshot of a controller's page. A slot's number or `d` and a
         // device's opens that controller's page instead, `settings` the settings, and
-        // `OPEN_CONTROLLER_SECTION` (lab, motion, sticks, light, info) one of the page's sections.
+        // `OPEN_CONTROLLER_SECTION` (motion, sticks, triggers, touchpad, light, info) one of the
+        // page's sections.
         let page = std::env::var("OPEN_CONTROLLER_PAGE").ok().filter(|_| view.model.read(cx).demo);
         if page.as_deref() == Some("settings") {
             view.settings(cx);
@@ -330,8 +414,9 @@ impl MainView {
             }
         }
         let section = match std::env::var("OPEN_CONTROLLER_SECTION").as_deref() {
-            Ok("lab") => Some(Section::Lab),
             Ok("motion") => Some(Section::Motion),
+            Ok("triggers") => Some(Section::Triggers),
+            Ok("touchpad") => Some(Section::Touchpad),
             Ok("sticks") => Some(Section::Sticks),
             Ok("light") => Some(Section::Light),
             Ok("info") => Some(Section::Info),
@@ -377,31 +462,24 @@ impl MainView {
         matches!(&self.screen, Screen::Device(id) if id.key == key)
     }
 
-    /// What has the keyboard to itself, or keeps the controller's presses from changing the page.
-    pub fn modal(&self, window: &Window, cx: &App) -> Modal {
+    /// Whether something has the keyboard to itself, or keeps the controller's presses from
+    /// changing what the page shows.
+    pub fn busy(&self, window: &Window) -> bool {
         let p = &self.page;
-        let focused = |f: &Entity<crate::text_field::TextField>| f.focus_handle(cx).is_focused(window);
-        if self.report.is_some() {
-            Modal::Report
-        } else if p.custom.is_some() {
-            Modal::Custom
-        } else if p.naming.is_some() {
-            Modal::Naming
-        } else if p.profile_menu.as_ref().is_some_and(|m| m.renaming.is_some()) {
-            Modal::Renaming
-        } else if p.editor.as_ref().is_some_and(|e| e.replacing.is_some()) {
-            Modal::Replacing
-        } else if p.editor.as_ref().is_some_and(|e| e.recording) {
-            Modal::Recording
-        } else if p.color_input.as_ref().is_some_and(|c| focused(c.field())) || p.lab_numbers.values().any(|n| focused(n.field())) {
-            Modal::Typing
-        } else if p.palette.as_ref().is_some_and(|p| p.dragging()) {
-            Modal::Dragging
-        } else if p.measuring.is_some() {
-            Modal::Measuring
-        } else {
-            Modal::None
-        }
+        self.report.is_some()
+            || p.custom.is_some()
+            || p.naming.is_some()
+            || p.profile_menu.as_ref().is_some_and(|m| m.renaming.is_some())
+            || self.listening()
+            || typing(window)
+            || p.palette.as_ref().is_some_and(|p| p.dragging())
+            || p.measuring.is_some()
+    }
+
+    /// Whether the next key pressed is taken as it is: one being recorded, or one taking a macro
+    /// step's place.
+    pub fn listening(&self) -> bool {
+        self.page.editor.as_ref().is_some_and(|e| e.recording || e.replacing.is_some())
     }
 
     pub fn send(&self, req: ToTray, cx: &mut Context<Self>) {
@@ -514,7 +592,7 @@ impl MainView {
     pub fn run_setup(
         &mut self,
         c: Component,
-        setup: impl FnOnce(&std::path::Path) -> Result<Outcome, String> + Send + 'static,
+        setup: impl FnOnce(&std::path::Path) -> Result<Outcome, requirements::Error> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
         if self.installs.get(&c) == Some(&Install::Running) {
@@ -549,11 +627,33 @@ impl MainView {
         .detach();
     }
 
-    /// Changes the open controller's profiles.
-    pub fn edit_profiles(&self, pad: &PadView, edit: Edit, cx: &mut Context<Self>) {
-        if let Some(store) = pad.store.clone() {
-            self.send(ToTray::Edit { store, edit }, cx);
+    /// Changes the open controller's profiles, kept as they were for Undo. Whether it is a step
+    /// of its own, which Undo takes back.
+    pub fn edit_profiles(&mut self, pad: &PadView, edit: Edit, cx: &mut Context<Self>) -> bool {
+        let Some(store) = pad.store.clone() else { return false };
+        if self.page.history.as_ref().is_none_or(|(s, _)| *s != store) {
+            self.page.history = Some((store.clone(), History::default()));
         }
+        let step = self.page.history.as_mut().is_some_and(|(_, h)| h.record(&pad.profiles, &edit, Instant::now()));
+        // Its Undo would now take back this edit instead.
+        self.page.undo_chip = None;
+        self.send(ToTray::Edit { store, edit }, cx);
+        step
+    }
+
+    /// Takes back the last edit of the open controller's profiles. The button being assigned is
+    /// shown again as it is now.
+    pub fn undo(&mut self, cx: &mut Context<Self>) {
+        let Screen::Device(PadId { key, store: Some(store) }) = self.screen.clone() else { return };
+        let Some(edit) = self.page.history.as_mut().filter(|(s, _)| *s == store).and_then(|(_, h)| h.undo()) else { return };
+        self.page.undo_chip = None;
+        self.send(ToTray::Edit { store, edit }, cx);
+        if let Some(button) = self.page.editor.take().map(|e| e.button)
+            && let Some(pad) = self.pad(key, cx)
+        {
+            self.edit(&pad, button, cx);
+        }
+        cx.notify();
     }
 
     /// Opens the editor for `button`, on the tab of what it does now.
@@ -570,6 +670,7 @@ impl MainView {
                 Some(Action::Keys(_)) => Tab::Key,
                 Some(Action::Macro(_)) => Tab::Macro,
                 Some(Action::Off) => Tab::Off,
+                Some(Action::NextProfile | Action::PreviousProfile) => Tab::Profile,
             };
             let steps = match current {
                 Some(Action::Macro(s)) => s.clone(),
@@ -591,12 +692,12 @@ impl MainView {
                 replacing: None,
             });
         }
-        self.page.reset_undo = None;
+        self.page.undo_chip = None;
         self.page.back = None;
         cx.notify();
     }
 
-    pub fn bind(&self, pad: &PadView, button: u8, action: Option<Action>, cx: &mut Context<Self>) {
+    pub fn bind(&mut self, pad: &PadView, button: u8, action: Option<Action>, cx: &mut Context<Self>) {
         self.edit_profiles(pad, Edit::Bind { button, action }, cx);
     }
 
@@ -633,7 +734,7 @@ impl MainView {
         let pressed = held & !self.page.held & self.pickable(pad);
         self.page.held = held;
         if let Some(button) = followed_press(self.page.section, pad.profile().lab.touch.mode, pressed)
-            && self.modal(window, cx) == Modal::None
+            && !self.busy(window)
         {
             if self.page.section != Section::Buttons {
                 self.show(Section::Buttons, cx);
@@ -673,48 +774,87 @@ impl MainView {
         }
     }
 
-    fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let key = ev.keystroke.key.as_str();
-        let escape = key == "escape";
-        let modal = self.modal(window, cx);
-        match modal {
-            Modal::Report => {
-                if escape {
-                    self.close_report(window, cx);
-                } else if key == "tab" {
-                    // Handled here, so a multi-line field does not take it as a tab character.
-                    cx.stop_propagation();
-                    self.report_tab(ev.keystroke.modifiers.shift, window, cx);
-                }
-                return;
-            }
-            // The box takes the typing, and Enter; Escape leaves the value as it was.
-            Modal::Custom | Modal::Naming | Modal::Renaming | Modal::Typing => {
-                if escape {
-                    cx.stop_propagation();
-                    match modal {
-                        Modal::Custom => self.close_custom(window, cx),
-                        Modal::Naming => self.stop_naming(window, cx),
-                        Modal::Renaming => self.stop_renaming(window, cx),
-                        _ => self.focus.focus(window, cx),
-                    }
-                }
-                return;
-            }
-            Modal::Replacing | Modal::Recording | Modal::Measuring | Modal::Dragging | Modal::None => {}
+    /// Escape with the focus outside every scope of its own: the report, then what the screen
+    /// shows.
+    fn cancel(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
+        if self.report.is_some() {
+            return self.close_report(window, cx);
         }
-        let Screen::Device(PadId { key: pad_key, .. }) = self.screen else {
-            if escape && self.screen == Screen::Settings {
-                self.home(cx);
-            }
+        match self.screen {
+            Screen::Device(..) => self.cancel_page(window, cx),
+            Screen::Settings => self.home(cx),
+            Screen::Home => cx.propagate(),
+        }
+    }
+
+    /// Escape on a controller's page: a box being typed in keeps its value as it was, a key being
+    /// listened for is let go, then the profile menu, the button editor and the page close, in
+    /// that order.
+    pub fn cancel_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let p = &self.page;
+        if p.custom.is_some() {
+            self.close_custom(window, cx);
+        } else if p.naming.is_some() {
+            self.stop_naming(window, cx);
+        } else if p.profile_menu.as_ref().is_some_and(|m| m.renaming.is_some()) {
+            self.stop_renaming(window, cx);
+        } else if typing(window) {
+            self.focus.focus(window, cx);
+        } else if self.listening() || p.profile_menu.is_none() && p.editor.is_some() {
+            self.cancel_editor(window, cx);
+        } else if p.profile_menu.is_some() {
+            self.cancel_profile_menu(window, cx);
+        } else {
+            // Through `home`, so a measurement under way stops with the page.
+            self.home(cx);
+        }
+    }
+
+    /// Escape in the button editor: stops listening for a key, or closes it.
+    pub fn cancel_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(e) = self.page.editor.as_mut() else { return cx.propagate() };
+        if e.replacing.take().is_none() && !std::mem::take(&mut e.recording) {
+            self.page.editor = None;
+            self.focus.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Escape in the profile menu: leaves a name being typed as it was, or closes the menu.
+    pub fn cancel_profile_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.page.profile_menu.as_ref().is_some_and(|m| m.renaming.is_some()) {
+            return self.stop_renaming(window, cx);
+        }
+        if self.page.profile_menu.take().is_none() {
+            return cx.propagate();
+        }
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Tab and Shift+Tab: the next or the previous control, within the report while it is open.
+    fn tab(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.report.is_some() {
+            focus_within(&self.scopes.report, back, window, cx);
+        } else if back {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+        cx.notify();
+    }
+
+    /// While a key is listened for, every key goes to it, before a focused button or binding can
+    /// take it, except while a text box has the keyboard. Escape stops listening, as [`Cancel`].
+    fn listen(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.listening() || self.report.is_some() || typing(window) {
             return;
-        };
-        // A macro's key step being changed takes the next key; Escape leaves it as it was.
+        }
+        let Screen::Device(PadId { key: pad_key, .. }) = self.screen else { return };
+        cx.stop_propagation();
+        // A macro's key step being changed takes the next key.
         if let Some(e) = self.page.editor.as_mut().filter(|e| e.replacing.is_some()) {
-            cx.stop_propagation();
-            if escape {
-                e.replacing = None;
-            } else if !ev.is_held
+            if !ev.is_held
                 && let Some(chord) = keys::chord(&ev.keystroke)
                 && let Some(step) = e.replacing.take().and_then(|i| e.steps.get_mut(i))
             {
@@ -727,24 +867,8 @@ impl MainView {
             cx.notify();
             return;
         }
-        let Some(e) = self.page.editor.as_mut().filter(|e| e.recording) else {
-            if escape {
-                if self.page.profile_menu.is_some() {
-                    self.page.profile_menu = None;
-                } else if self.page.editor.is_some() {
-                    self.page.editor = None;
-                } else {
-                    // Through `home`, so a measurement under way stops with the page.
-                    self.home(cx);
-                }
-                cx.notify();
-            }
-            return;
-        };
-        cx.stop_propagation();
-        if escape || ev.is_held {
-            e.recording = !escape && e.recording;
-            cx.notify();
+        let Some(e) = self.page.editor.as_mut().filter(|e| e.recording) else { return };
+        if ev.is_held {
             return;
         }
         let Some(chord) = keys::chord(&ev.keystroke) else { return };
@@ -778,6 +902,7 @@ impl MainView {
     /// The bar across the top: where you are, and the way to the settings.
     fn top_bar(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
+        let text = self.model.read(cx).text();
         let framed = crate::frame::custom_title_bar(window);
         let attention = self.needs_attention(cx);
         let on_settings = self.screen == Screen::Settings;
@@ -792,6 +917,7 @@ impl MainView {
             .rounded(px(radius::CONTROL))
             .cursor_pointer()
             .hover(move |s| s.bg(t.control))
+            .reach(Role::Button, text.a11y.home, &t)
             .on_click(cx.listener(|this, _, _, cx| this.home(cx)))
             .when(framed, |d| d.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
             .child(mark)
@@ -803,7 +929,7 @@ impl MainView {
         let gear =
             div()
                 .relative()
-                .child(icon_button("settings", glyph::SETTINGS, &t).when(on_settings, |d| d.bg(t.control)).on_click(
+                .child(icon_button("settings", glyph::SETTINGS, text.settings, &t).when(on_settings, |d| d.bg(t.control)).on_click(
                     cx.listener(|this, _, _, cx| if this.screen == Screen::Settings { this.home(cx) } else { this.settings(cx) }),
                 ))
                 .when(attention, |d| d.child(div().absolute().top(px(6.)).right(px(6.)).size(px(8.)).rounded_full().bg(t.caution)))
@@ -824,10 +950,21 @@ impl MainView {
     }
 }
 
+/// Draws nothing: notified, it has the window drawn again, as live input needs, without the
+/// window's observers hearing of it.
+struct Pulse;
+
+impl Render for Pulse {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        gpui::Empty
+    }
+}
+
 /// A newly pressed button can select its editor, unless a tool owns the gesture.
 fn followed_press(section: Section, touch: open_controller_core::lab::TouchMode, mut pressed: u64) -> Option<u8> {
-    // Tools have their own live input. A touchpad mouse gesture must not open the mapper.
-    if section == Section::Lab {
+    // Where the controller is tried out live, a press is part of the trial. A touchpad mouse
+    // gesture must not open the mapper either.
+    if matches!(section, Section::Motion | Section::Triggers | Section::Touchpad) {
         return None;
     }
     if touch != open_controller_core::lab::TouchMode::Off {
@@ -868,16 +1005,36 @@ impl Render for MainView {
             Screen::Home => self.render_home(window, cx),
             Screen::Settings => self.render_settings(window, cx),
             Screen::Device(..) => match self.page_pad(&snap) {
-                Some(pad) => self.render_device(pad, window, cx),
+                Some(pad) => div()
+                    .key_context(PAGE)
+                    .track_focus(&self.scopes.page)
+                    .on_action(cx.listener(|this, _: &Cancel, window, cx| this.cancel_page(window, cx)))
+                    .child(self.render_device(pad, cx))
+                    .into_any_element(),
                 None => self.render_home(window, cx),
             },
         };
         let report = self.render_report(cx);
+        let mut context = KeyContext::new_with_defaults();
+        context.add(ROOT);
+        if self.listening() {
+            context.add(LISTENING);
+        }
         let page = div()
             .id("root")
             .relative()
+            .key_context(context)
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::key_down))
+            .on_action(cx.listener(Self::cancel))
+            .on_action(cx.listener(|this, _: &FocusNext, window, cx| this.tab(false, window, cx)))
+            .on_action(cx.listener(|this, _: &FocusPrev, window, cx| this.tab(true, window, cx)))
+            .on_action(cx.listener(|this, _: &Undo, window, cx| {
+                // A text box keeps its own Ctrl+Z.
+                if !typing(window) {
+                    this.undo(cx);
+                }
+            }))
+            .capture_key_down(cx.listener(Self::listen))
             .on_modifiers_changed(cx.listener(Self::modifiers_changed))
             .size_full()
             .flex()
@@ -893,7 +1050,8 @@ impl Render for MainView {
                     ("screen", self.shown.0),
                 ),
             )))
-            .children(report);
+            .children(report)
+            .child(self.pulse.clone());
         crate::frame::frame(page.into_any_element(), &t, window)
     }
 }
@@ -905,11 +1063,13 @@ mod tests {
     use std::time::Duration;
 
     #[test]
-    fn lab_and_touch_mouse_do_not_automatically_open_the_button_mapper() {
+    fn live_sections_and_touch_mouse_do_not_automatically_open_the_button_mapper() {
         use open_controller_core::extras::{RIGHT_PADDLE1, TOUCH_LEFT, TOUCH_RIGHT, TOUCH_TWO, TOUCHPAD};
         use open_controller_core::lab::TouchMode;
-        for button in [TOUCHPAD, TOUCH_LEFT, TOUCH_RIGHT, TOUCH_TWO, RIGHT_PADDLE1] {
-            assert_eq!(followed_press(Section::Lab, TouchMode::Off, 1u64 << button), None);
+        for section in [Section::Motion, Section::Triggers, Section::Touchpad] {
+            for button in [TOUCHPAD, TOUCH_LEFT, TOUCH_RIGHT, TOUCH_TWO, RIGHT_PADDLE1] {
+                assert_eq!(followed_press(section, TouchMode::Off, 1u64 << button), None);
+            }
         }
         for mode in [TouchMode::Mouse, TouchMode::Trackball] {
             for button in [TOUCHPAD, TOUCH_LEFT, TOUCH_RIGHT, TOUCH_TWO] {

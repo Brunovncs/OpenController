@@ -1,8 +1,9 @@
 //! The DualShock 4 games see when a controller is set to show itself as one instead of as an Xbox
 //! controller. It is built from the Xbox report every controller already gets, plus the motion
 //! sensors, which an Xbox controller has no place for: games and Steam Input that read a
-//! DualShock 4 then get the gyro and the accelerometer, as with DS4Windows. Windows only, through
-//! ViGEmBus or VIIPER, which lay the same report out each their own way.
+//! DualShock 4 then get the gyro and the accelerometer, as with DS4Windows. On Windows through
+//! ViGEmBus or VIIPER, which lay the same report out each their own way, and on Linux through
+//! uinput (`linux::uinput`).
 
 use crate::device::Power;
 use crate::mapping::{XusbReport, xusb};

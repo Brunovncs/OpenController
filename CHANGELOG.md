@@ -12,8 +12,24 @@ plays with OpenController, and whether settings carry over.
 - Flydigi Vader 2 and Apex 2 over Bluetooth are now known. They share an ID, so pick yours on the controller's page to see the right name and drawing.
 - GameSir Super Nova on its receiver is now called by its name, not "GameSir dongle".
 - Controller fixes from SDL 3.4.22, for 8BitDo Ultimate 2C and Ultimate 2 Bluetooth controllers. Joy-Cons joined in the charging grip are no longer taken for Switch 2 ones, and the Flydigi Apex 4 gets its gyro.
-- Controller Lab: the rumble a game sends can also shake the triggers, always or only while you press them. Works on the DualSense, the Flydigi Vader 4 Pro and 5 Pro, and other controllers with motors in the triggers.
+- Triggers: the rumble a game sends can also shake the triggers, always or only while you press them. Works on the DualSense, the Flydigi Vader 4 Pro and 5 Pro, and other controllers with motors in the triggers.
 - Typing a value no longer waits for the settings to be written, and a button pressed on the controller meanwhile no longer switches the page.
+- The Controller Lab is gone. Its tools now sit with the control they work with, marked Experimental, and the new Triggers and Touchpad sections hold theirs.
+- Triggers show live how far each one is pressed, and Motion shows live what the gyro adds to your aim and when it is paused.
+- Every setting marks its default and takes a value of your own, and each section can be put back to its defaults.
+- Undo for every change to a controller's settings, with Ctrl+Z, and after deleting a profile.
+- Next profile and Previous profile can be put on a button, to switch profiles in a game.
+- The tray menu lists each controller's profiles, and its tooltip says which one is in use.
+- The window can be used with the keyboard, and screen readers name its buttons, switches and tabs.
+- Copy, paste and select all work in text boxes on macOS.
+- The first start opens in Portuguese or Chinese when the system uses that language.
+- Network, install and update errors are shown in your language.
+- After a crash OpenController starts again on its own and shows your controllers. If it crashes three times in ten minutes it stays closed and says so in the window.
+- Report a problem includes the last lines of a new diagnostic log.
+- Flydigi Apex 3, 4 and 5: setting the force triggers no longer holds up the other controllers.
+- Linux: a controller can be shown to games as a DualShock 4, gyro included.
+- Linux: .deb, .rpm and AUR packages.
+- Linux: updates no longer ask for your password again unless a newly supported controller is connected.
 
 Settings carry over.
 

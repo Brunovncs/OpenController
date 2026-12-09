@@ -16,8 +16,10 @@ flight sticks, wheels, and chip makers' ids that unrelated devices share. The Lo
 Pro is the one flight stick in the table, read through a mapping of OpenController's own in
 `gamecontrollerdb.txt`.
 
-`LAYOUTS` in the same file draws a pad whose family does not say its shape: a generic pad with
-its sticks side by side like a PlayStation one, or a pad with no sticks at all.
+A row's `.layout(...)` draws a pad whose family does not say its shape: a generic pad with its
+sticks side by side like a PlayStation one, or a pad with no sticks at all. Everything else known
+about a controller (its drawing, aliases, hints, mapping fixes) is on the same row; this file only
+says where its ids come from.
 
 Many cheap pads copy someone else's ids: Xbox 360 clones are 045e:028e, PlayStation 4 clones
 054c:05c4 or 09cc (the Redragon Darkflame G820 among them), basic PC pads 0079:0006 or 0810:0001.

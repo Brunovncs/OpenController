@@ -64,12 +64,6 @@ impl Form {
     }
 }
 
-/// Receivers that present the controller behind them as a USB device of their own.
-const DONGLES: &[(u16, u16)] = &[
-    (0x054C, 0x0BA0), // Sony DualShock 4 USB wireless adaptor
-    (0x045E, 0x0719), // Microsoft Xbox 360 wireless receiver
-];
-
 /// Bluetooth HID devices carry the service class in their device path: HID over classic
 /// Bluetooth (0x1124) or over Bluetooth LE (HOGP, 0x1812).
 fn is_bluetooth_path(path: &str) -> bool {
@@ -78,7 +72,7 @@ fn is_bluetooth_path(path: &str) -> bool {
 }
 
 pub fn link(vendor: u16, product: u16, path: &str, sdl: SdlConnection) -> Link {
-    if DONGLES.contains(&(vendor, product)) {
+    if crate::models::is_receiver(vendor, product) {
         return Link::Dongle;
     }
     if is_bluetooth_path(path) {

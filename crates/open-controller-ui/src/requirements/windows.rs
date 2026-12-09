@@ -6,7 +6,7 @@ use crate::theme::icon as glyph;
 use crate::ui::{Install, MainView};
 use crate::widgets::{Kind, body, button, card, group, icon, labelled, title};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px};
-pub use open_controller_core::drivers::{Component, Outcome};
+pub use open_controller_core::drivers::{Component, InstallError as Error, Outcome};
 use open_controller_core::i18n::{Text, fill};
 use open_controller_core::platform::VirtualDriver;
 use open_controller_core::{Driver, Snapshot};
@@ -18,7 +18,7 @@ pub fn installed() -> Vec<(Component, Option<String>)> {
     drivers::installed_all()
 }
 
-pub fn install(c: Component, dir: &Path, silent: bool) -> Result<Outcome, String> {
+pub fn install(c: Component, dir: &Path, silent: bool) -> Result<Outcome, Error> {
     drivers::install(c, dir, silent)
 }
 
@@ -81,7 +81,7 @@ impl MainView {
             Some(Install::Done(Outcome::RestartNeeded)) => Some((text.restart_needed.to_string(), None)),
             _ if !self.ds3_unread || installed => None,
             Some(Install::Running) => Some((text.ds3_unread.to_string(), Some(body(text.installing, t.text2).into_any_element()))),
-            Some(Install::Failed(e)) => Some((fill(text.install_failed, e), Some(install(cx)))),
+            Some(Install::Failed(e)) => Some((fill(text.install_failed, e.message(text)), Some(install(cx)))),
             _ => Some((text.ds3_unread.to_string(), Some(install(cx)))),
         }
     }
@@ -107,7 +107,7 @@ impl MainView {
                 Some((text.restart_needed.to_string(), t.caution))
             }
             Some(Install::Done(Outcome::Cancelled)) => Some((text.install_cancelled.to_string(), t.text2)),
-            Some(Install::Failed(e)) => Some((fill(text.install_failed, e), t.critical)),
+            Some(Install::Failed(e)) => Some((fill(text.install_failed, e.message(text)), t.critical)),
             _ if outdated => {
                 let available = if c == Component::HidHide { text.hidhide_update_available } else { text.update_available };
                 Some((fill(available, pkg.version), t.text2))

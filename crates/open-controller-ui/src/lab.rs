@@ -1,97 +1,180 @@
-//! Controller Lab: explicit opt-ins and per-profile settings for desktop/motion/trigger tools.
-use crate::text_field::{TextField, TextFieldEvent};
-use crate::theme::Theme;
+//! The experimental tools, each a card in the section of the control it works with and marked as
+//! such there: trigger modes, effects and the game's rumble in Triggers, Flick Stick in Sticks,
+//! its gyro and the emulators' motion in Motion, the touchpad mouse in Touchpad, the button
+//! filter in Buttons and light effects in Light.
+use crate::numbers::{heading, setting};
+use crate::theme::{Theme, radius};
 use crate::ui::{MainView, Section};
-use crate::widgets::{self, Kind, button, caption, card, labelled, strong};
+use crate::widgets::{self, Kind, button, caption, card, chip, strong, with_tip};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, AppContext, Context, Div, Entity, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled,
-    Subscription, div, px,
+    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, div, px,
+    relative,
 };
 use open_controller_core::extras::Family;
 use open_controller_core::i18n::Text;
 use open_controller_core::ipc::ToTray;
 use open_controller_core::lab::{Config, EffectMode, LightMode, TouchMode, TriggerMode, TriggerRumbleMode};
 use open_controller_core::mapping::{axis, button as b};
-use open_controller_core::profile::Edit;
+use open_controller_core::number::{self, reset};
+use open_controller_core::profile::{Edit, StickAxis, Sticks};
 use open_controller_core::{PadKey, PadView, Role};
 
-pub struct Number {
-    key: (PadKey, usize),
-    range: (u16, u16),
-    last: u16,
-    field: Entity<TextField>,
-    _events: Subscription,
+/// One of the experimental tools.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tool {
+    TriggerModes,
+    TriggerEffects,
+    TriggerRumble,
+    FlickStick,
+    TouchpadMouse,
+    ButtonFilter,
+    Emulators,
+    LightEffects,
 }
 
-impl Number {
-    pub fn field(&self) -> &Entity<TextField> {
-        &self.field
+impl Tool {
+    /// The section of the control it works with.
+    pub fn section(self) -> Section {
+        match self {
+            Tool::TriggerModes | Tool::TriggerEffects | Tool::TriggerRumble => Section::Triggers,
+            Tool::FlickStick => Section::Sticks,
+            Tool::TouchpadMouse => Section::Touchpad,
+            Tool::ButtonFilter => Section::Buttons,
+            Tool::Emulators => Section::Motion,
+            Tool::LightEffects => Section::Light,
+        }
     }
 }
 
-fn field(label: &'static str, control: Div, t: &Theme) -> Div {
-    div().flex().flex_col().gap(px(6.)).child(strong(label, t.text)).child(control)
-}
-fn panel(t: &Theme) -> Div {
-    card(t).p(px(16.)).flex().flex_col().gap(px(14.))
-}
-/// A tool's name, with how it works behind an info mark.
-fn heading(label: &'static str, tip: &'static str, t: &Theme) -> Div {
-    labelled(strong(label, t.text), tip, t)
+/// Games read it directly, so nothing that changes its input reaches them.
+fn native(pad: &PadView) -> bool {
+    matches!(pad.role, Role::KeptNative | Role::Native { .. })
 }
 
-/// The Lab's tabs that work with this controller as it is set up: trigger effects need triggers
-/// that push back (a DualSense, a Flydigi Apex 3, 4 or 5) or that shake, mouse output Windows,
-/// the mapping tools a controller that is not kept native.
-pub fn tabs(pad: &PadView) -> Vec<u8> {
-    let native = matches!(pad.role, Role::KeptNative | Role::Native { .. });
+/// The tools that work with this controller as it is set up, where its settings are kept:
+/// trigger effects need triggers that push back (a DualSense, a Flydigi Apex 3, 4 or 5), the
+/// game's rumble triggers that shake, mouse output Windows, and what changes its input a
+/// controller that is not native.
+pub fn tools(pad: &PadView) -> Vec<Tool> {
+    if pad.store.is_none() {
+        return Vec::new();
+    }
+    let native = native(pad);
     let f = pad.features;
     [
-        (0, pushes_back(pad) || f.trigger_rumble),
-        (1, cfg!(windows) && f.touchpad),
-        (2, cfg!(windows) && !native),
-        (3, !native),
-        (4, !native),
-        (5, f.motion),
-        (6, f.light_bar),
+        (Tool::TriggerModes, !native),
+        (Tool::TriggerEffects, pushes_back(pad)),
+        (Tool::TriggerRumble, shakes(pad)),
+        (Tool::FlickStick, cfg!(windows) && !native),
+        (Tool::TouchpadMouse, cfg!(windows) && f.touchpad),
+        (Tool::ButtonFilter, !native),
+        (Tool::Emulators, f.motion),
+        (Tool::LightEffects, f.light_bar),
     ]
     .into_iter()
-    .filter_map(|(i, shown)| shown.then_some(i))
+    .filter_map(|(tool, shown)| shown.then_some(tool))
     .collect()
+}
+
+pub fn has(pad: &PadView, tool: Tool) -> bool {
+    tools(pad).contains(&tool)
+}
+
+/// Whether the Triggers section has something for this controller: a tool, or the triggers as a
+/// stick, which only a controller games see through a virtual one can have.
+pub fn has_triggers(pad: &PadView) -> bool {
+    tools(pad).iter().any(|t| t.section() == Section::Triggers) || (pad.store.is_some() && !native(pad))
 }
 
 fn is_dualsense(pad: &PadView) -> bool {
     matches!(pad.family, Family::DualSense | Family::DualSenseEdge)
 }
-/// Triggers the Lab's effects reach.
+/// Triggers the effects reach.
 fn pushes_back(pad: &PadView) -> bool {
     is_dualsense(pad) || pad.features.force_triggers
 }
 /// Triggers the game's rumble reaches: a DualSense's through a vibration effect, the others'
 /// through their own motors. Games don't reach a controller kept native this way.
 fn shakes(pad: &PadView) -> bool {
-    (is_dualsense(pad) || pad.features.trigger_rumble) && !matches!(pad.role, Role::KeptNative | Role::Native { .. })
+    (is_dualsense(pad) || pad.features.trigger_rumble) && !native(pad)
 }
+
+fn panel(t: &Theme) -> Div {
+    card(t).p(px(20.)).flex().flex_col().gap(px(20.)).max_w(px(760.))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn choices<T: Copy + PartialEq + 'static>(
     id: &'static str,
     labels: &[&'static str],
     values: &[T],
     picked: T,
+    default: T,
     key: PadKey,
     t: &Theme,
     set: impl Fn(&mut Config, T) + Copy + 'static,
     cx: &mut Context<MainView>,
 ) -> Div {
-    widgets::segmented(
+    widgets::segmented_marked(
         id,
         values.iter().zip(labels).map(|(&v, &label)| (v, SharedString::from(label))).collect(),
         picked,
+        Some(default),
         t,
         cx,
         move |this, value, cx| this.lab_edit(key, |cfg| set(cfg, value), cx),
     )
+}
+
+/// The edit that resets a tool's card, while its settings differ from the defaults.
+fn reset_edit(cfg: Config, reset: fn(Config) -> Config) -> Option<Edit> {
+    let r = reset(cfg);
+    (r != cfg).then(|| Edit::Lab(r.clean()))
+}
+
+/// The buttons a trigger's stages can press.
+const STAGE_BUTTONS: [(&str, u32); 8] = [
+    ("A / ×", b::SOUTH),
+    ("B / ○", b::EAST),
+    ("X / □", b::WEST),
+    ("Y / △", b::NORTH),
+    ("LB / L1", b::LEFT_SHOULDER),
+    ("RB / R1", b::RIGHT_SHOULDER),
+    ("LS / L3", b::LEFT_STICK),
+    ("RS / R3", b::RIGHT_STICK),
+];
+
+fn stage_name(button: u8) -> &'static str {
+    STAGE_BUTTONS.iter().find(|(_, v)| *v == u32::from(button)).map_or("?", |(name, _)| name)
+}
+
+/// A light that is on while a trigger's stage presses its button.
+fn lamp(label: impl Into<SharedString>, on: bool, t: &Theme) -> Div {
+    if on { chip(label, t.on_accent, t.accent) } else { chip(label, t.text2, t.control) }
+}
+
+/// How far a trigger is pressed, with where its light and full press fire and, while Hair
+/// Trigger holds it down, how far to let go before it fires again.
+fn trigger_bar(side: usize, travel: f32, marks: &[f32], gap: Option<(f32, f32)>, text: &'static Text, t: &Theme) -> impl IntoElement {
+    let mut bar = div()
+        .relative()
+        .w_full()
+        .h(px(10.))
+        .rounded(px(radius::CHIP))
+        .bg(t.control)
+        .overflow_hidden()
+        .child(div().absolute().left_0().top_0().h_full().w(relative(travel.clamp(0., 1.))).bg(t.accent));
+    if let Some((from, to)) = gap {
+        let from = from.clamp(0., 1.);
+        bar = bar.child(
+            div().absolute().top_0().h_full().left(relative(from)).w(relative((to.clamp(0., 1.) - from).max(0.))).bg(t.text.opacity(0.35)),
+        );
+    }
+    for &m in marks {
+        bar = bar.child(div().absolute().top_0().h_full().left(relative(m.clamp(0., 1.))).w(px(2.)).bg(t.text));
+    }
+    with_tip(div().id(("trigger-bar", side)).py(px(4.)).child(bar), text.tuning.trigger_bar_tip, t)
 }
 
 impl MainView {
@@ -102,463 +185,77 @@ impl MainView {
             self.edit_now(key, Edit::Lab(cfg.clean()), cx);
         }
     }
-    #[allow(clippy::too_many_arguments)]
-    fn lab_number(
-        &mut self,
+
+    /// A tool's card heading, marked Experimental, with its Reset link.
+    fn tool_heading(
+        &self,
         id: &'static str,
-        label: &'static str,
-        value: u16,
-        range: (u16, u16),
-        step: u16,
+        title: &'static str,
+        tip: &'static str,
+        reset: Option<Edit>,
         pad: &PadView,
-        set: impl Fn(&mut Config, u16) + Copy + 'static,
         cx: &mut Context<Self>,
     ) -> Div {
-        let t = self.theme;
-        let key = pad.key;
-        let profile = pad.profiles.active;
-        let tab = self.page.lab_tab;
-        let range = (range.0.min(range.1), range.1);
-        if self.page.lab_numbers.get(id).is_none_or(|n| n.key != (key, profile) || n.range != range) {
-            let field = cx.new(|cx| TextField::new(cx, false, 5).placeholder(format!("{}–{}", range.0, range.1)));
-            let events = cx.subscribe(&field, move |this, entity, event, cx| {
-                if this.page.section != Section::Lab
-                    || this.page.lab_tab != tab
-                    || !this.on_page(key)
-                    || !this.pad(key, cx).is_some_and(|p| p.profiles.active == profile)
-                {
-                    return;
-                }
-                if matches!(event, TextFieldEvent::Submit) {
-                    let fallback = this.page.lab_numbers.get(id).map_or(value, |n| n.last);
-                    let accepted = entity.read(cx).text().trim().parse::<u16>().unwrap_or(fallback).clamp(range.0, range.1);
-                    this.lab_edit(key, |cfg| set(cfg, accepted), cx);
-                    entity.update(cx, |field, cx| field.set_text(&accepted.to_string(), cx));
-                    return;
-                }
-                if let Ok(value) = entity.read(cx).text().trim().parse::<u16>()
-                    && (range.0..=range.1).contains(&value)
-                {
-                    this.lab_edit(key, |cfg| set(cfg, value), cx);
-                }
-            });
-            field.update(cx, |field, cx| field.set_text(&value.to_string(), cx));
-            self.page.lab_numbers.insert(id, Number { key: (key, profile), range, last: value, field, _events: events });
-        }
-        let number = self.page.lab_numbers.get_mut(id).unwrap();
-        if number.last != value {
-            number.last = value;
-            number.field.update(cx, |field, cx| field.set_text(&value.to_string(), cx));
-        }
-        let field = number.field.clone();
-        div().flex().flex_col().gap(px(6.)).child(caption(label, t.text2)).child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(button((id, 0usize), "−", Kind::Standard, &t).on_click(
-                    cx.listener(move |this, _, _, cx| this.lab_edit(key, |cfg| set(cfg, value.saturating_sub(step).max(range.0)), cx)),
-                ))
-                .child(div().w(px(96.)).child(field))
-                .child(button((id, 1usize), "+", Kind::Standard, &t).on_click(
-                    cx.listener(move |this, _, _, cx| this.lab_edit(key, |cfg| set(cfg, value.saturating_add(step).min(range.1)), cx)),
-                )),
-        )
+        let text = self.model.read(cx).text();
+        let link = self.reset_link(id, pad.key, reset, cx);
+        heading(title, tip, Some(id), link, text, &self.theme)
     }
 
-    pub fn lab_section(&mut self, pad: &PadView, text: &'static Text, cx: &mut Context<Self>) -> AnyElement {
+    /// The Triggers section: their modes and how far each is pressed, the triggers as a stick, and
+    /// the effects and the game's rumble on triggers that have them.
+    pub fn triggers_section(&mut self, pad: &PadView, text: &'static Text, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
-        let l = text.lab;
         let key = pad.key;
-        let cfg = pad.profiles.active().lab;
-        let shown = tabs(pad);
-        if !shown.contains(&self.page.lab_tab)
-            && let Some(&first) = shown.first()
-        {
-            self.page.lab_tab = first;
-        }
-        let tabs = widgets::segmented(
-            "lab-tabs",
-            shown.iter().map(|&i| (i, l.tabs[usize::from(i)].into())).collect(),
-            self.page.lab_tab,
-            &t,
-            cx,
-            |this, tab, cx| {
-                this.page.lab_tab = tab;
-                cx.notify();
-            },
-        );
-        let content = match self.page.lab_tab {
-            0 => self.lab_effects(pad, text, cx),
-            1 => {
-                let mode = choices(
-                    "lab-touch-mode",
-                    &l.touch_modes,
-                    &[TouchMode::Off, TouchMode::Mouse, TouchMode::Trackball],
-                    cfg.touch.mode,
-                    key,
-                    &t,
-                    |c, mode| c.touch.mode = mode,
-                    cx,
-                );
-                let sens = self.lab_number(
-                    "lab-touch-sens",
-                    l.sensitivity,
-                    cfg.touch.sensitivity,
-                    (10, 400),
-                    10,
-                    pad,
-                    |c, v| c.touch.sensitivity = v,
-                    cx,
-                );
-                let friction = self.lab_number(
-                    "lab-touch-friction",
-                    l.friction,
-                    cfg.touch.friction_ms,
-                    (40, 1000),
-                    20,
-                    pad,
-                    |c, v| c.touch.friction_ms = v,
-                    cx,
-                );
-                panel(&t)
-                    .child(heading(l.tabs[1], l.touch_note, &t))
-                    .child(mode)
-                    .child(sens)
-                    .when(cfg.touch.mode == TouchMode::Trackball, |d| d.child(friction))
-                    .child(self.toggle(
-                        "lab-touch-tap",
-                        (l.tap, ""),
-                        cfg.touch.tap,
-                        Edit::Lab(Config { touch: open_controller_core::lab::TouchMouse { tap: !cfg.touch.tap, ..cfg.touch }, ..cfg }),
-                        key,
-                        cx,
-                    ))
-                    .child(self.toggle(
-                        "lab-touch-scroll",
-                        (l.scroll, ""),
-                        cfg.touch.scroll,
-                        Edit::Lab(Config {
-                            touch: open_controller_core::lab::TouchMouse { scroll: !cfg.touch.scroll, ..cfg.touch },
-                            ..cfg
-                        }),
-                        key,
-                        cx,
-                    ))
-                    .into_any_element()
-            }
-            2 => {
-                let counts = self.lab_number(
-                    "lab-flick-counts",
-                    l.counts,
-                    cfg.flick.counts_per_turn,
-                    (100, 60000),
-                    100,
-                    pad,
-                    |c, v| c.flick.counts_per_turn = v,
-                    cx,
-                );
-                let duration = self.lab_number(
-                    "lab-flick-duration",
-                    l.duration,
-                    cfg.flick.duration_ms,
-                    (20, 300),
-                    10,
-                    pad,
-                    |c, v| c.flick.duration_ms = v,
-                    cx,
-                );
-                let threshold = self.lab_number(
-                    "lab-flick-threshold",
-                    l.threshold,
-                    u16::from(cfg.flick.threshold),
-                    (50, 99),
-                    5,
-                    pad,
-                    |c, v| c.flick.threshold = v as u8,
-                    cx,
-                );
-                let sens = self.lab_number(
-                    "lab-flick-gyro-sens",
-                    l.gyro_sens,
-                    cfg.flick.gyro_sensitivity,
-                    (1, 100),
-                    1,
-                    pad,
-                    |c, v| c.flick.gyro_sensitivity = v,
-                    cx,
-                );
-                panel(&t)
-                    .child(heading(l.tabs[2], l.flick_note, &t))
-                    .child(self.toggle(
-                        "lab-flick-on",
-                        (l.flick_on, ""),
-                        cfg.flick.enabled,
-                        Edit::Lab(Config { flick: open_controller_core::lab::Flick { enabled: !cfg.flick.enabled, ..cfg.flick }, ..cfg }),
-                        key,
-                        cx,
-                    ))
-                    .child(counts)
-                    .child(duration)
-                    .child(threshold)
-                    .when(pad.features.motion, |d| {
-                        d.child(self.toggle(
-                            "lab-flick-gyro",
-                            (l.gyro, ""),
-                            cfg.flick.gyro_mouse,
-                            Edit::Lab(Config {
-                                flick: open_controller_core::lab::Flick { gyro_mouse: !cfg.flick.gyro_mouse, ..cfg.flick },
-                                ..cfg
-                            }),
-                            key,
-                            cx,
-                        ))
-                        .child(sens)
-                    })
-                    .into_any_element()
-            }
-            3 => {
-                let mut rows = div().flex().flex_wrap().gap(px(12.));
-                for side in 0..2 {
-                    rows = rows.child(self.lab_trigger_input(pad, side, text, cx));
-                }
-                div().flex().flex_col().gap(px(12.)).child(heading(l.tabs[3], l.input_note, &t)).child(rows).into_any_element()
-            }
-            4 => {
-                let number = self.lab_number("lab-debounce", l.debounce, cfg.debounce_ms, (0, 100), 5, pad, |c, v| c.debounce_ms = v, cx);
-                panel(&t).child(heading(l.tabs[4], l.debounce_note, &t)).child(number).into_any_element()
-            }
-            5 => {
-                let status = &pad.lab_status.dsu;
-                panel(&t)
-                    .child(self.toggle("lab-dsu", (l.dsu_on, l.dsu_note), cfg.dsu, Edit::Lab(Config { dsu: !cfg.dsu, ..cfg }), key, cx))
-                    .when(cfg.dsu, |d| {
-                        d.child(strong(
-                            format!("127.0.0.1:{} · {}: {}", status.port.max(26760), l.clients, status.clients),
-                            if status.running { t.accent } else { t.text2 },
-                        ))
-                        .when(pad.gyro.is_none(), |d| d.child(caption(l.waiting, t.text2)))
-                        .when_some(status.error.clone(), |d, error| d.child(caption(error, t.caution)))
-                    })
-                    .into_any_element()
-            }
-            _ => {
-                let mode = choices(
-                    "lab-light-mode",
-                    &l.light_modes,
-                    &[LightMode::Off, LightMode::Rainbow, LightMode::Breathe, LightMode::Rumble],
-                    cfg.dynamic.mode,
-                    key,
-                    &t,
-                    |c, v| c.dynamic.mode = v,
-                    cx,
-                );
-                let period = self.lab_number(
-                    "lab-light-period",
-                    l.period,
-                    cfg.dynamic.period_ms,
-                    (500, 30000),
-                    500,
-                    pad,
-                    |c, v| c.dynamic.period_ms = v,
-                    cx,
-                );
-                let idle = self.lab_number(
-                    "lab-light-idle",
-                    l.idle,
-                    cfg.dynamic.idle_seconds,
-                    (0, 600),
-                    10,
-                    pad,
-                    |c, v| c.dynamic.idle_seconds = v,
-                    cx,
-                );
-                panel(&t)
-                    .child(heading(l.tabs[6], l.light_note, &t))
-                    .child(mode)
-                    .when(matches!(cfg.dynamic.mode, LightMode::Rainbow | LightMode::Breathe), |d| d.child(period))
-                    .child(idle)
-                    .into_any_element()
-            }
-        };
-        let content = crate::motion::enter(div().child(content), ("lab-tab", usize::from(self.page.lab_tab)));
-        div().flex().flex_col().gap(px(16.)).child(tabs).child(content).into_any_element()
-    }
-
-    fn lab_effects(&mut self, pad: &PadView, text: &'static Text, cx: &mut Context<Self>) -> AnyElement {
-        let t = self.theme;
-        let l = text.lab;
-        let cfg = pad.profiles.active().lab;
-        let key = pad.key;
-        let mut cards = div().flex().flex_wrap().gap(px(12.));
-        const IDS: [[&str; 5]; 2] = [
-            ["lab-l-effect", "lab-l-start", "lab-l-end", "lab-l-force", "lab-l-freq"],
-            ["lab-r-effect", "lab-r-start", "lab-r-end", "lab-r-force", "lab-r-freq"],
-        ];
-        for (side, ids) in IDS.iter().enumerate() {
-            let e = cfg.adaptive[side];
-            let modes = choices(
-                ids[0],
-                &l.effects,
-                &[EffectMode::Off, EffectMode::Resistance, EffectMode::Vibration, EffectMode::Click],
-                e.mode,
-                key,
+        let tools = tools(pad);
+        let s = pad.profiles.active().sticks;
+        let as_stick = (pad.store.is_some() && !native(pad)).then(|| {
+            let choice = widgets::segmented_marked(
+                "triggers-stick",
+                crate::tuning::axis_choices(text),
+                s.triggers,
+                Some(StickAxis::Off),
                 &t,
-                move |c, mode| c.adaptive[side].mode = mode,
                 cx,
+                move |this, v, cx| this.edit_now(key, Edit::Sticks(Sticks { triggers: v, ..s }), cx),
             );
-            let start = self.lab_number(
-                ids[1],
-                l.start,
-                u16::from(e.start),
-                (if e.mode == EffectMode::Click { 2 } else { 0 }, if e.mode == EffectMode::Click { 7 } else { 9 }),
-                1,
-                pad,
-                move |c, v| c.adaptive[side].start = v as u8,
-                cx,
-            );
-            let end = self.lab_number(
-                ids[2],
-                l.end,
-                u16::from(e.end),
-                (u16::from(e.start) + 1, 8),
-                1,
-                pad,
-                move |c, v| c.adaptive[side].end = v as u8,
-                cx,
-            );
-            let force = self.lab_number(
-                ids[3],
-                l.strength,
-                u16::from(e.strength),
-                (0, 8),
-                1,
-                pad,
-                move |c, v| c.adaptive[side].strength = v as u8,
-                cx,
-            );
-            let frequency = self.lab_number(
-                ids[4],
-                l.frequency,
-                u16::from(e.frequency),
-                (1, 100),
-                1,
-                pad,
-                move |c, v| c.adaptive[side].frequency = v as u8,
-                cx,
-            );
-            cards = cards.child(
-                panel(&t).flex_1().min_w(px(270.)).child(strong(if side == 0 { l.left } else { l.right }, t.text)).child(modes).when(
-                    e.mode != EffectMode::Off,
-                    |d| {
-                        d.child(start)
-                            .when(e.mode == EffectMode::Click, |d| d.child(end))
-                            .child(force)
-                            .when(e.mode == EffectMode::Vibration, |d| d.child(frequency))
-                    },
-                ),
-            );
-        }
-        let rumble = cfg.trigger_rumble;
-        let rumble_card = shakes(pad).then(|| {
-            let modes = choices(
-                "lab-rumble-mode",
-                &l.rumble_modes,
-                &[TriggerRumbleMode::Off, TriggerRumbleMode::Always, TriggerRumbleMode::WhilePressed],
-                rumble.mode,
-                key,
-                &t,
-                |c, mode| c.trigger_rumble.mode = mode,
-                cx,
-            );
-            let strength = self.lab_number(
-                "lab-rumble-strength",
-                l.rumble_strength,
-                u16::from(rumble.strength),
-                (10, 100),
-                10,
-                pad,
-                |c, v| c.trigger_rumble.strength = v as u8,
-                cx,
-            );
-            panel(&t)
-                .child(heading(l.rumble, l.rumble_tip, &t))
-                .child(modes)
-                .when(rumble.mode != TriggerRumbleMode::Off, |d| d.child(strength))
+            card(&t).p(px(20.)).max_w(px(760.)).child(setting(text.triggers_stick, "", text.triggers_stick_desc, true, &t).child(choice))
         });
-        if !pushes_back(pad) {
-            return div().flex().flex_col().gap(px(12.)).children(rumble_card).into_any_element();
-        }
         div()
             .flex()
             .flex_col()
-            .gap(px(12.))
-            .children(rumble_card)
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(8.))
-                    .child(
-                        button("lab-try", l.test, Kind::Primary, &t)
-                            .on_click(cx.listener(move |this, _, _, cx| this.send(ToTray::TriggerPreview(key, Some(cfg.adaptive)), cx))),
-                    )
-                    // Only while effects are on, from the test or the profile.
-                    .when(pad.lab_status.testing || cfg.adaptive_enabled, |d| {
-                        d.child(button("lab-stop", l.stop, Kind::Standard, &t).on_click(cx.listener(move |this, _, _, cx| {
-                            this.lab_edit(key, |c| c.adaptive_enabled = false, cx);
-                            this.send(ToTray::TriggerPreview(key, None), cx);
-                        })))
-                    }),
-            )
-            .when(pad.lab_status.testing, |d| d.child(caption(l.testing, t.accent)))
-            .when_some(pad.lab_status.trigger_error.clone(), |d, error| d.child(caption(error, t.caution)))
-            .child(self.toggle(
-                "lab-effect-persist",
-                (l.persist, l.persist_hint),
-                cfg.adaptive_enabled,
-                Edit::Lab(Config { adaptive_enabled: !cfg.adaptive_enabled, ..cfg }),
-                key,
-                cx,
-            ))
-            .child(cards)
+            .gap(px(20.))
+            .when(tools.contains(&Tool::TriggerModes), |d| d.child(self.trigger_modes_card(pad, text, cx)))
+            .children(as_stick)
+            .when(tools.contains(&Tool::TriggerEffects), |d| d.child(self.trigger_effects_card(pad, text, cx)))
+            .when(tools.contains(&Tool::TriggerRumble), |d| d.child(self.trigger_rumble_card(pad, text, cx)))
             .into_any_element()
     }
 
-    fn lab_trigger_input(&mut self, pad: &PadView, side: usize, text: &'static Text, cx: &mut Context<Self>) -> Div {
+    fn trigger_modes_card(&self, pad: &PadView, text: &'static Text, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
+        let l = text.lab;
+        let cfg = pad.profiles.active().lab;
+        let mut sides = div().flex().flex_wrap().gap(px(28.));
+        for side in 0..2 {
+            sides = sides.child(self.trigger_input(pad, side, text, cx));
+        }
+        panel(&t)
+            .child(self.tool_heading("trigger-modes", l.trigger_modes, l.input_note, reset_edit(cfg, reset::trigger_modes), pad, cx))
+            .child(sides)
+    }
+
+    fn trigger_input(&self, pad: &PadView, side: usize, text: &'static Text, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
         let l = text.lab;
         let cfg = pad.profiles.active().lab;
         let trig = cfg.triggers[side];
         let key = pad.key;
-        const IDS: [[&str; 8]; 2] = [
-            [
-                "lab-l-input",
-                "lab-l-soft",
-                "lab-l-full",
-                "lab-l-hyst",
-                "lab-l-delay",
-                "lab-l-soft-action",
-                "lab-l-full-action",
-                "lab-l-exclusive",
-            ],
-            [
-                "lab-r-input",
-                "lab-r-soft",
-                "lab-r-full",
-                "lab-r-hyst",
-                "lab-r-delay",
-                "lab-r-soft-action",
-                "lab-r-full-action",
-                "lab-r-exclusive",
-            ],
-        ];
-        let ids = IDS[side];
         let mode = choices(
-            ids[0],
+            "trigger-mode",
             &l.input_modes,
             &[TriggerMode::Normal, TriggerMode::Hair, TriggerMode::TwoStage, TriggerMode::HipFire],
             trig.mode,
+            TriggerMode::Normal,
             key,
             &t,
             move |c, mode| {
@@ -573,63 +270,358 @@ impl MainView {
             },
             cx,
         );
-        let soft = self.lab_number(ids[1], l.soft, u16::from(trig.soft), (1, 90), 5, pad, move |c, v| c.triggers[side].soft = v as u8, cx);
-        let full = self.lab_number(
-            ids[2],
-            l.full,
-            u16::from(trig.full),
-            (u16::from(trig.soft) + 1, 100),
-            5,
-            pad,
-            move |c, v| c.triggers[side].full = v as u8,
+        let labels: Vec<&'static str> = STAGE_BUTTONS.iter().map(|(name, _)| *name).collect();
+        let values: Vec<u8> = STAGE_BUTTONS.iter().map(|(_, v)| *v as u8).collect();
+        let defaults = open_controller_core::lab::TriggerInput::default();
+        let soft_action = choices(
+            "soft-action",
+            &labels,
+            &values,
+            trig.soft_button,
+            defaults.soft_button,
+            key,
+            &t,
+            move |c, v| c.triggers[side].soft_button = v,
             cx,
         );
-        let hyst = self.lab_number(
-            ids[3],
-            l.hysteresis,
-            u16::from(trig.hysteresis),
-            (1, 20),
-            1,
-            pad,
-            move |c, v| c.triggers[side].hysteresis = v as u8,
+        let full_action = choices(
+            "full-action",
+            &labels,
+            &values,
+            trig.full_button,
+            defaults.full_button,
+            key,
+            &t,
+            move |c, v| c.triggers[side].full_button = v,
             cx,
         );
-        let delay = self.lab_number(ids[4], l.delay, trig.delay_ms, (10, 1000), 10, pad, move |c, v| c.triggers[side].delay_ms = v, cx);
-        let labels = ["A / ×", "B / ○", "X / □", "Y / △", "LB / L1", "RB / R1", "LS / L3", "RS / R3"];
-        let values = [
-            b::SOUTH as u8,
-            b::EAST as u8,
-            b::WEST as u8,
-            b::NORTH as u8,
-            b::LEFT_SHOULDER as u8,
-            b::RIGHT_SHOULDER as u8,
-            b::LEFT_STICK as u8,
-            b::RIGHT_STICK as u8,
-        ];
-        let soft_action = choices(ids[5], &labels, &values, trig.soft_button, key, &t, move |c, v| c.triggers[side].soft_button = v, cx);
-        let full_action = choices(ids[6], &labels, &values, trig.full_button, key, &t, move |c, v| c.triggers[side].full_button = v, cx);
         let mut replacement = cfg;
         replacement.triggers[side].exclusive = !trig.exclusive;
+
+        // What the trigger does now, and what the mode makes of it.
         let a = if side == 0 { axis::LEFT_TRIGGER } else { axis::RIGHT_TRIGGER };
-        let raw = u32::from(pad.input.axes[a].max(0) as u16) * 100 / 32767;
-        let out = u32::from(pad.lab_status.output.axes[a].max(0) as u16) * 100 / 32767;
-        panel(&t)
+        let travel = f32::from(pad.input.axes[a].max(0)) / 32767.;
+        let out = pad.lab_status.output;
+        let soft = f32::from(trig.soft) / 100.;
+        let full = f32::from(trig.full) / 100.;
+        let (marks, gap, lamps): (Vec<f32>, _, Vec<Div>) = match trig.mode {
+            TriggerMode::Normal => (Vec::new(), None, Vec::new()),
+            TriggerMode::Hair => {
+                let on = out.axes[a] > 0;
+                let gap = on.then(|| (travel - f32::from(trig.hysteresis) / 100., travel));
+                (vec![soft], gap, vec![lamp(l.input_modes[1], on, &t)])
+            }
+            TriggerMode::TwoStage | TriggerMode::HipFire => (
+                vec![soft, full],
+                None,
+                vec![
+                    lamp(stage_name(trig.soft_button), out.pressed(u32::from(trig.soft_button)), &t),
+                    lamp(stage_name(trig.full_button), out.pressed(u32::from(trig.full_button)), &t),
+                ],
+            ),
+        };
+        let staged = matches!(trig.mode, TriggerMode::TwoStage | TriggerMode::HipFire);
+        div()
+            .id(("trigger-side", side))
+            .flex()
+            .flex_col()
             .flex_1()
             .min_w(px(270.))
-            .child(strong(if side == 0 { l.left } else { l.right }, t.text))
-            .child(caption(format!("{}: {raw}%  →  {}: {out}%", l.raw, l.output), t.accent))
+            .gap(px(16.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(strong(if side == 0 { l.left } else { l.right }, t.text))
+                            .children(lamps),
+                    )
+                    .child(trigger_bar(side, travel, &marks, gap, text, &t)),
+            )
             .child(mode)
-            .when(trig.mode != TriggerMode::Normal, |d| {
-                d.child(soft)
-                    .when(trig.mode == TriggerMode::Hair, |d| d.child(hyst))
-                    .when(matches!(trig.mode, TriggerMode::TwoStage | TriggerMode::HipFire), |d| {
-                        d.child(full)
-                            .child(field(l.soft_action, soft_action, &t))
-                            .child(field(l.full_action, full_action, &t))
-                            .child(self.toggle(ids[7], (l.exclusive, ""), trig.exclusive, Edit::Lab(replacement), key, cx))
-                    })
-                    .when(trig.mode == TriggerMode::HipFire, |d| d.child(delay))
+            .when(trig.mode != TriggerMode::Normal, |d| d.child(self.number(pad, &number::TRIGGER_SOFT, side, text, cx)))
+            .when(trig.mode == TriggerMode::Hair, |d| d.child(self.number(pad, &number::TRIGGER_GAP, side, text, cx)))
+            .when(staged, |d| {
+                d.child(self.number(pad, &number::TRIGGER_FULL, side, text, cx))
+                    .child(setting(l.soft_action, "", l.soft_action_tip, false, &t).child(soft_action))
+                    .child(setting(l.full_action, "", l.full_action_tip, false, &t).child(full_action))
+                    .child(self.toggle(
+                        "trigger-exclusive",
+                        (l.exclusive, l.exclusive_tip),
+                        trig.exclusive,
+                        Edit::Lab(replacement),
+                        key,
+                        cx,
+                    ))
             })
+            .when(trig.mode == TriggerMode::HipFire, |d| d.child(self.number(pad, &number::TRIGGER_WAIT, side, text, cx)))
+    }
+
+    fn trigger_effects_card(&self, pad: &PadView, text: &'static Text, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
+        let l = text.lab;
+        let cfg = pad.profiles.active().lab;
+        let key = pad.key;
+        let mut sides = div().flex().flex_wrap().gap(px(28.));
+        for side in 0..2 {
+            let e = cfg.adaptive[side];
+            let modes = choices(
+                "effect-mode",
+                &l.effects,
+                &[EffectMode::Off, EffectMode::Resistance, EffectMode::Vibration, EffectMode::Click],
+                e.mode,
+                EffectMode::Off,
+                key,
+                &t,
+                move |c, mode| c.adaptive[side].mode = mode,
+                cx,
+            );
+            sides = sides.child(
+                div()
+                    .id(("effect-side", side))
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w(px(270.))
+                    .gap(px(16.))
+                    .child(strong(if side == 0 { l.left } else { l.right }, t.text))
+                    .child(modes)
+                    .when(e.mode != EffectMode::Off, |d| {
+                        d.child(self.number(pad, &number::EFFECT_START, side, text, cx))
+                            .when(e.mode == EffectMode::Click, |d| d.child(self.number(pad, &number::EFFECT_END, side, text, cx)))
+                            .child(self.number(pad, &number::EFFECT_STRENGTH, side, text, cx))
+                            .when(e.mode == EffectMode::Vibration, |d| d.child(self.number(pad, &number::EFFECT_FREQUENCY, side, text, cx)))
+                    }),
+            );
+        }
+        panel(&t)
+            .child(self.tool_heading(
+                "trigger-effects",
+                l.trigger_effects,
+                l.effects_note,
+                reset_edit(cfg, reset::trigger_effects),
+                pad,
+                cx,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        button("lab-try", l.test, Kind::Primary, &t)
+                            .on_click(cx.listener(move |this, _, _, cx| this.send(ToTray::TriggerPreview(key, Some(cfg.adaptive)), cx))),
+                    )
+                    // Only while effects are on, from the test or the profile.
+                    .when(pad.lab_status.testing || cfg.adaptive_enabled, |d| {
+                        d.child(button("lab-stop", l.stop, Kind::Standard, &t).on_click(cx.listener(move |this, _, _, cx| {
+                            this.lab_edit(key, |c| c.adaptive_enabled = false, cx);
+                            this.send(ToTray::TriggerPreview(key, None), cx);
+                        })))
+                    })
+                    .when(pad.lab_status.testing, |d| d.child(caption(l.testing, t.accent))),
+            )
+            .when_some(pad.lab_status.trigger_error.clone(), |d, error| d.child(caption(error, t.caution)))
+            .child(self.toggle(
+                "lab-effect-persist",
+                (l.persist, l.persist_hint),
+                cfg.adaptive_enabled,
+                Edit::Lab(Config { adaptive_enabled: !cfg.adaptive_enabled, ..cfg }),
+                key,
+                cx,
+            ))
+            .child(sides)
+    }
+
+    fn trigger_rumble_card(&self, pad: &PadView, text: &'static Text, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
+        let l = text.lab;
+        let cfg = pad.profiles.active().lab;
+        let rumble = cfg.trigger_rumble;
+        let modes = choices(
+            "lab-rumble-mode",
+            &l.rumble_modes,
+            &[TriggerRumbleMode::Off, TriggerRumbleMode::Always, TriggerRumbleMode::WhilePressed],
+            rumble.mode,
+            TriggerRumbleMode::Off,
+            pad.key,
+            &t,
+            |c, mode| c.trigger_rumble.mode = mode,
+            cx,
+        );
+        panel(&t)
+            .child(self.tool_heading("trigger-rumble", l.rumble, l.rumble_tip, reset_edit(cfg, reset::trigger_rumble), pad, cx))
+            .child(modes)
+            .when(rumble.mode != TriggerRumbleMode::Off, |d| d.child(self.number(pad, &number::RUMBLE_STRENGTH, 0, text, cx)))
+    }
+
+    /// Flick Stick, the right stick's other mode, for the Sticks section.
+    pub fn flick_card(&self, pad: &PadView, text: &'static Text, cx: &mut Context<Self>) -> Option<Div> {
+        if !has(pad, Tool::FlickStick) {
+            return None;
+        }
+        let t = self.theme;
+        let l = text.lab;
+        let cfg = pad.profiles.active().lab;
+        let on = cfg.flick.enabled;
+        let mode = choices(
+            "right-stick-mode",
+            &[text.tuning.right_stick_normal, l.flick_stick],
+            &[false, true],
+            on,
+            false,
+            pad.key,
+            &t,
+            |c, v| c.flick.enabled = v,
+            cx,
+        );
+        Some(
+            panel(&t)
+                .child(self.tool_heading("flick", l.flick_stick, "", reset_edit(cfg, reset::flick), pad, cx))
+                .child(setting(text.stick_right, "", l.flick_note, true, &t).child(mode))
+                .when(on, |d| {
+                    d.child(self.number(pad, &number::FLICK_COUNTS, 0, text, cx))
+                        .child(self.number(pad, &number::FLICK_DURATION, 0, text, cx))
+                        .child(self.number(pad, &number::FLICK_THRESHOLD, 0, text, cx))
+                        .when(pad.features.motion, |d| d.child(caption(text.tuning.flick_gyro_elsewhere, t.text2)))
+                }),
+        )
+    }
+
+    /// The gyro moving the mouse while Flick Stick turns, for the Motion section.
+    pub fn flick_gyro_card(&self, pad: &PadView, text: &'static Text, cx: &mut Context<Self>) -> Option<Div> {
+        let cfg = pad.profiles.active().lab;
+        if !(has(pad, Tool::FlickStick) && cfg.flick.enabled && pad.features.motion) {
+            return None;
+        }
+        let l = text.lab;
+        let flick = cfg.flick;
+        let edit = Edit::Lab(Config { flick: open_controller_core::lab::Flick { gyro_mouse: !flick.gyro_mouse, ..flick }, ..cfg });
+        Some(
+            panel(&self.theme)
+                .child(self.tool_heading("flick-gyro", text.tuning.flick_gyro_title, "", reset_edit(cfg, reset::flick_gyro), pad, cx))
+                .child(self.toggle("lab-flick-gyro", (l.gyro, l.gyro_tip), flick.gyro_mouse, edit, pad.key, cx))
+                .when(flick.gyro_mouse, |d| d.child(self.number(pad, &number::FLICK_GYRO, 0, text, cx))),
+        )
+    }
+
+    /// Sharing the motion with emulators, for the Motion section.
+    pub fn emulators_card(&self, pad: &PadView, text: &'static Text, cx: &mut Context<Self>) -> Option<Div> {
+        if !has(pad, Tool::Emulators) {
+            return None;
+        }
+        let t = self.theme;
+        let l = text.lab;
+        let cfg = pad.profiles.active().lab;
+        let status = &pad.lab_status.dsu;
+        Some(
+            panel(&t)
+                .child(self.tool_heading("emulators", l.emulators, "", None, pad, cx))
+                .child(self.toggle("lab-dsu", (l.dsu_on, l.dsu_note), cfg.dsu, Edit::Lab(Config { dsu: !cfg.dsu, ..cfg }), pad.key, cx))
+                .when(cfg.dsu, |d| {
+                    d.child(strong(
+                        format!("127.0.0.1:{} · {}: {}", status.port.max(26760), l.clients, status.clients),
+                        if status.running { t.accent } else { t.text2 },
+                    ))
+                    .when(pad.gyro.is_none(), |d| d.child(caption(l.waiting, t.text2)))
+                    .when_some(status.error.clone(), |d, error| d.child(caption(error, t.caution)))
+                }),
+        )
+    }
+
+    /// The Touchpad section: the touchpad as a mouse.
+    pub fn touchpad_section(&self, pad: &PadView, text: &'static Text, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.theme;
+        let l = text.lab;
+        let key = pad.key;
+        let cfg = pad.profiles.active().lab;
+        let touch = cfg.touch;
+        let mode = choices(
+            "lab-touch-mode",
+            &l.touch_modes,
+            &[TouchMode::Off, TouchMode::Mouse, TouchMode::Trackball],
+            touch.mode,
+            TouchMode::Off,
+            key,
+            &t,
+            |c, mode| c.touch.mode = mode,
+            cx,
+        );
+        let with = |touch| Edit::Lab(Config { touch, ..cfg });
+        panel(&t)
+            .child(self.tool_heading("touchpad-mouse", l.touchpad_mouse, l.touch_note, reset_edit(cfg, reset::touch), pad, cx))
+            .child(mode)
+            .when(touch.mode != TouchMode::Off, |d| {
+                d.child(self.number(pad, &number::TOUCH_SENSITIVITY, 0, text, cx))
+                    .when(touch.mode == TouchMode::Trackball, |d| d.child(self.number(pad, &number::TOUCH_GLIDE, 0, text, cx)))
+                    .child(self.toggle(
+                        "lab-touch-tap",
+                        (l.tap, l.tap_tip),
+                        touch.tap,
+                        with(open_controller_core::lab::TouchMouse { tap: !touch.tap, ..touch }),
+                        key,
+                        cx,
+                    ))
+                    .child(self.toggle(
+                        "lab-touch-scroll",
+                        (l.scroll, l.scroll_tip),
+                        touch.scroll,
+                        with(open_controller_core::lab::TouchMouse { scroll: !touch.scroll, ..touch }),
+                        key,
+                        cx,
+                    ))
+            })
+            .into_any_element()
+    }
+
+    /// The button filter, for the Buttons section.
+    pub fn button_filter_card(&self, pad: &PadView, text: &'static Text, cx: &mut Context<Self>) -> Option<Div> {
+        if !has(pad, Tool::ButtonFilter) {
+            return None;
+        }
+        let cfg = pad.profiles.active().lab;
+        Some(
+            panel(&self.theme)
+                .mt(px(20.))
+                .child(self.tool_heading("button-filter", text.lab.button_filter, "", reset_edit(cfg, reset::button_filter), pad, cx))
+                .child(self.number(pad, &number::DEBOUNCE, 0, text, cx)),
+        )
+    }
+
+    /// Light effects, for the Light section.
+    pub fn light_effects_card(&self, pad: &PadView, text: &'static Text, cx: &mut Context<Self>) -> Option<Div> {
+        if !has(pad, Tool::LightEffects) {
+            return None;
+        }
+        let t = self.theme;
+        let l = text.lab;
+        let cfg = pad.profiles.active().lab;
+        let mode = choices(
+            "lab-light-mode",
+            &l.light_modes,
+            &[LightMode::Off, LightMode::Rainbow, LightMode::Breathe, LightMode::Rumble],
+            cfg.dynamic.mode,
+            LightMode::Off,
+            pad.key,
+            &t,
+            |c, v| c.dynamic.mode = v,
+            cx,
+        );
+        Some(
+            panel(&t)
+                .child(self.tool_heading("light-effects", l.light_effects, l.light_note, reset_edit(cfg, reset::light_effects), pad, cx))
+                .child(mode)
+                .when(matches!(cfg.dynamic.mode, LightMode::Rainbow | LightMode::Breathe), |d| {
+                    d.child(self.number(pad, &number::LIGHT_CYCLE, 0, text, cx))
+                })
+                .child(self.number(pad, &number::LIGHT_IDLE, 0, text, cx)),
+        )
     }
 }
 
@@ -645,19 +637,39 @@ mod tests {
     fn trigger_effects_show_for_triggers_that_push_back() {
         let mut dualsense = pad(PadKey::Slot(1), "DualSense", Brand::PlayStation, Family::DualSense, (0x054C, 0x0CE6));
         dualsense.role = Role::Virtual { player: None };
-        assert!(tabs(&dualsense).contains(&0));
+        assert!(has(&dualsense, Tool::TriggerEffects));
         let mut apex = pad(PadKey::Slot(2), "Flydigi Apex 4", Brand::Other, Family::Flydigi, (0x04B4, 0x2412));
         apex.role = Role::Virtual { player: None };
-        assert!(!tabs(&apex).contains(&0), "a Flydigi until it says it is an Apex 3, 4 or 5");
+        assert!(!has(&apex, Tool::TriggerEffects), "a Flydigi until it says it is an Apex 3, 4 or 5");
         apex.features = Features { force_triggers: true, ..Features::default() };
-        assert!(tabs(&apex).contains(&0));
+        assert!(has(&apex, Tool::TriggerEffects));
         assert!(!shakes(&apex));
         let mut vader = pad(PadKey::Slot(3), "Flydigi Vader 5 Pro", Brand::Other, Family::Flydigi, (0x37D7, 0x2401));
         vader.role = Role::Virtual { player: None };
         vader.features = Features { trigger_rumble: true, ..Features::default() };
-        assert!(tabs(&vader).contains(&0) && shakes(&vader) && !pushes_back(&vader));
+        assert!(has(&vader, Tool::TriggerRumble) && !pushes_back(&vader));
         assert!(shakes(&dualsense));
         dualsense.role = Role::KeptNative;
         assert!(!shakes(&dualsense));
+    }
+
+    #[test]
+    fn every_tool_stays_where_the_controller_can_use_it() {
+        let mut ds = pad(PadKey::Slot(1), "DualSense", Brand::PlayStation, Family::DualSense, (0x054C, 0x0CE6));
+        ds.role = Role::Virtual { player: None };
+        ds.features = Features { touchpad: true, motion: true, light_bar: true, ..Features::default() };
+        let all = tools(&ds);
+        assert!(all.contains(&Tool::TriggerModes) && all.contains(&Tool::Emulators) && all.contains(&Tool::LightEffects));
+        assert_eq!(all.contains(&Tool::TouchpadMouse), cfg!(windows));
+        assert!(has_triggers(&ds));
+        // Kept native, games read it directly: only what does not change its input is left.
+        ds.role = Role::KeptNative;
+        let kept = tools(&ds);
+        assert!(!kept.contains(&Tool::TriggerModes) && !kept.contains(&Tool::FlickStick) && !kept.contains(&Tool::ButtonFilter));
+        assert!(kept.contains(&Tool::Emulators) && kept.contains(&Tool::LightEffects) && kept.contains(&Tool::TriggerEffects));
+        ds.store = None;
+        assert!(tools(&ds).is_empty() && !has_triggers(&ds), "nowhere to keep the settings");
+        let sections: Vec<Section> = all.iter().map(|t| t.section()).collect();
+        assert!(sections.contains(&Section::Triggers) && sections.contains(&Section::Motion) && sections.contains(&Section::Light));
     }
 }

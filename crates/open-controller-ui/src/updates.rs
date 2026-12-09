@@ -10,7 +10,7 @@ use crate::widgets::{Kind, body, button, caption, icon, icon_button};
 use gpui::prelude::FluentBuilder;
 use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px};
 use open_controller_core::i18n::fill;
-use open_controller_core::update::{self, Release};
+use open_controller_core::update::{self, Release, UpdateError};
 use std::time::{Duration, Instant};
 
 /// How long a window left open waits to ask GitHub again: after an answer, and after a question
@@ -30,7 +30,7 @@ pub enum Update {
     },
     Available(Release),
     Working(Release),
-    Failed(Release, String),
+    Failed(Release, UpdateError),
     /// OpenController did not quit in time, so the installer was not started.
     Stuck(Release),
     Dismissed,
@@ -132,7 +132,7 @@ impl MainView {
         let (r, working, failed) = match &self.update {
             Update::Available(r) => (r.clone(), false, None),
             Update::Working(r) => (r.clone(), true, None),
-            Update::Failed(r, e) => (r.clone(), false, Some(fill(text.update_failed, e))),
+            Update::Failed(r, e) => (r.clone(), false, Some(fill(text.update_failed, e.message(text)))),
             Update::Stuck(r) => (r.clone(), false, Some(text.update_not_closed.to_string())),
             _ => return None,
         };
@@ -182,12 +182,12 @@ impl MainView {
                 .child(notes)
                 .child(action)
                 .when(!working, |d| {
-                    d.child(icon_button("update-dismiss", glyph::CLOSE, &t).rounded(px(radius::CONTROL)).on_click(cx.listener(
-                        |this, _, _, cx| {
+                    d.child(icon_button("update-dismiss", glyph::CLOSE, text.a11y.dismiss, &t).rounded(px(radius::CONTROL)).on_click(
+                        cx.listener(|this, _, _, cx| {
                             this.update = Update::Dismissed;
                             cx.notify();
-                        },
-                    )))
+                        }),
+                    ))
                 })
                 .into_any_element(),
         )

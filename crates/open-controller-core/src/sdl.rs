@@ -30,8 +30,8 @@ const RUMBLE_STALL: Duration = Duration::from_secs(5);
 /// input for seconds. SDL 3.4.22 reads and writes apart, but that cause was never confirmed on the
 /// pad, so changes stay paced.
 const RUMBLE_GAP: Duration = Duration::from_millis(50);
-/// Rumble threads of closed controllers, which must be done before SDL quits, and how long
-/// quitting waits for them.
+/// Rumble threads of closed controllers and other threads that use SDL ([`leave`]), which must be
+/// done before SDL quits, and how long quitting waits for them.
 static LEAVING: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
 const LEAVE_WAIT: Duration = Duration::from_secs(1);
 
@@ -486,10 +486,18 @@ impl Drop for Rumbler {
             r.stop = true;
             wake.notify_one();
         }
-        if let (Some(t), Ok(mut leaving)) = (self.thread.take(), LEAVING.lock()) {
-            leaving.retain(|t| !t.is_finished());
-            leaving.push(t);
+        if let Some(t) = self.thread.take() {
+            leave(t);
         }
+    }
+}
+
+/// A thread that may still use SDL, to be done before SDL quits: it is waited for then, briefly,
+/// and SDL is left running past that rather than quit under it.
+pub(crate) fn leave(t: JoinHandle<()>) {
+    if let Ok(mut leaving) = LEAVING.lock() {
+        leaving.retain(|t| !t.is_finished());
+        leaving.push(t);
     }
 }
 

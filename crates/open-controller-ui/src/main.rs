@@ -1,4 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// Printing reaches no one in a release build on Windows: `oc_log!` writes to the log instead.
+#![cfg_attr(not(test), deny(clippy::print_stdout, clippy::print_stderr))]
 
 //! The window. It runs as its own process while it is open and talks to the resident process
 //! (`open-controller.exe`) over a pipe; closing it frees the GPU-backed interface entirely
@@ -7,6 +9,8 @@
 mod art;
 mod demo;
 mod detail;
+#[cfg(test)]
+mod flows;
 mod frame;
 mod home;
 mod icons;
@@ -14,6 +18,7 @@ mod keys;
 mod lab;
 mod learn;
 mod motion;
+mod numbers;
 mod palette;
 mod programs;
 mod report;
@@ -123,6 +128,34 @@ pub struct Model {
 }
 
 impl Model {
+    /// The model as the window opens: with the preferences the resident process told, if it did
+    /// in time, and with the example controllers for `--demo`.
+    fn new(demo: bool, first: Option<(Prefs, bool)>, running: bool) -> Model {
+        let last_real = Snapshot::default();
+        let snapshot = Arc::new(if demo { demo::snapshot(&last_real, &HashMap::new(), &[], &[]) } else { Snapshot::default() });
+        Model {
+            snapshot,
+            prefs: first.map(|f| f.0).unwrap_or_default(),
+            prefs_known: first.is_some(),
+            autostart: first.is_some_and(|f| f.1),
+            forced_lang: forced_lang(),
+            connection: if running { Connection::Connecting } else { Connection::Starting },
+            other_version: None,
+            diagnosis: None,
+            demo,
+            demo_profiles: HashMap::new(),
+            demo_swaps: Vec::new(),
+            demo_mapped: Vec::new(),
+            last_real,
+        }
+    }
+
+    /// The example controllers of `--demo`, before any resident process is found.
+    #[cfg(test)]
+    pub fn demo() -> Model {
+        Model::new(true, None, false)
+    }
+
     pub fn connected(&self) -> bool {
         matches!(self.connection, Connection::Up(_))
     }
@@ -225,6 +258,19 @@ impl Model {
             cx.emit(Moved(moved));
         }
     }
+
+    /// Turns the first example controller's sticks to where they are `secs` into a circle, as
+    /// live input would, for `OPEN_CONTROLLER_DEMO_LIVE`.
+    fn turn_demo_sticks(&mut self, secs: f32, cx: &mut Context<Self>) {
+        let snap = Arc::make_mut(&mut self.snapshot);
+        let Some(p) = snap.pads.iter_mut().find(|p| p.key == PadKey::Slot(1)) else { return };
+        let (sin, cos) = (secs * 3.).sin_cos();
+        p.input.axes[0] = (cos * 30000.) as i16;
+        p.input.axes[1] = (sin * 30000.) as i16;
+        p.input.axes[2] = (-sin * 30000.) as i16;
+        p.input.axes[3] = (cos * 30000.) as i16;
+        cx.emit(Moved(vec![p.key]));
+    }
 }
 
 /// The controllers whose live input changed, told without notifying the model's observers.
@@ -259,7 +305,7 @@ fn connect(may_start: bool) -> Option<Pipe> {
         return None;
     }
     let exe = std::env::current_exe().ok()?.parent()?.join(format!("open-controller{}", std::env::consts::EXE_SUFFIX));
-    std::process::Command::new(exe).arg("--minimized").spawn().ok()?;
+    open_controller_core::proc::hidden(exe).arg("--minimized").spawn().ok()?;
     for _ in 0..50 {
         std::thread::sleep(Duration::from_millis(100));
         if let Ok(Some(p)) = Pipe::connect() {
@@ -338,7 +384,7 @@ fn keep_linked(tx: async_channel::Sender<Event>, first_prefs: std::sync::mpsc::S
 }
 
 fn main() {
-    open_controller_core::crash::install(&open_controller_core::paths::data_dir(), || {});
+    open_controller_core::log::on_panic(&open_controller_core::paths::data_dir(), || {});
     let mut demo = false;
     let mut smoke = false;
     for a in std::env::args().skip(1) {
@@ -348,7 +394,9 @@ fn main() {
             _ => {}
         }
     }
+    // Started from a terminal, where these lines are the answer.
     #[cfg(target_os = "linux")]
+    #[allow(clippy::print_stderr)]
     if !has_display() {
         let running = connect(!smoke).is_some();
         eprintln!("open-controller-ui: no graphical session to open the window in (DISPLAY and WAYLAND_DISPLAY are not set).");
@@ -382,23 +430,8 @@ fn main() {
     // GPUI would otherwise keep it running with no window.
     gpui_platform::application().with_quit_mode(QuitMode::LastWindowClosed).run(move |cx: &mut App| {
         text_field::bind_keys(cx);
-        let last_real = Snapshot::default();
-        let snapshot = Arc::new(if demo { demo::snapshot(&last_real, &HashMap::new(), &[], &[]) } else { Snapshot::default() });
-        let model = cx.new(|_| Model {
-            snapshot,
-            prefs: first.map(|f| f.0).unwrap_or_default(),
-            prefs_known: first.is_some(),
-            autostart: first.is_some_and(|f| f.1),
-            forced_lang: forced_lang(),
-            connection: if running { Connection::Connecting } else { Connection::Starting },
-            other_version: None,
-            diagnosis: None,
-            demo,
-            demo_profiles: HashMap::new(),
-            demo_swaps: Vec::new(),
-            demo_mapped: Vec::new(),
-            last_real,
-        });
+        ui::bind_keys(cx);
+        let model = cx.new(|_| Model::new(demo, first, running));
         // The example joystick presses its parts on its own.
         if demo && std::env::var_os("OPEN_CONTROLLER_DEMO_STICKS").is_some() {
             let model = model.clone();
@@ -410,8 +443,21 @@ fn main() {
             })
             .detach();
         }
+        // `OPEN_CONTROLLER_DEMO_LIVE=16`: the first example controller's sticks go round every
+        // 16 ms through the live path, to measure what live input costs the window.
+        if let Some(ms) = std::env::var("OPEN_CONTROLLER_DEMO_LIVE").ok().and_then(|v| v.parse::<u64>().ok()).filter(|_| demo) {
+            let model = model.clone();
+            cx.spawn(async move |cx| {
+                let start = std::time::Instant::now();
+                loop {
+                    cx.background_executor().timer(Duration::from_millis(ms)).await;
+                    model.update(cx, |m, cx| m.turn_demo_sticks(start.elapsed().as_secs_f32(), cx));
+                }
+            })
+            .detach();
+        }
         let Some(window) = open_window(model.clone(), cx) else {
-            eprintln!("open-controller-ui: could not open a window");
+            open_controller_core::oc_log!("could not open a window");
             leave();
             std::process::exit(1);
         };
@@ -457,8 +503,8 @@ fn main() {
                         }),
                         Event::FromTray(ToWindow::Hello { proto, version }) => model.update(cx, |m, cx| {
                             if proto != PROTO {
-                                eprintln!(
-                                    "open-controller-ui: OpenController {version} speaks version {proto} of the pipe, this window {PROTO}"
+                                open_controller_core::oc_log!(
+                                    "OpenController {version} speaks version {proto} of the pipe, this window {PROTO}"
                                 );
                             }
                             m.other_version = (proto != PROTO).then_some(version);
@@ -502,7 +548,10 @@ fn main() {
             // CI: the window opened and drew; that is all a smoke run checks.
             cx.spawn(async move |cx| {
                 cx.background_executor().timer(Duration::from_millis(1500)).await;
-                println!("smoke: window drawn");
+                #[allow(clippy::print_stdout)]
+                {
+                    println!("smoke: window drawn");
+                }
                 leave();
                 std::process::exit(0);
             })
@@ -581,6 +630,7 @@ mod tests {
                     input: p.input,
                     gyro: p.gyro,
                     aim: p.aim,
+                    gyro_on: p.gyro_on,
                     raw: p.raw.clone(),
                     output: p.lab_status.output,
                     led: p.lab_status.led,

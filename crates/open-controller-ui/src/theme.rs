@@ -3,7 +3,7 @@
 //! sit a step above the page and controls a step above the cards, with hairline edges instead
 //! of heavy shadows.
 
-use gpui::{Hsla, Rgba, WindowAppearance, rgb, rgba};
+use gpui::{BoxShadow, Hsla, Rgba, WindowAppearance, point, px, rgb, rgba};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Counts the accent colour's changes, so what keeps a theme of its own makes it again.
@@ -67,6 +67,8 @@ pub mod icon {
     pub const OPEN: &str = "open";
     pub const MOTION: &str = "motion";
     pub const STICKS: &str = "sticks";
+    pub const TRIGGER: &str = "trigger";
+    pub const TOUCHPAD: &str = "touchpad";
 }
 
 #[derive(Clone, Copy)]
@@ -92,6 +94,9 @@ pub struct Theme {
     pub success: Hsla,
     pub caution: Hsla,
     pub caution_layer: Hsla,
+    /// The ring around what has the keyboard's focus, as Windows draws it: the text's colour, so
+    /// it reads on every surface.
+    pub focus: Hsla,
     /// The drawn controller: its body, lighter at the top, and the wells its controls sit in.
     pub art_body_top: Hsla,
     pub art_body_bottom: Hsla,
@@ -134,6 +139,7 @@ impl Theme {
                 success: c(0x6ccb5f),
                 caution: c(0xfce100),
                 caution_layer: c(0x3a3220),
+                focus: c(0xffffff),
                 art_body_top: c(0x3d4048),
                 art_body_bottom: c(0x2a2c32),
                 art_well: c(0x16171a),
@@ -160,6 +166,7 @@ impl Theme {
                 success: c(0x0f7b0f),
                 caution: c(0x9d5d00),
                 caution_layer: c(0xfff4ce),
+                focus: ca(0x000000e4),
                 art_body_top: c(0xfdfdfe),
                 art_body_bottom: c(0xe4e6ea),
                 art_well: c(0xd6d8dd),
@@ -167,6 +174,14 @@ impl Theme {
                 stage_bottom: layer.opacity(0.),
             }
         }
+    }
+}
+
+impl Theme {
+    /// The focus ring: two pixels drawn just inside the element's edge, so nothing moves when it
+    /// shows. An outer shadow would fill the element where it has no background of its own.
+    pub fn focus_ring(&self) -> Vec<BoxShadow> {
+        vec![BoxShadow { color: self.focus, offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(2.), inset: true }]
     }
 }
 

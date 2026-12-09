@@ -90,7 +90,7 @@ fn warn_untrusted() {
     static WARNED: AtomicBool = AtomicBool::new(false);
     let trusted = crate::macos::accessibility::granted();
     if !trusted && !WARNED.swap(true, Ordering::Relaxed) {
-        eprintln!("open-controller: keys are not reaching other apps: this process lacks the Accessibility permission");
+        crate::oc_log!("keys are not reaching other apps: this process lacks the Accessibility permission");
     } else if trusted {
         WARNED.store(false, Ordering::Relaxed);
     }

@@ -1,38 +1,60 @@
 //! The one thing Linux needs set up as root: a udev rule that lets the signed-in user create
-//! virtual controllers (`/dev/uinput`) and read the HID reports of known controllers, which
-//! carry their extra buttons, gyro and light. The access goes to whoever is at the seat
-//! (`uaccess`), as Steam's own rules do, and only for controllers in the model table, so no
-//! keyboard's raw reports become readable. Those `hidraw` nodes also belong to the user who set
-//! the rule up, so OpenController can close them to games while it hides a controller.
+//! virtual controllers (`/dev/uinput`), read their motion sensors, and read the HID reports of
+//! known controllers, which carry their extra buttons, gyro and light. The access goes to whoever
+//! is at the seat (`uaccess`), as Steam's own rules do, and only for controllers in the model
+//! table, so no keyboard's raw reports become readable. Those `hidraw` nodes also belong to the
+//! user who set the rule up, so OpenController can close them to games while it hides a
+//! controller.
+//!
+//! A package (.deb, .rpm, AUR) installs the same rule without an owner under `/usr/lib`, since it
+//! is written for no one user. Everything works with it except closing `hidraw` nodes while
+//! hiding, so once a known controller is connected the rule is offered for this user too. It goes
+//! to `/etc` under the same name, which udev reads instead of the packaged one.
 
-use crate::models::MODELS;
+use crate::models::{self, MODELS, WHOLE_VENDORS};
 use std::collections::BTreeSet;
 use std::io::Write;
+use std::os::unix::fs::MetadataExt;
+use std::path::Path;
 
 pub const RULE_PATH: &str = "/etc/udev/rules.d/70-open-controller.rules";
+/// Where packages put the rule.
+pub const PACKAGED_RULE_PATH: &str = "/usr/lib/udev/rules.d/70-open-controller.rules";
 /// Loads uinput at boot on systems that build it as a module and load it on demand only.
 pub const MODULES_PATH: &str = "/etc/modules-load.d/open-controller.conf";
 
-/// Makers whose every HID device is a controller.
-const VENDORS: [u16; 4] = [0x054C, 0x057E, 0x28DE, 0x2DC8];
+/// Goes up when the rule's lines change, not when the model table does: a controller added since
+/// the rule was written only asks for it again once one is connected (see [`rule_state`]). 1 was
+/// the rule before it carried a format; 2 added the motion sensors of virtual controllers.
+const FORMAT: u32 = 2;
 
 /// The rule for the user running OpenController.
 pub fn rule() -> String {
-    rule_for(unsafe { libc::getuid() })
+    rule_for(Some(unsafe { libc::getuid() }))
 }
 
-fn rule_for(uid: libc::uid_t) -> String {
-    let mut out = String::from(
+/// The rule a package installs, for whoever is at the seat.
+pub fn packaged_rule() -> String {
+    rule_for(None)
+}
+
+fn rule_for(owner: Option<libc::uid_t>) -> String {
+    let mut out = format!(
         "# OpenController: virtual controllers for the user at the seat, and the HID reports of\n\
          # known controllers. Written by OpenController; remove this file to undo.\n\
-         KERNEL==\"uinput\", SUBSYSTEM==\"misc\", TAG+=\"uaccess\", OPTIONS+=\"static_node=uinput\"\n",
+         # Format {FORMAT}\n\
+         KERNEL==\"uinput\", SUBSYSTEM==\"misc\", TAG+=\"uaccess\", OPTIONS+=\"static_node=uinput\"\n\
+         SUBSYSTEM==\"input\", KERNEL==\"event*\", ATTRS{{phys}}==\"{}*\", ATTRS{{name}}==\"* Motion Sensors\", TAG+=\"uaccess\"\n",
+        super::uinput::PHYS
     );
-    for v in VENDORS {
-        out += &format!("KERNEL==\"hidraw*\", KERNELS==\"*:{v:04X}:*\", OWNER=\"{uid}\", TAG+=\"uaccess\"\n");
+    let owner = owner.map(|uid| format!(" OWNER=\"{uid}\",")).unwrap_or_default();
+    for v in WHOLE_VENDORS {
+        out += &format!("KERNEL==\"hidraw*\", KERNELS==\"*:{v:04X}:*\",{owner} TAG+=\"uaccess\"\n");
     }
-    let rest: BTreeSet<(u16, u16)> = MODELS.iter().filter(|r| !VENDORS.contains(&r.0)).map(|r| (r.0, r.1)).collect();
+    let rest: BTreeSet<(u16, u16)> =
+        MODELS.iter().filter(|m| !WHOLE_VENDORS.contains(&m.vendor())).map(|m| (m.vendor(), m.product())).collect();
     for (v, p) in rest {
-        out += &format!("KERNEL==\"hidraw*\", KERNELS==\"*:{v:04X}:{p:04X}.*\", OWNER=\"{uid}\", TAG+=\"uaccess\"\n");
+        out += &format!("KERNEL==\"hidraw*\", KERNELS==\"*:{v:04X}:{p:04X}.*\",{owner} TAG+=\"uaccess\"\n");
     }
     out
 }
@@ -40,17 +62,57 @@ fn rule_for(uid: libc::uid_t) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RuleState {
     Missing,
-    /// Written by an older version, which knew fewer controllers, or for another user.
+    /// Written by an older version in another format, or for another user, or a controller
+    /// connected now is one it does not cover.
     Outdated,
     Current,
 }
 
+/// Whether the rule needs writing. A rule of this format for this user is current, whatever
+/// controllers it lists, until a known controller is connected whose `hidraw` node this user
+/// does not own: one the rule's version did not know yet, or any under the packaged rule.
 pub fn rule_state() -> RuleState {
+    let uid = unsafe { libc::getuid() };
     match std::fs::read_to_string(RULE_PATH) {
-        Ok(s) if s == rule() => RuleState::Current,
+        Ok(rule) if is_current(&rule, uid) && !uncovered(uid) => RuleState::Current,
         Ok(_) => RuleState::Outdated,
+        Err(_) if Path::new(PACKAGED_RULE_PATH).exists() => {
+            if uncovered(uid) {
+                RuleState::Outdated
+            } else {
+                RuleState::Current
+            }
+        }
         Err(_) => RuleState::Missing,
     }
+}
+
+fn is_current(rule: &str, uid: libc::uid_t) -> bool {
+    let format = format!("# Format {FORMAT}");
+    rule.lines().any(|l| l == format) && rule.contains(&format!("OWNER=\"{uid}\""))
+}
+
+/// Whether a known controller is connected whose `hidraw` node is not this user's: then this
+/// user may not be able to read it, and cannot close it to games while it is hidden.
+fn uncovered(uid: libc::uid_t) -> bool {
+    let Ok(nodes) = std::fs::read_dir("/sys/class/hidraw") else { return false };
+    nodes.flatten().any(|n| {
+        let uevent = std::fs::read_to_string(n.path().join("device/uevent")).unwrap_or_default();
+        hid_ids(&uevent).is_some_and(|(v, p)| is_known(v, p))
+            && std::fs::metadata(Path::new("/dev").join(n.file_name())).is_ok_and(|m| m.uid() != uid)
+    })
+}
+
+/// The ids in a HID device's `uevent`: `HID_ID=0003:0000054C:000005C4`.
+fn hid_ids(uevent: &str) -> Option<(u16, u16)> {
+    let id = uevent.lines().find_map(|l| l.strip_prefix("HID_ID="))?;
+    let mut parts = id.split(':').skip(1).map(|h| u32::from_str_radix(h, 16).ok().and_then(|n| u16::try_from(n).ok()));
+    Some((parts.next()??, parts.next()??))
+}
+
+/// Whether the rule covers a device with these ids.
+fn is_known(vendor: u16, product: u16) -> bool {
+    WHOLE_VENDORS.contains(&vendor) || models::model(vendor, product).is_some()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,7 +159,7 @@ fn outcome(code: Option<i32>) -> Result<Outcome, String> {
 /// Writes the rule as root through polkit, which asks for the password, and applies it to the
 /// devices already connected.
 pub fn install_rule() -> Result<Outcome, String> {
-    let child = std::process::Command::new("pkexec").args(["/bin/sh", "-c", &script()]).stdin(std::process::Stdio::piped()).spawn();
+    let child = crate::proc::hidden("pkexec").args(["/bin/sh", "-c", &script()]).stdin(std::process::Stdio::piped()).spawn();
     let mut child = match child {
         Ok(c) => c,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Outcome::NoAuthorization),
@@ -125,7 +187,7 @@ mod tests {
 
     #[test]
     fn the_rule_covers_uinput_and_known_controllers_only() {
-        let r = rule_for(1000);
+        let r = rule_for(Some(1000));
         assert!(r.contains("KERNEL==\"uinput\""));
         assert!(r.contains("KERNELS==\"*:054C:*\""));
         // An 8BitDo pad is covered by its maker, a HORI pad by its own ids.
@@ -133,6 +195,35 @@ mod tests {
         assert!(r.contains("KERNELS==\"*:0F0D:00C1.*\""));
         assert!(r.lines().all(|l| l.starts_with('#') || l.contains("TAG+=\"uaccess\"")));
         assert!(r.lines().filter(|l| l.contains("hidraw")).all(|l| l.contains("OWNER=\"1000\"")));
+        assert!(r.contains("ATTRS{phys}==\"open-controller/*\", ATTRS{name}==\"* Motion Sensors\""));
+        assert!(!r.contains("MODE="), "no node is opened to everyone");
+        let packaged = packaged_rule();
+        assert!(!packaged.contains("OWNER="));
+        assert_eq!(packaged.lines().count(), r.lines().count());
+        assert!(packaged.contains("KERNELS==\"*:0F0D:00C1.*\", TAG+=\"uaccess\""));
+    }
+
+    #[test]
+    fn a_rule_is_current_by_its_format_and_owner() {
+        let r = rule_for(Some(1000));
+        assert!(is_current(&r, 1000));
+        assert!(!is_current(&r, 1001), "written for another user");
+        // One controller fewer than this version knows is still this format.
+        let older: String = r.lines().filter(|l| !l.contains("0F0D:00C1")).map(|l| format!("{l}\n")).collect();
+        assert!(is_current(&older, 1000));
+        let unversioned = r.replace(&format!("# Format {FORMAT}\n"), "");
+        assert!(!is_current(&unversioned, 1000));
+        assert!(!is_current(&packaged_rule(), 1000));
+    }
+
+    #[test]
+    fn hid_ids_from_uevent() {
+        let uevent = "DRIVER=playstation\nHID_ID=0003:0000054C:000005C4\nHID_NAME=Sony Interactive Entertainment Wireless Controller\n";
+        assert_eq!(hid_ids(uevent), Some((0x054C, 0x05C4)));
+        assert_eq!(hid_ids("HID_ID=0005:000004B4:00002411\n"), Some((0x04B4, 0x2411)));
+        assert_eq!(hid_ids("HID_NAME=x\n"), None);
+        assert!(is_known(0x054C, 0x1234), "a maker the rule covers whole");
+        assert!(is_known(0x0F0D, 0x00C1) && !is_known(0x046D, 0xC52B));
     }
 
     #[test]

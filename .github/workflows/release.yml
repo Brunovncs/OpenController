@@ -1,8 +1,10 @@
 name: Release
 
 # Push a tag like v0.2.0, matching the version in Cargo.toml, to build the Windows zips and
-# installers and the Linux tarballs (x64 and ARM64 each) and the macOS app (universal), and
-# publish them as a release whose notes are that version's section of CHANGELOG.md. Nothing is
+# installers, the Linux tarballs, .deb and .rpm packages (x64 and ARM64 each) and the macOS app
+# (universal), and publish them as a release whose notes are that version's section of
+# CHANGELOG.md. The release also carries the website's data, models.json (the models_json
+# example's output) and pads.json, and the AUR's PKGBUILD for open-controller-bin. Nothing is
 # signed by a vendor: SmartScreen warns on first launch, and macOS blocks the first start until
 # the user allows it in System Settings, Privacy & Security. Run by hand, it is a rehearsal: every
 # package is built and kept with the run, and nothing is published.
@@ -126,12 +128,37 @@ jobs:
         run: cargo test --workspace --locked
       - name: Build
         run: cargo build --release --workspace --locked
+      # nFPM makes the .deb and the .rpm; a pinned release, checked against its checksum.
+      - name: Install nFPM
+        run: |
+          version=2.49.0
+          case "${{ matrix.arch }}" in
+            x64) file=nfpm_${version}_Linux_x86_64.tar.gz sum=2afaa5ffb5e3493402e31e7c67a5a1fb42133e3f66fc315ca0051934125561c7 ;;
+            arm64) file=nfpm_${version}_Linux_arm64.tar.gz sum=d4eee71839e92c68cbd3b101640bad32d2856fc551acae0635be9118e48c9d9c ;;
+          esac
+          curl -fsSL -o "$RUNNER_TEMP/$file" "https://github.com/goreleaser/nfpm/releases/download/v$version/$file"
+          echo "$sum  $RUNNER_TEMP/$file" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/nfpm"
+          tar -xzf "$RUNNER_TEMP/$file" -C "$RUNNER_TEMP/nfpm" nfpm
+          echo "$RUNNER_TEMP/nfpm" >> "$GITHUB_PATH"
       - name: Package
         run: sh packaging/package.sh linux "${{ needs.version.outputs.version }}" target/release ${{ matrix.arch }}
+      # Once, with the x64 build: the website diffs its copies against these.
+      - name: Website data
+        if: matrix.arch == 'x64'
+        run: |
+          cargo run --release --locked -p open-controller-core --example models_json > dist/models.json
+          cp assets/pads.json dist/pads.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-${{ matrix.arch }}
-          path: dist/*.tar.gz*
+          if-no-files-found: error
+          path: |
+            dist/*.tar.gz*
+            dist/*.deb*
+            dist/*.rpm*
+            dist/models.json
+            dist/pads.json
 
   # One app for both kinds of Mac: each architecture built, then joined with lipo.
   macos:
@@ -211,6 +238,14 @@ jobs:
       - name: Release notes
         run: |
           awk -v v="## ${{ needs.version.outputs.version }}" '$0 == v {on=1; next} /^## / {on=0} on' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+      # For the AUR, which takes it from here with makepkg --printsrcinfo > .SRCINFO.
+      - name: PKGBUILD
+        run: |
+          v=${{ needs.version.outputs.version }}
+          x64=$(cut -d' ' -f1 "dist/open-controller-$v-linux-x64.tar.gz.sha256")
+          arm64=$(cut -d' ' -f1 "dist/open-controller-$v-linux-arm64.tar.gz.sha256")
+          sed -e "s/@VERSION@/$v/" -e "s/@SHA256_X64@/$x64/" -e "s/@SHA256_ARM64@/$arm64/" packaging/linux/aur/PKGBUILD > dist/PKGBUILD
+          if grep -q '@[A-Z0-9_]*@' dist/PKGBUILD; then echo "PKGBUILD has a field left unfilled"; exit 1; fi
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}

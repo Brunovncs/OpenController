@@ -74,9 +74,10 @@ button given by hand in `looks/*-back.json`; `derive_four_front.py` adds a model
 peeking above the bumpers where the rear view has them. The window turns a controller over while a
 button on its back is being assigned (`art::back_view`).
 
-The looks traced from one model's pictures are given to its USB ids in `DRAWINGS`, in
-`crates/open-controller-core/src/models.rs`; the rest are drawn by family. A model that copies
-another's ids (the Onikuma C1 reports itself as a Switch Pro Controller) is in `ALIASES` instead,
+The looks traced from one model's pictures are given to its USB ids by `.drawing("key")` on its
+row in `crates/open-controller-core/src/models.rs`; the rest are drawn by family. A model that
+copies another's ids (the Onikuma C1 reports itself as a Switch Pro Controller) is in that row's
+`.aliases(...)` instead,
 and is drawn as itself once its owner picks it on its Information page. The site gets the same
 from `models.json`.
 

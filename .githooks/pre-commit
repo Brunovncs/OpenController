@@ -1,0 +1,33 @@
+#!/bin/sh
+# Quick checks before a commit: formatting, and the changelog's rules when it or the README is
+# staged. Turn on with `git config core.hooksPath .githooks`; skip once with `git commit --no-verify`.
+# Clippy and the full tests stay in CI: they take minutes.
+
+set -u
+
+# The repository's rustup override is per folder, so worktrees and other checkouts on Windows
+# would get the MSVC toolchain without it. OC_TOOLCHAIN picks another one; empty means the default.
+case "$(uname -s)" in
+    MINGW* | MSYS* | CYGWIN*) default_toolchain="+stable-x86_64-pc-windows-gnu" ;;
+    *) default_toolchain="" ;;
+esac
+toolchain="${OC_TOOLCHAIN-$default_toolchain}"
+case "$toolchain" in
+    "" | +*) ;;
+    *) toolchain="+$toolchain" ;;
+esac
+
+cd "$(git rev-parse --show-toplevel)" || exit 1
+
+if ! unformatted="$(cargo $toolchain fmt --all -- --check -l 2>&1)"; then
+    echo "$unformatted" >&2
+    echo "pre-commit: not formatted (or rustfmt failed). Run: cargo $toolchain fmt --all" >&2
+    exit 1
+fi
+
+if git diff --cached --name-only | grep -qx -e CHANGELOG.md -e README.md; then
+    if ! cargo $toolchain test --quiet -p open-controller-core --test docs; then
+        echo "pre-commit: CHANGELOG.md or README.md breaks the rules above (tests/docs.rs in open-controller-core)." >&2
+        exit 1
+    fi
+fi

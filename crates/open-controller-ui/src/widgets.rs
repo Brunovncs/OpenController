@@ -4,9 +4,29 @@
 use crate::theme::{DISPLAY_FONT, FONT, Theme, radius, text};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AppContext, Context, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Render, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, Window, div, linear_color_stop, linear_gradient, px,
+    AppContext, Context, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Render, Role, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, Toggled, Window, div, linear_color_stop, linear_gradient, px,
 };
+
+/// What makes a clickable element usable without a mouse: a role and a name for screen readers,
+/// a place in the Tab order, Enter and Space to click it, and a ring while the keyboard is on it.
+pub trait Reach: StatefulInteractiveElement + Styled + Sized {
+    fn reach(self, role: Role, label: impl Into<SharedString>, t: &Theme) -> Self {
+        let ring = t.focus_ring();
+        self.role(role).aria_label(label).focusable().tab_stop(true).focus_visible(move |s| s.shadow(ring))
+    }
+
+    /// A row that turns something on or off with a click, with a [`switch`] in it.
+    fn reach_switch(self, label: impl Into<SharedString>, on: bool, t: &Theme) -> Self {
+        self.reach(Role::Switch, label, t).aria_toggled(toggled(on))
+    }
+}
+
+impl<E: StatefulInteractiveElement + Styled> Reach for E {}
+
+pub fn toggled(on: bool) -> Toggled {
+    if on { Toggled::True } else { Toggled::False }
+}
 
 pub fn caption(s: impl Into<SharedString>, color: Hsla) -> Div {
     div().text_size(px(text::CAPTION.0)).line_height(px(text::CAPTION.1)).text_color(color).child(s.into())
@@ -113,7 +133,8 @@ pub enum Kind {
 }
 
 pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: Kind, t: &Theme) -> Stateful<Div> {
-    button_base(id, kind, t).child(label.into())
+    let label = label.into();
+    button_base(id, label.clone(), kind, t).child(label)
 }
 
 /// A button with an icon before its label.
@@ -125,10 +146,11 @@ pub fn icon_label_button(
     t: &Theme,
 ) -> Stateful<Div> {
     let fg = if kind == Kind::Primary { t.on_accent } else { t.text };
-    button_base(id, kind, t).pl(px(12.)).child(icon(glyph, 14., fg)).child(label.into())
+    let label = label.into();
+    button_base(id, label.clone(), kind, t).pl(px(12.)).child(icon(glyph, 14., fg)).child(label)
 }
 
-fn button_base(id: impl Into<ElementId>, kind: Kind, t: &Theme) -> Stateful<Div> {
+fn button_base(id: impl Into<ElementId>, label: SharedString, kind: Kind, t: &Theme) -> Stateful<Div> {
     let (bg, hover, fg, border) = match kind {
         Kind::Primary => (t.accent, t.accent.opacity(0.88), t.on_accent, t.accent),
         Kind::Standard => (t.control, t.control_hover, t.text, t.stroke),
@@ -154,10 +176,11 @@ fn button_base(id: impl Into<ElementId>, kind: Kind, t: &Theme) -> Stateful<Div>
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
         .active(|s| s.opacity(0.8))
+        .reach(Role::Button, label, t)
 }
 
-/// A button holding only an icon.
-pub fn icon_button(id: impl Into<ElementId>, glyph: &'static str, t: &Theme) -> Stateful<Div> {
+/// A button holding only an icon; `label` is what screen readers call it.
+pub fn icon_button(id: impl Into<ElementId>, glyph: &'static str, label: impl Into<SharedString>, t: &Theme) -> Stateful<Div> {
     let (hover, pressed) = (t.control, t.control_hover);
     div()
         .id(id.into())
@@ -170,6 +193,7 @@ pub fn icon_button(id: impl Into<ElementId>, glyph: &'static str, t: &Theme) -> 
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
         .active(move |s| s.bg(pressed))
+        .reach(Role::Button, label, t)
         .child(icon(glyph, 16., t.text))
 }
 
@@ -188,7 +212,9 @@ pub fn chip(s: impl Into<SharedString>, fg: Hsla, bg: Hsla) -> Div {
         .child(s.into())
 }
 
-/// The Windows toggle switch, with its state written next to it as Settings does.
+/// The Windows toggle switch, with its state written next to it as Settings does. Only drawn: the
+/// row it is in takes the click, and [`Reach::reach_switch`] makes that row one for the keyboard
+/// and screen readers.
 pub fn switch(on: bool, label_on: &'static str, label_off: &'static str, t: &Theme) -> Div {
     let track = div()
         .flex_none()
@@ -226,6 +252,32 @@ pub fn segmented_track<T: Copy + PartialEq + 'static, V: 'static>(
     cx: &mut Context<V>,
     on_pick: impl Fn(&mut V, T, &mut Context<V>) + 'static,
 ) -> Div {
+    segmented_track_marked(id, choices, picked, None, t, cx, on_pick)
+}
+
+/// [`segmented`] with a small dot on the default choice, when it is one of them.
+pub fn segmented_marked<T: Copy + PartialEq + 'static, V: 'static>(
+    id: &'static str,
+    choices: Vec<(T, SharedString)>,
+    picked: T,
+    default: Option<T>,
+    t: &Theme,
+    cx: &mut Context<V>,
+    on_pick: impl Fn(&mut V, T, &mut Context<V>) + 'static,
+) -> Div {
+    div().flex().min_w(px(0.)).child(segmented_track_marked(id, choices, picked, default, t, cx, on_pick))
+}
+
+/// [`segmented_track`] with a small dot on the default choice.
+pub fn segmented_track_marked<T: Copy + PartialEq + 'static, V: 'static>(
+    id: &'static str,
+    choices: Vec<(T, SharedString)>,
+    picked: T,
+    default: Option<T>,
+    t: &Theme,
+    cx: &mut Context<V>,
+    on_pick: impl Fn(&mut V, T, &mut Context<V>) + 'static,
+) -> Div {
     let on_pick = std::rc::Rc::new(on_pick);
     let mut d = div().flex().flex_wrap().min_w(px(0.)).gap(px(4.)).p(px(3.)).rounded(px(radius::CONTROL)).bg(t.control);
     let idle = t.layer.opacity(0.5);
@@ -238,6 +290,7 @@ pub fn segmented_track<T: Copy + PartialEq + 'static, V: 'static>(
                 .flex()
                 .items_center()
                 .justify_center()
+                .gap(px(5.))
                 .min_w(px(56.))
                 .h(px(30.))
                 .px(px(10.))
@@ -245,11 +298,19 @@ pub fn segmented_track<T: Copy + PartialEq + 'static, V: 'static>(
                 .cursor_pointer()
                 .when(on, |d| d.bg(t.layer).border_1().border_color(t.stroke_strong))
                 .when(!on, |d| d.hover(move |s| s.bg(idle)))
+                .reach(Role::RadioButton, label.clone(), t)
+                .aria_toggled(toggled(on))
                 .child(caption(label, if on { t.text } else { t.text2 }))
+                .when(default == Some(value), |d| d.child(default_dot(t)))
                 .on_click(cx.listener(move |this, _, _, cx| on_pick(this, value, cx))),
         );
     }
     d
+}
+
+/// The mark of a default value.
+pub fn default_dot(t: &Theme) -> Div {
+    div().flex_none().size(px(4.)).rounded_full().bg(t.text3)
 }
 
 pub fn keycap(s: impl Into<SharedString>, t: &Theme) -> Div {

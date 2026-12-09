@@ -9,6 +9,7 @@ use std::time::Duration;
 const MARK: i16 = 12345;
 
 /// The XInput slots a game sees right now, from a process HidHide does not let through.
+#[allow(clippy::disallowed_methods)]
 fn slots(step: &str) {
     println!("\n== {step}");
     let watch = std::env::current_exe().unwrap().with_file_name("xinputwatch.exe");

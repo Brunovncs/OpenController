@@ -25,9 +25,12 @@ pub fn installed() -> Vec<(Component, Option<String>)> {
     vec![(Component::Rule, state)]
 }
 
+/// The setup's own words: they say which step failed.
+pub type Error = String;
+
 /// The rule goes to root through polkit's standard input; no folder is needed.
-pub fn install(_: Component, _: &Path, _: bool) -> Result<Outcome, String> {
-    setup::install_rule()
+pub fn install(_: Component, _: &Path, _: bool) -> Result<Outcome, Error> {
+    setup::install_rule().inspect_err(|e| open_controller_core::oc_log!("installing the device rule: {e}"))
 }
 
 pub fn attention(snap: &Snapshot, text: &'static Text) -> Option<&'static str> {
@@ -52,7 +55,7 @@ impl MainView {
     pub fn render_requirements(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
         let model = self.model.read(cx);
-        let text = model.text;
+        let text = model.text();
         let live = matches!(model.snapshot.vigem, Driver::Ready { .. });
         let no_kernel_support = model.snapshot.vigem == Driver::NoKernelSupport;
         let state = self.installed.get(&Component::Rule).cloned().flatten();

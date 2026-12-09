@@ -8,9 +8,9 @@ use gpui::prelude::FluentBuilder;
 use gpui::{
     App, AvailableSpace, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, Element, ElementId, ElementInputHandler, Entity,
     EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, Hsla, InspectorElementId, InteractiveElement, IntoElement,
-    KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, ParentElement, Pixels, Point, Render,
-    ScrollWheelEvent, SharedString, Style, Styled, Task, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, WindowAppearance,
-    WrappedLine, actions, div, fill, point, px, relative, size,
+    KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, ParentElement, Pixels, Point, Render, Role,
+    ScrollWheelEvent, SharedString, StatefulInteractiveElement, Style, Styled, Task, TextAlign, TextRun, UTF16Selection, UnderlineStyle,
+    Window, WindowAppearance, WrappedLine, actions, div, fill, point, px, relative, size,
 };
 use std::ops::Range;
 use std::time::Duration;
@@ -59,52 +59,69 @@ actions!(
     ]
 );
 
-/// The keys every text field answers to, as Windows text boxes do. Bound once, at startup.
+/// The modifier that moves by words: Ctrl on Windows and Linux, Option on a Mac.
+const WORD: &str = if cfg!(target_os = "macos") { "alt" } else { "ctrl" };
+
+/// The keys every text field answers to, as Windows text boxes do, and as Mac ones do on a Mac:
+/// `secondary` is Cmd there and Ctrl elsewhere. Bound once, at startup.
 pub fn bind_keys(cx: &mut App) {
     let c = Some(CONTEXT);
+    let word = |k: &str| format!("{WORD}-{k}");
     cx.bind_keys([
         KeyBinding::new("backspace", Backspace, c),
         KeyBinding::new("shift-backspace", Backspace, c),
         KeyBinding::new("delete", Delete, c),
-        KeyBinding::new("ctrl-backspace", DeleteWordLeft, c),
-        KeyBinding::new("ctrl-delete", DeleteWordRight, c),
+        KeyBinding::new(&word("backspace"), DeleteWordLeft, c),
+        KeyBinding::new(&word("delete"), DeleteWordRight, c),
         KeyBinding::new("left", Left, c),
         KeyBinding::new("right", Right, c),
         KeyBinding::new("up", Up, c),
         KeyBinding::new("down", Down, c),
-        KeyBinding::new("ctrl-left", WordLeft, c),
-        KeyBinding::new("ctrl-right", WordRight, c),
+        KeyBinding::new(&word("left"), WordLeft, c),
+        KeyBinding::new(&word("right"), WordRight, c),
         KeyBinding::new("shift-left", SelectLeft, c),
         KeyBinding::new("shift-right", SelectRight, c),
         KeyBinding::new("shift-up", SelectUp, c),
         KeyBinding::new("shift-down", SelectDown, c),
-        KeyBinding::new("ctrl-shift-left", SelectWordLeft, c),
-        KeyBinding::new("ctrl-shift-right", SelectWordRight, c),
+        KeyBinding::new(&word("shift-left"), SelectWordLeft, c),
+        KeyBinding::new(&word("shift-right"), SelectWordRight, c),
         KeyBinding::new("home", Home, c),
         KeyBinding::new("end", End, c),
         KeyBinding::new("shift-home", SelectHome, c),
         KeyBinding::new("shift-end", SelectEnd, c),
-        KeyBinding::new("ctrl-home", Top, c),
-        KeyBinding::new("ctrl-end", Bottom, c),
-        KeyBinding::new("ctrl-shift-home", SelectTop, c),
-        KeyBinding::new("ctrl-shift-end", SelectBottom, c),
-        KeyBinding::new("ctrl-a", SelectAll, c),
-        KeyBinding::new("ctrl-c", Copy, c),
+        KeyBinding::new("secondary-home", Top, c),
+        KeyBinding::new("secondary-end", Bottom, c),
+        KeyBinding::new("secondary-shift-home", SelectTop, c),
+        KeyBinding::new("secondary-shift-end", SelectBottom, c),
+        KeyBinding::new("secondary-a", SelectAll, c),
+        KeyBinding::new("secondary-c", Copy, c),
         KeyBinding::new("ctrl-insert", Copy, c),
-        KeyBinding::new("ctrl-x", Cut, c),
+        KeyBinding::new("secondary-x", Cut, c),
         KeyBinding::new("shift-delete", Cut, c),
-        KeyBinding::new("ctrl-v", Paste, c),
+        KeyBinding::new("secondary-v", Paste, c),
         KeyBinding::new("shift-insert", Paste, c),
         KeyBinding::new("enter", Enter, c),
         KeyBinding::new("shift-enter", Enter, c),
-        KeyBinding::new("ctrl-enter", Submit, c),
+        KeyBinding::new("secondary-enter", Submit, c),
+    ]);
+    // On a Mac, Cmd with the arrows goes to the ends of the line and of the text.
+    #[cfg(target_os = "macos")]
+    cx.bind_keys([
+        KeyBinding::new("cmd-left", Home, c),
+        KeyBinding::new("cmd-right", End, c),
+        KeyBinding::new("cmd-shift-left", SelectHome, c),
+        KeyBinding::new("cmd-shift-right", SelectEnd, c),
+        KeyBinding::new("cmd-up", Top, c),
+        KeyBinding::new("cmd-down", Bottom, c),
+        KeyBinding::new("cmd-shift-up", SelectTop, c),
+        KeyBinding::new("cmd-shift-down", SelectBottom, c),
     ]);
 }
 
 pub enum TextFieldEvent {
     /// The person changed the text (not `set_text` or `clear`).
     Changed,
-    /// Enter on a one-line field, or Ctrl+Enter on either kind.
+    /// Enter on a one-line field, or Ctrl+Enter (Cmd+Enter on a Mac) on either kind.
     Submit,
 }
 
@@ -139,7 +156,7 @@ impl TextField {
     /// Created inside `cx.new`. `max_chars` counts characters, not bytes.
     pub fn new(cx: &mut Context<Self>, multiline: bool, max_chars: usize) -> TextField {
         TextField {
-            focus: cx.focus_handle(),
+            focus: cx.focus_handle().tab_stop(true),
             buf: Buffer { multiline, max_chars, ..Default::default() },
             placeholder: SharedString::default(),
             lines: (3, 6),
@@ -551,7 +568,12 @@ impl Render for TextField {
         self.blink(focused, cx);
         let colors = Colors { text: t.text, placeholder: t.text3, selection: t.accent.opacity(0.3), caret: t.text };
         let hover = t.control_hover;
+        let role = if self.buf.multiline { Role::MultilineTextInput } else { Role::TextInput };
         div()
+            .id("text-field")
+            .role(role)
+            .aria_label(self.placeholder.clone())
+            .aria_value(SharedString::from(self.buf.text.clone()))
             .key_context(CONTEXT)
             .track_focus(&self.focus)
             .cursor(CursorStyle::IBeam)

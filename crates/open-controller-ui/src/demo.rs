@@ -30,6 +30,7 @@ pub(crate) fn pad(key: PadKey, name: &str, brand: Brand, family: Family, (vendor
         input: PadState::default(),
         gyro: None,
         aim: (0, 0),
+        gyro_on: false,
         can_power_off: false,
         vendor,
         product,

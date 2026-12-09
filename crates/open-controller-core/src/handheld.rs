@@ -9,12 +9,17 @@
 //! other projects document about these machines.
 
 use crate::extras::HANDHELD;
+use crate::mapping::PadState;
+use crate::side::{self, Ctx, Polled, SideReader};
 use crossbeam_channel::Sender;
+use std::cell::Cell;
+use std::rc::Rc;
 #[cfg(windows)]
 use std::sync::OnceLock;
 use std::sync::atomic::AtomicBool;
 #[cfg(windows)]
 use std::sync::atomic::Ordering;
+use std::time::Instant;
 
 /// Where a button's presses come from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -214,6 +219,38 @@ fn bios_string(value: &str) -> Option<String> {
 
 /// A change in the buttons of the machine's built-in controller: all that are held now.
 pub type Held = u64;
+
+/// The machine's own buttons as its built-in controller reads them: what the engine last took in
+/// from the reader threads, shared by every controller games read directly here.
+pub(crate) struct Buttons {
+    held: Rc<Cell<Held>>,
+    seen: Held,
+}
+
+impl Buttons {
+    pub(crate) fn new(held: Rc<Cell<Held>>) -> Buttons {
+        Buttons { held, seen: 0 }
+    }
+}
+
+impl SideReader for Buttons {
+    fn kind(&self) -> side::Kind {
+        side::Kind::Handheld
+    }
+
+    fn poll(&mut self, cx: &Ctx, _: Instant) -> Polled {
+        let held = self.held.get();
+        let changed = std::mem::replace(&mut self.seen, held) != held;
+        Polled { input: changed && cx.native, ..Polled::default() }
+    }
+
+    /// Merged into the built-in controller's own, while games read it directly.
+    fn apply(&self, cx: &Ctx, state: &mut PadState, _: Instant) {
+        if cx.native {
+            state.buttons |= self.held.get();
+        }
+    }
+}
 
 /// The thread reading the maker's HID interface. Dropped, it stops, is waited for and lets go of
 /// HIDAPI, on the thread SDL runs on, which must drop it before SDL quits: HIDAPI counts its

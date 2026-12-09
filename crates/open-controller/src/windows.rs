@@ -36,7 +36,7 @@ pub fn restore(data_dir: &std::path::Path) -> i32 {
     match hidhide::restore(&data_dir.join(hidhide::JOURNAL_FILE)) {
         Ok(()) => 0,
         Err(e) => {
-            eprintln!("open-controller: {e}");
+            open_controller_core::oc_log!("{e}");
             1
         }
     }
@@ -124,19 +124,19 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             let Ok(mut s) = cell.try_borrow_mut() else { return false };
             let Some(s) = s.as_mut() else { return true };
             match m {
-                // A snapshot changes only the count; the preferences (a registry read and the
-                // whole menu) only when they change.
+                // A snapshot changes only the controllers and their profiles; the preferences (a
+                // registry read and the whole menu) only when they change.
                 Msg::Snapshot => {
-                    let n = s.control.engine.pad_count();
+                    let (snapshot, _) = s.control.engine.published();
                     if let Some(t) = s.tray.as_mut() {
-                        t.set_count(n);
+                        t.set_pads(&snapshot);
                     }
                 }
                 Msg::Prefs => {
-                    let (n, prefs) = (s.control.engine.pad_count(), s.control.prefs());
+                    let ((snapshot, _), prefs) = (s.control.engine.published(), s.control.prefs());
                     if let Some(t) = s.tray.as_mut() {
                         t.sync(prefs);
-                        t.set_count(n);
+                        t.set_pads(&snapshot);
                     }
                 }
                 Msg::Open => open_window(),
@@ -171,6 +171,8 @@ pub fn run(control: &Arc<Control>, _: MainLoop, args: &Args) {
     let tray = Tray::install(control.prefs(), control.clone());
     foreground::watch();
     STATE.with_borrow_mut(|s| *s = Some(MainState { control: control.clone(), tray }));
+    // The controllers the engine found before the icon was there.
+    control.post(Msg::Snapshot);
     if !args.minimized {
         open_window();
     }

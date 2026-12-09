@@ -5,7 +5,7 @@
 //! front cannot be read nor the window opened.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 const ID: &str = open_controller_core::APP_ID;
 
@@ -41,7 +41,13 @@ fn unit_contents() -> Option<String> {
 }
 
 fn systemctl(args: &[&str]) -> bool {
-    Command::new("systemctl").arg("--user").args(args).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+    open_controller_core::proc::hidden("systemctl")
+        .arg("--user")
+        .args(args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
 }
 
 /// Whether this session's desktop starts the user services of `graphical-session.target`, as

@@ -2,131 +2,26 @@
 //! set for both or one each, from a choice or typed in; a live picture of what games get;
 //! measuring a stick to set its centre, deadzone and full tilt; and a stick as the d-pad.
 
-use crate::text_field::{TextField, TextFieldEvent};
+use crate::numbers::{heading, setting};
 use crate::theme::{Theme, radius};
 use crate::ui::{MainView, PadId};
-use crate::widgets::{self, Kind, button, caption, card, labelled, strong};
-use gpui::prelude::FluentBuilder;
+use crate::widgets::{self, Kind, button, caption, card, strong};
 use gpui::{
-    AnyElement, AppContext, Bounds, Context, Div, Entity, Focusable, Hsla, InteractiveElement, IntoElement, ParentElement, PathBuilder,
-    Pixels, Point, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, canvas, div, point, px,
+    AnyElement, Bounds, Context, Div, Hsla, IntoElement, ParentElement, PathBuilder, Pixels, Point, SharedString,
+    StatefulInteractiveElement, Styled, Window, canvas, div, point, px,
 };
 use open_controller_core::i18n::{Text, fill};
 use open_controller_core::mapping::{PadState, axis};
 use open_controller_core::motion::{self, EDGE_SECTORS, Edge, Rest};
+use open_controller_core::number;
 use open_controller_core::profile::{DpadStick, Edit, Shape, Sticks};
 use open_controller_core::{PadKey, PadView};
 use std::f32::consts::PI;
 use std::time::{Duration, Instant};
 
-/// One setting of a stick's shape.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Knob {
-    Deadzone,
-    AntiDeadzone,
-    FullTilt,
-    Curve,
-}
-
-/// Picked in a row of choices when the value is none of them.
-const OTHER: u16 = u16::MAX;
-
-impl Knob {
-    fn id(self) -> &'static str {
-        match self {
-            Knob::Deadzone => "deadzone",
-            Knob::AntiDeadzone => "anti-deadzone",
-            Knob::FullTilt => "full-tilt",
-            Knob::Curve => "curve",
-        }
-    }
-
-    fn get(self, s: Shape) -> u16 {
-        match self {
-            Knob::Deadzone => u16::from(s.deadzone),
-            Knob::AntiDeadzone => u16::from(s.anti_deadzone),
-            Knob::FullTilt => u16::from(s.full_tilt),
-            Knob::Curve => s.curve,
-        }
-    }
-
-    /// `v` within the knob's range.
-    fn set(self, s: Shape, v: u16) -> Shape {
-        let (lo, hi) = self.range();
-        let v = v.clamp(lo, hi);
-        match self {
-            Knob::Deadzone => Shape { deadzone: v as u8, ..s },
-            Knob::AntiDeadzone => Shape { anti_deadzone: v as u8, ..s },
-            Knob::FullTilt => Shape { full_tilt: v as u8, ..s },
-            Knob::Curve => Shape { curve: v, ..s },
-        }
-    }
-
-    fn range(self) -> (u16, u16) {
-        match self {
-            Knob::Deadzone => (0, u16::from(Shape::MAX_DEADZONE)),
-            Knob::AntiDeadzone => (0, u16::from(Shape::MAX_ANTI_DEADZONE)),
-            Knob::FullTilt => (u16::from(Shape::MIN_FULL_TILT), 100),
-            Knob::Curve => (Shape::MIN_CURVE, Shape::MAX_CURVE),
-        }
-    }
-
-    fn presets(self) -> &'static [u16] {
-        match self {
-            Knob::Deadzone => &[0, 5, 10, 15, 20, 25],
-            Knob::AntiDeadzone => &[0, 10, 15, 20, 30],
-            Knob::FullTilt => &[100, 95, 90, 85, 80],
-            Knob::Curve => &[Shape::LINEAR, 150, 200, 70],
-        }
-    }
-
-    /// A value as typed in the box: percent as a whole number, the curve's power with decimals.
-    fn typed(self, v: u16, text: &Text) -> String {
-        match self {
-            Knob::Curve => power(v, text),
-            _ => v.to_string(),
-        }
-    }
-
-    /// A value as a choice shows it.
-    fn label(self, v: u16, text: &Text) -> String {
-        match (self, v) {
-            (Knob::Curve, Shape::LINEAR) => text.curve_linear.into(),
-            (Knob::Curve, 150) => text.curve_precise.into(),
-            (Knob::Curve, 200) => text.curve_very_precise.into(),
-            (Knob::Curve, 70) => text.curve_quick.into(),
-            (Knob::Curve, _) => power(v, text),
-            _ => format!("{v} %"),
-        }
-    }
-
-    /// What was typed, read either way round for decimals and with or without the percent sign;
-    /// not yet held to the range.
-    fn parse(self, s: &str) -> Option<u16> {
-        let s = s.trim().trim_end_matches('%').trim().replace(',', ".");
-        let n: f32 = s.parse().ok().filter(|n: &f32| n.is_finite() && *n >= 0.)?;
-        let v = if self == Knob::Curve { n * 100. } else { n };
-        (v <= f32::from(u16::MAX - 1)).then(|| v.round() as u16)
-    }
-}
-
-/// A curve's power in hundredths as a person writes it: 150 is 1.5, 200 is 2.
-fn power(v: u16, text: &Text) -> String {
-    let s = format!("{}.{:02}", v / 100, v % 100);
-    s.trim_end_matches('0').trim_end_matches('.').replace('.', text.decimal)
-}
-
 /// A share of a stick's travel in tenths of a percent, as a person reads it.
 fn tenths(v: u16, text: &Text) -> String {
     format!("{}.{}", v / 10, v % 10).replace('.', text.decimal)
-}
-
-/// The box a value is typed into, open under one of the settings.
-pub struct Custom {
-    knob: Knob,
-    right: bool,
-    field: Entity<TextField>,
-    _events: Subscription,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -248,30 +143,8 @@ impl Measuring {
     }
 }
 
-/// A choice styled as the others in a row, for the value typed in.
-fn other_choice(id: &'static str, label: impl Into<SharedString>, on: bool, t: &Theme) -> gpui::Stateful<Div> {
-    div()
-        .id((id, 99usize))
-        .flex()
-        .items_center()
-        .justify_center()
-        .min_w(px(56.))
-        .h(px(30.))
-        .px(px(10.))
-        .rounded(px(radius::CHIP))
-        .cursor_pointer()
-        .when(on, |d| d.bg(t.layer).border_1().border_color(t.stroke_strong))
-        .when(!on, |d| d.hover(move |s| s.bg(t.layer.opacity(0.5))))
-        .child(caption(label.into(), if on { t.text } else { t.text2 }))
-}
-
-/// A setting's name, with what it does behind an info mark.
-fn setting(label: &'static str, tip: &'static str, t: &Theme) -> Div {
-    div().flex().flex_col().gap(px(8.)).child(labelled(strong(label, t.text), tip, t))
-}
-
 /// A circle as a path of short lines.
-fn circle(b: &mut PathBuilder, c: Point<Pixels>, r: f32) {
+pub(crate) fn circle(b: &mut PathBuilder, c: Point<Pixels>, r: f32) {
     let n = 48;
     for i in 0..=n {
         let a = i as f32 / n as f32 * 2. * PI;
@@ -280,34 +153,34 @@ fn circle(b: &mut PathBuilder, c: Point<Pixels>, r: f32) {
     }
 }
 
-fn paint(b: PathBuilder, color: Hsla, window: &mut Window) {
+pub(crate) fn paint(b: PathBuilder, color: Hsla, window: &mut Window) {
     if let Ok(p) = b.build() {
         window.paint_path(p, color);
     }
 }
 
-fn disc(c: Point<Pixels>, r: f32, color: Hsla, window: &mut Window) {
+pub(crate) fn disc(c: Point<Pixels>, r: f32, color: Hsla, window: &mut Window) {
     let mut b = PathBuilder::fill();
     circle(&mut b, c, r);
     b.close();
     paint(b, color, window);
 }
 
-fn ring(c: Point<Pixels>, r: f32, width: f32, color: Hsla, window: &mut Window) {
+pub(crate) fn ring(c: Point<Pixels>, r: f32, width: f32, color: Hsla, window: &mut Window) {
     let mut b = PathBuilder::stroke(px(width));
     circle(&mut b, c, r);
     paint(b, color, window);
 }
 
-fn line(a: Point<Pixels>, z: Point<Pixels>, width: f32, color: Hsla, window: &mut Window) {
+pub(crate) fn line(a: Point<Pixels>, z: Point<Pixels>, width: f32, color: Hsla, window: &mut Window) {
     let mut b = PathBuilder::stroke(px(width));
     b.move_to(a);
     b.line_to(z);
     paint(b, color, window);
 }
 
-const PLOT: f32 = 168.;
-const INSET: f32 = 14.;
+pub(crate) const PLOT: f32 = 168.;
+pub(crate) const INSET: f32 = 14.;
 
 /// A stick's travel from its centre, 0 to 1.
 fn travel(at: [i16; 2], centre: [i16; 2]) -> f32 {
@@ -410,75 +283,6 @@ fn stick_view(at: [i16; 2], shape: Shape, centre: [i16; 2], reached: Option<Edge
 }
 
 impl MainView {
-    /// Changes one setting of the shape a stick uses.
-    fn set_knob(&mut self, key: PadKey, knob: Knob, right: bool, v: u16, cx: &mut Context<Self>) {
-        let Some(pad) = self.pad(key, cx) else { return };
-        let s = pad.profiles.active().sticks;
-        let shape = knob.set(s.shape(right), v);
-        self.edit_now(key, Edit::Sticks(s.with_shape(right, shape)), cx);
-    }
-
-    fn open_custom(&mut self, key: PadKey, knob: Knob, right: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(pad) = self.pad(key, cx) else { return };
-        let text = self.model.read(cx).text();
-        let now = knob.get(pad.profiles.active().sticks.shape(right));
-        let field = cx.new(|cx| TextField::new(cx, false, 6));
-        field.update(cx, |f, cx| f.set_text_selected(&knob.typed(now, text), cx));
-        let events = cx.subscribe_in(&field, window, move |this, field, ev, window, cx| {
-            let typed = knob.parse(&field.read(cx).text());
-            let (lo, hi) = knob.range();
-            match ev {
-                // As it is typed, a value in range applies right away; one out of it waits.
-                TextFieldEvent::Changed => {
-                    if let Some(v) = typed.filter(|v| (lo..=hi).contains(v)) {
-                        this.set_knob(key, knob, right, v, cx);
-                    }
-                }
-                TextFieldEvent::Submit => {
-                    if let Some(v) = typed {
-                        this.set_knob(key, knob, right, v, cx);
-                    }
-                    this.close_custom(window, cx);
-                }
-            }
-        });
-        field.focus_handle(cx).focus(window, cx);
-        self.page.custom = Some(Custom { knob, right, field, _events: events });
-        cx.notify();
-    }
-
-    pub fn close_custom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.page.custom = None;
-        self.focus.focus(window, cx);
-        cx.notify();
-    }
-
-    /// The choices for one setting, the value typed in among them, and the box when it is open.
-    fn knob_row(&self, key: PadKey, knob: Knob, right: bool, shape: Shape, text: &'static Text, cx: &mut Context<Self>) -> Div {
-        let t = self.theme;
-        let v = knob.get(shape);
-        let presets = knob.presets();
-        let open = self.page.custom.as_ref().filter(|c| c.knob == knob && c.right == right);
-        let other = !presets.contains(&v);
-        let picked = if other || open.is_some() { OTHER } else { v };
-        let choices = presets.iter().map(|&p| (p, knob.label(p, text).into())).collect();
-        let label = if other { fill(text.custom_value_is, knob.label(v, text)) } else { text.custom_value.to_string() };
-        let row = widgets::segmented_track(knob.id(), choices, picked, &t, cx, move |this, v, cx| {
-            this.page.custom = None;
-            this.set_knob(key, knob, right, v, cx);
-        })
-        .child(
-            other_choice(knob.id(), label, picked == OTHER, &t)
-                .on_click(cx.listener(move |this, _, window, cx| this.open_custom(key, knob, right, window, cx))),
-        );
-        let (lo, hi) = knob.range();
-        let unit = |v: u16| if knob == Knob::Curve { power(v, text) } else { format!("{v} %") };
-        let hint = fill(&fill(text.custom_range, unit(lo)), unit(hi));
-        div().flex().flex_col().gap(px(8.)).child(div().flex().min_w(px(0.)).child(row)).when_some(open, |d, c| {
-            d.child(div().flex().items_center().gap(px(12.)).child(div().w(px(96.)).child(c.field.clone())).child(caption(hint, t.text2)))
-        })
-    }
-
     fn start_measure(&mut self, key: PadKey, sticks: Vec<bool>, window: &mut Window, cx: &mut Context<Self>) {
         if self.page.custom.is_some() {
             self.close_custom(window, cx);
@@ -586,7 +390,7 @@ impl MainView {
             button("measure", label, Kind::Standard, &t)
                 .on_click(cx.listener(move |this, _, window, cx| this.start_measure(key, sticks.clone(), window, cx)))
         };
-        setting(title, text.measure_desc, &t)
+        setting(title, "", text.measure_desc, false, &t)
             .children(lines.into_iter().map(|(l, color)| caption(l, color)))
             .child(div().flex().child(action))
     }
@@ -668,44 +472,33 @@ impl MainView {
             )
         });
 
-        let knob = |label, desc, k| (label, desc, k);
-        let knobs = [
-            knob(text.deadzone, text.deadzone_desc, Knob::Deadzone),
-            knob(text.anti_deadzone, text.anti_deadzone_desc, Knob::AntiDeadzone),
-            knob(text.full_tilt, text.full_tilt_desc, Knob::FullTilt),
-            knob(text.curve, text.curve_desc, Knob::Curve),
-        ];
-        let rows: Vec<Div> = knobs
-            .into_iter()
-            .map(|(label, desc, k)| setting(label, desc, &t).child(self.knob_row(key, k, right, shape, text, cx)))
-            .collect();
+        let rows: Vec<Div> = number::STICKS.iter().map(|&n| self.number(pad, n, usize::from(right), text, cx)).collect();
 
-        let dpad = widgets::segmented(
+        let dpad = widgets::segmented_marked(
             "dpad-stick",
             vec![(DpadStick::Off, text.off.into()), (DpadStick::Left, text.stick_left.into()), (DpadStick::Right, text.stick_right.into())],
             s.dpad,
+            Some(DpadStick::Off),
             &t,
             cx,
             move |this, v, cx| this.edit_now(key, Edit::Sticks(Sticks { dpad: v, ..s }), cx),
         );
-        let triggers = widgets::segmented("triggers-stick", crate::tuning::axis_choices(text), s.triggers, &t, cx, move |this, v, cx| {
-            this.edit_now(key, Edit::Sticks(Sticks { triggers: v, ..s }), cx)
-        });
-        card(&t)
+        let reset = (number::reset::sticks(s) != s).then(|| Edit::Sticks(number::reset::sticks(s)));
+        let main = card(&t)
             .flex()
             .flex_col()
             .gap(px(20.))
             .p(px(20.))
             .max_w(px(760.))
+            .child(heading(text.nav_sticks, "", None, self.reset_link("sticks-reset", key, reset, cx), text, &t))
             .child(same)
             .children(which)
             .child(preview)
             .child(self.measure_block(pad, sticks, text, cx))
             .children(centre_note)
             .children(rows)
-            .child(setting(text.dpad_stick, text.dpad_stick_desc, &t).child(dpad))
-            .child(setting(text.triggers_stick, text.triggers_stick_desc, &t).child(triggers))
-            .into_any_element()
+            .child(setting(text.dpad_stick, "", text.dpad_stick_desc, false, &t).child(dpad));
+        div().flex().flex_col().gap(px(20.)).child(main).children(self.flick_card(pad, text, cx)).into_any_element()
     }
 }
 
@@ -715,36 +508,9 @@ mod tests {
     use open_controller_core::i18n::{EN, PT};
 
     #[test]
-    fn typed_values_read_either_way() {
-        assert_eq!(Knob::Deadzone.parse(" 12 % "), Some(12));
-        assert_eq!(Knob::Deadzone.parse("7.6"), Some(8));
-        assert_eq!(Knob::Curve.parse("1,5"), Some(150));
-        assert_eq!(Knob::Curve.parse("2"), Some(200));
-        assert_eq!(Knob::Curve.parse("0.333"), Some(33));
-        for bad in ["", "-3", "abc", "inf", "1e9"] {
-            assert_eq!(Knob::Deadzone.parse(bad), None, "{bad}");
-        }
-        assert_eq!(Knob::FullTilt.set(Shape::default(), 20).full_tilt, Shape::MIN_FULL_TILT, "held to the range");
-        assert_eq!(Knob::Curve.set(Shape::default(), 9000).curve, Shape::MAX_CURVE);
-    }
-
-    #[test]
-    fn values_as_people_write_them() {
-        assert_eq!([power(150, &EN), power(200, &EN), power(75, &PT), power(125, &PT)], ["1.5", "2", "0,75", "1,25"]);
-        assert_eq!(Knob::Curve.label(150, &EN), EN.curve_precise);
-        assert_eq!(Knob::Curve.label(180, &PT), "1,8");
-        assert_eq!(Knob::FullTilt.label(92, &EN), "92 %");
-        assert_eq!(Knob::Curve.typed(Shape::LINEAR, &EN), "1");
+    fn shares_as_people_write_them() {
         assert_eq!(tenths(34, &PT), "3,4");
-    }
-
-    #[test]
-    fn every_preset_is_within_its_range() {
-        for k in [Knob::Deadzone, Knob::AntiDeadzone, Knob::FullTilt, Knob::Curve] {
-            let (lo, hi) = k.range();
-            assert!(k.presets().iter().all(|p| (lo..=hi).contains(p)), "{k:?}");
-            assert_eq!(k.get(k.set(Shape::default(), k.presets()[1])), k.presets()[1]);
-        }
+        assert_eq!(tenths(1000, &EN), "100.0");
     }
 
     fn input(left: [i16; 2], right: [i16; 2]) -> PadState {

@@ -1,11 +1,11 @@
 //! Whether a newer release is out, asked of GitHub's API when the window opens and every few
 //! hours while it stays open (unless the user turned it off), and on Windows fetching its
-//! installer. `curl` does the requests: it ships with
-//! Windows 10 and later, macOS and every desktop Linux, so no TLS stack is built in.
+//! installer, through [`crate::net`].
 
+use crate::i18n::Text;
+use crate::net::{NetError, Request, Timing};
 #[cfg(windows)]
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 pub const RELEASES_API: &str = "https://api.github.com/repos/Brunovncs/OpenController/releases/latest";
 pub const RELEASES_PAGE: &str = "https://github.com/Brunovncs/OpenController/releases/latest";
@@ -57,35 +57,8 @@ pub fn is_newer(candidate: &str, current: &str) -> bool {
     version(candidate).is_some_and(|a| Some(a) > version(current))
 }
 
-fn curl() -> Command {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let exe = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| "C:\\Windows".into()).join("System32\\curl.exe");
-        let mut c = Command::new(exe);
-        c.creation_flags(CREATE_NO_WINDOW);
-        c
-    }
-    #[cfg(not(windows))]
-    Command::new("curl")
-}
-
-/// For small answers: all of it within 20 seconds.
-const QUICK: &[&str] = &["--max-time", "20"];
-/// For the installer, which takes minutes on a slow connection: given up on only when it stalls.
-#[cfg(windows)]
-const LONG: &[&str] = &["--connect-timeout", "15", "--speed-limit", "1024", "--speed-time", "30"];
-
-fn fetch(url: &str, timing: &[&str]) -> Result<Vec<u8>, String> {
-    let out = curl()
-        .args(["--silent", "--show-error", "--fail", "--location", "--proto", "=https", "--proto-redir", "=https"])
-        .args(timing)
-        .args(["--header", "Accept: application/vnd.github+json", "--user-agent", "open-controller"])
-        .arg(url)
-        .output()
-        .map_err(|e| format!("could not run curl: {e}"))?;
-    if out.status.success() { Ok(out.stdout) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
+fn fetch(url: &str, timing: Timing) -> Result<Vec<u8>, NetError> {
+    Request::get(url).timing(timing).header("Accept: application/vnd.github+json").send().map(|r| r.body)
 }
 
 /// Which Windows installer this machine takes: the ARM64 one on ARM64 Windows, also from the x64
@@ -127,51 +100,36 @@ fn parse_for(json: &[u8], arch: &str) -> Result<Release, String> {
 }
 
 /// The latest release, if it is newer than this one.
-pub fn check() -> Result<Option<Release>, String> {
-    let r = match fetch(RELEASES_API, QUICK).and_then(|json| parse(&json)) {
+pub fn check() -> Result<Option<Release>, NetError> {
+    let r = match fetch(RELEASES_API, Timing::Quick).and_then(|json| parse(&json).map_err(NetError::Other)) {
         Ok(r) => r,
         // GitHub's API answers 60 requests an hour from one address without an account, which a
         // VPN or a shared network uses up for everyone behind it. Its web pages have no such limit.
-        Err(api) => latest_from_page().map_err(|page| format!("{api}; {page}"))?,
+        Err(NetError::Offline) => return Err(NetError::Offline),
+        Err(_) => latest_from_page()?,
     };
     Ok(is_newer(&r.version, &current()).then_some(r))
 }
 
 /// The latest release as GitHub's page for it says, which sends `/releases/latest` on to the
 /// latest tag's page. Its installer is found by the name every release gives it.
-fn latest_from_page() -> Result<Release, String> {
+fn latest_from_page() -> Result<Release, NetError> {
     let to = redirect(RELEASES_PAGE)?;
-    from_tag_page(&to, arch(), |url| cfg!(windows) && exists(url)).ok_or_else(|| format!("no release tag in {to}"))
+    from_tag_page(&to, arch(), |url| cfg!(windows) && exists(url)).ok_or_else(|| NetError::Other(format!("no release tag in {to}")))
 }
 
 /// Where `url` sends to, from its `Location` header.
-fn redirect(url: &str) -> Result<String, String> {
-    let out = curl()
-        .args(["--silent", "--show-error", "--fail", "--head", "--proto", "=https"])
-        .args(QUICK)
-        .args(["--user-agent", "open-controller"])
-        .arg(url)
-        .output()
-        .map_err(|e| format!("could not run curl: {e}"))?;
-    if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
-    }
-    let headers = String::from_utf8_lossy(&out.stdout);
-    headers
+fn redirect(url: &str) -> Result<String, NetError> {
+    let headers = Request::head(url).timing(Timing::Quick).send()?.body;
+    String::from_utf8_lossy(&headers)
         .lines()
         .find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case("location")).map(|(_, v)| v.trim().to_string()))
-        .ok_or_else(|| format!("{url} sends nowhere"))
+        .ok_or_else(|| NetError::Other(format!("{url} sends nowhere")))
 }
 
 /// Whether a file is there to download.
 fn exists(url: &str) -> bool {
-    curl()
-        .args(["--silent", "--fail", "--head", "--location", "--proto", "=https", "--proto-redir", "=https"])
-        .args(QUICK)
-        .args(["--user-agent", "open-controller"])
-        .arg(url)
-        .output()
-        .is_ok_and(|o| o.status.success())
+    Request::head(url).follow().timing(Timing::Quick).send().is_ok()
 }
 
 /// The release a tag's page (`.../releases/tag/v0.9.1`) is about, with the installer for `arch`
@@ -187,36 +145,73 @@ fn from_tag_page(page: &str, arch: &str, exists: impl Fn(&str) -> bool) -> Optio
     Some(Release { version, page: page.to_string(), setup })
 }
 
+/// Why an update did not go through.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub enum UpdateError {
+    Net(NetError),
+    NoInstaller,
+    /// The installer could not be written to the disk.
+    Disk(String),
+    /// The installer did not start.
+    Launch(String),
+}
+
+impl UpdateError {
+    /// What went wrong, in the user's language, as a clause that goes into a sentence.
+    pub fn message(&self, text: &Text) -> String {
+        match self {
+            UpdateError::Net(e) => e.message(text),
+            UpdateError::NoInstaller => text.errors.no_installer.into(),
+            UpdateError::Disk(_) => text.errors.disk.into(),
+            UpdateError::Launch(_) => text.errors.not_started.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for UpdateError {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            UpdateError::Net(e) => write!(f, "{e}"),
+            UpdateError::NoInstaller => f.write_str("this release has no installer"),
+            UpdateError::Disk(e) => write!(f, "could not save the installer: {e}"),
+            UpdateError::Launch(e) => write!(f, "could not start the installer: {e}"),
+        }
+    }
+}
+
 /// Downloads the release's installer into `dir` and checks it against the SHA-256 published with
 /// it, so a broken or swapped download never runs.
 #[cfg(windows)]
-pub fn download_setup(r: &Release, dir: &Path) -> Result<PathBuf, String> {
+pub fn download_setup(r: &Release, dir: &Path) -> Result<PathBuf, UpdateError> {
     use sha2::{Digest, Sha256};
-    let (url, sha_url) = r.setup.as_ref().ok_or("this release has no installer")?;
-    let expected = String::from_utf8_lossy(&fetch(sha_url, QUICK)?).split_whitespace().next().unwrap_or_default().to_lowercase();
+    let (url, sha_url) = r.setup.as_ref().ok_or(UpdateError::NoInstaller)?;
+    let sha = fetch(sha_url, Timing::Quick).map_err(UpdateError::Net)?;
+    let expected = String::from_utf8_lossy(&sha).split_whitespace().next().unwrap_or_default().to_lowercase();
     if expected.len() != 64 {
-        return Err("the installer's checksum could not be read".into());
+        crate::oc_log!("the installer's checksum could not be read from {sha_url}");
+        return Err(UpdateError::Net(NetError::Integrity));
     }
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(dir).map_err(|e| UpdateError::Disk(e.to_string()))?;
     let file = dir.join(url.rsplit('/').next().unwrap_or("open-controller-setup.exe"));
-    let bytes = fetch(url, LONG)?;
+    let bytes = fetch(url, Timing::Long).map_err(UpdateError::Net)?;
     let got: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
     if got != expected {
-        return Err("the downloaded installer does not match its checksum".into());
+        crate::oc_log!("the downloaded installer does not match its checksum: {got}, published {expected}");
+        return Err(UpdateError::Net(NetError::Integrity));
     }
-    std::fs::write(&file, bytes).map_err(|e| e.to_string())?;
+    std::fs::write(&file, bytes).map_err(|e| UpdateError::Disk(e.to_string()))?;
     Ok(file)
 }
 
 /// Starts the installer without its wizard. It closes what is still running, replaces the
 /// programs in place, keeps the settings and starts OpenController again.
 #[cfg(windows)]
-pub fn run_setup(file: &Path) -> Result<(), String> {
-    Command::new(file)
-        .args(["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS"])
-        .spawn()
-        .map(drop)
-        .map_err(|e| format!("could not start the installer: {e}"))
+pub fn run_setup(file: &Path) -> Result<(), UpdateError> {
+    crate::proc::hidden(file).args(["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS"]).spawn().map(drop).map_err(|e| {
+        crate::oc_log!("could not start the installer: {e}");
+        UpdateError::Launch(e.to_string())
+    })
 }
 
 #[cfg(test)]

@@ -91,7 +91,7 @@ pub fn start(control: Arc<Control>, notify: Arc<Notify>) {
                     Ok(p) => break p,
                     Err(e) => {
                         if tries.is_power_of_two() || tries == 0 {
-                            eprintln!("open-controller: no pipe for the window yet: {e}");
+                            open_controller_core::oc_log!("no pipe for the window yet: {e}");
                         }
                         tries += 1;
                         std::thread::sleep(Duration::from_secs(1));

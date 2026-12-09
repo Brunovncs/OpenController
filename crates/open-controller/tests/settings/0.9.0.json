@@ -1,0 +1,847 @@
+{
+  "hide_originals": false,
+  "check_updates": false,
+  "language": "zh-cn",
+  "controllers": {
+    "model:057e:2009": {
+      "list": [
+        {
+          "name": "Shooter",
+          "bindings": {},
+          "light": "Off",
+          "brightness": 10,
+          "low_battery_flash": true,
+          "gyro": {
+            "mode": "Aiming",
+            "sensitivity": 25,
+            "invert_y": true,
+            "aim_sensitivity": 400,
+            "y_scale": 200,
+            "toggle": false,
+            "off_button": 63,
+            "acceleration": {
+              "factor": 400,
+              "from": 300,
+              "to": 600
+            },
+            "tightening": 5,
+            "anti_deadzone": 40,
+            "tilt": true
+          },
+          "sticks": {
+            "deadzone": 15,
+            "anti_deadzone": 5,
+            "full_tilt": 80,
+            "curve": 70,
+            "right": {
+              "deadzone": 12,
+              "anti_deadzone": 0,
+              "full_tilt": 100,
+              "curve": 100
+            },
+            "centre": [
+              [
+                1200,
+                -800
+              ],
+              [
+                0,
+                13107
+              ]
+            ],
+            "dpad": "Right",
+            "triggers": "LeftY"
+          },
+          "pressure": {
+            "left_trigger": 9,
+            "right_trigger": 10,
+            "keep_buttons": true,
+            "dpad": "Off",
+            "shoulders": "Off",
+            "start": 40,
+            "full": 50
+          },
+          "lab": {
+            "touch": {
+              "mode": "Off",
+              "sensitivity": 100,
+              "friction_ms": 180,
+              "tap": true,
+              "scroll": true
+            },
+            "flick": {
+              "enabled": false,
+              "counts_per_turn": 3600,
+              "duration_ms": 80,
+              "threshold": 85,
+              "gyro_mouse": true,
+              "gyro_sensitivity": 10
+            },
+            "triggers": [
+              {
+                "mode": "Normal",
+                "soft": 25,
+                "full": 90,
+                "hysteresis": 3,
+                "delay_ms": 100,
+                "soft_button": 9,
+                "full_button": 0,
+                "exclusive": true
+              },
+              {
+                "mode": "Normal",
+                "soft": 25,
+                "full": 90,
+                "hysteresis": 3,
+                "delay_ms": 100,
+                "soft_button": 9,
+                "full_button": 0,
+                "exclusive": true
+              }
+            ],
+            "debounce_ms": 0,
+            "dsu": false,
+            "dynamic": {
+              "mode": "Rumble",
+              "period_ms": 4000,
+              "idle_seconds": 600
+            },
+            "adaptive_enabled": false,
+            "adaptive": [
+              {
+                "mode": "Off",
+                "start": 3,
+                "end": 7,
+                "strength": 3,
+                "frequency": 20
+              },
+              {
+                "mode": "Off",
+                "start": 3,
+                "end": 7,
+                "strength": 3,
+                "frequency": 20
+              }
+            ]
+          },
+          "programs": [
+            "cod.exe"
+          ]
+        }
+      ],
+      "active": 0,
+      "native": true,
+      "native_light": true,
+      "mic_control": true,
+      "xbox": false,
+      "model": "onikuma-c1",
+      "output": "Xbox360"
+    },
+    "serial:98b6e9a1c2d3": {
+      "list": [
+        {
+          "name": "Racing",
+          "bindings": {
+            "16": {
+              "Xbox": "LeftStick"
+            },
+            "17": {
+              "Xbox": "RightTrigger"
+            }
+          },
+          "light": "Battery",
+          "brightness": 100,
+          "low_battery_flash": false,
+          "gyro": {
+            "mode": "Always",
+            "sensitivity": 400,
+            "invert_y": false,
+            "aim_sensitivity": null,
+            "y_scale": 25,
+            "toggle": false,
+            "off_button": 10,
+            "acceleration": {
+              "factor": 150,
+              "from": 60,
+              "to": 180
+            },
+            "tightening": 30,
+            "anti_deadzone": 0,
+            "tilt": false
+          },
+          "sticks": {
+            "deadzone": 0,
+            "anti_deadzone": 10,
+            "full_tilt": 92,
+            "curve": 150,
+            "right": {
+              "deadzone": 4,
+              "anti_deadzone": 6,
+              "full_tilt": 95,
+              "curve": 200
+            },
+            "centre": [
+              [
+                -420,
+                310
+              ],
+              [
+                96,
+                -128
+              ]
+            ],
+            "dpad": "Off",
+            "triggers": "LeftX"
+          },
+          "pressure": {
+            "left_trigger": null,
+            "right_trigger": 3,
+            "keep_buttons": false,
+            "dpad": "Left",
+            "shoulders": "Off",
+            "start": 0,
+            "full": 100
+          },
+          "lab": {
+            "touch": {
+              "mode": "Trackball",
+              "sensitivity": 60,
+              "friction_ms": 900,
+              "tap": true,
+              "scroll": false
+            },
+            "flick": {
+              "enabled": false,
+              "counts_per_turn": 3600,
+              "duration_ms": 80,
+              "threshold": 85,
+              "gyro_mouse": true,
+              "gyro_sensitivity": 10
+            },
+            "triggers": [
+              {
+                "mode": "HipFire",
+                "soft": 25,
+                "full": 90,
+                "hysteresis": 3,
+                "delay_ms": 250,
+                "soft_button": 9,
+                "full_button": 0,
+                "exclusive": true
+              },
+              {
+                "mode": "Normal",
+                "soft": 25,
+                "full": 90,
+                "hysteresis": 3,
+                "delay_ms": 100,
+                "soft_button": 9,
+                "full_button": 0,
+                "exclusive": true
+              }
+            ],
+            "debounce_ms": 0,
+            "dsu": false,
+            "dynamic": {
+              "mode": "Breathe",
+              "period_ms": 2000,
+              "idle_seconds": 0
+            },
+            "adaptive_enabled": false,
+            "adaptive": [
+              {
+                "mode": "Vibration",
+                "start": 0,
+                "end": 9,
+                "strength": 8,
+                "frequency": 60
+              },
+              {
+                "mode": "Off",
+                "start": 3,
+                "end": 7,
+                "strength": 3,
+                "frequency": 20
+              }
+            ]
+          },
+          "programs": [
+            "forzahorizon5.exe",
+            "dirtrally2.exe"
+          ]
+        }
+      ],
+      "active": 0,
+      "native": false,
+      "native_light": false,
+      "mic_control": false,
+      "xbox": true,
+      "model": null,
+      "output": "Xbox360"
+    },
+    "serial:e417d8bc366c": {
+      "list": [
+        {
+          "name": "",
+          "bindings": {
+            "15": {
+              "Keys": {
+                "mods": 0,
+                "key": 116
+              }
+            },
+            "16": {
+              "Xbox": "A"
+            },
+            "17": {
+              "Macro": [
+                {
+                  "Keys": {
+                    "mods": 3,
+                    "key": 83
+                  }
+                },
+                {
+                  "Wait": 40
+                },
+                {
+                  "Keys": {
+                    "mods": 0,
+                    "key": 13
+                  }
+                },
+                {
+                  "Xbox": [
+                    "A",
+                    "Up"
+                  ]
+                }
+              ]
+            },
+            "18": {
+              "Keys": {
+                "mods": 4,
+                "key": 0
+              }
+            },
+            "19": {
+              "Xbox": "Guide"
+            },
+            "20": {
+              "Combo": [
+                "LeftBumper",
+                "RightBumper",
+                "View"
+              ]
+            }
+          },
+          "light": {
+            "Color": [
+              255,
+              80,
+              0
+            ]
+          },
+          "brightness": 60,
+          "low_battery_flash": true,
+          "gyro": {
+            "mode": {
+              "Holding": 9
+            },
+            "sensitivity": 150,
+            "invert_y": true,
+            "aim_sensitivity": 80,
+            "y_scale": 100,
+            "toggle": true,
+            "off_button": null,
+            "acceleration": null,
+            "tightening": 0,
+            "anti_deadzone": 12,
+            "tilt": true
+          },
+          "sticks": {
+            "deadzone": 8,
+            "anti_deadzone": 0,
+            "full_tilt": 100,
+            "curve": 100,
+            "right": null,
+            "centre": [
+              [
+                0,
+                0
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "dpad": "Left",
+            "triggers": "RightY"
+          },
+          "pressure": {
+            "left_trigger": 2,
+            "right_trigger": 0,
+            "keep_buttons": true,
+            "dpad": "Right",
+            "shoulders": "RightX",
+            "start": 10,
+            "full": 90
+          },
+          "lab": {
+            "touch": {
+              "mode": "Mouse",
+              "sensitivity": 150,
+              "friction_ms": 180,
+              "tap": false,
+              "scroll": true
+            },
+            "flick": {
+              "enabled": true,
+              "counts_per_turn": 5400,
+              "duration_ms": 100,
+              "threshold": 90,
+              "gyro_mouse": false,
+              "gyro_sensitivity": 25
+            },
+            "triggers": [
+              {
+                "mode": "Hair",
+                "soft": 20,
+                "full": 80,
+                "hysteresis": 5,
+                "delay_ms": 120,
+                "soft_button": 9,
+                "full_button": 0,
+                "exclusive": false
+              },
+              {
+                "mode": "TwoStage",
+                "soft": 30,
+                "full": 95,
+                "hysteresis": 3,
+                "delay_ms": 100,
+                "soft_button": 10,
+                "full_button": 1,
+                "exclusive": true
+              }
+            ],
+            "debounce_ms": 12,
+            "dsu": true,
+            "dynamic": {
+              "mode": "Rainbow",
+              "period_ms": 6000,
+              "idle_seconds": 120
+            },
+            "adaptive_enabled": true,
+            "adaptive": [
+              {
+                "mode": "Resistance",
+                "start": 2,
+                "end": 8,
+                "strength": 5,
+                "frequency": 20
+              },
+              {
+                "mode": "Click",
+                "start": 3,
+                "end": 6,
+                "strength": 6,
+                "frequency": 20
+              }
+            ]
+          },
+          "programs": []
+        },
+        {
+          "name": "Racing",
+          "bindings": {
+            "16": {
+              "Xbox": "LeftStick"
+            },
+            "17": {
+              "Xbox": "RightTrigger"
+            }
+          },
+          "light": "Battery",
+          "brightness": 100,
+          "low_battery_flash": false,
+          "gyro": {
+            "mode": "Always",
+            "sensitivity": 400,
+            "invert_y": false,
+            "aim_sensitivity": null,
+            "y_scale": 25,
+            "toggle": false,
+            "off_button": 10,
+            "acceleration": {
+              "factor": 150,
+              "from": 60,
+              "to": 180
+            },
+            "tightening": 30,
+            "anti_deadzone": 0,
+            "tilt": false
+          },
+          "sticks": {
+            "deadzone": 0,
+            "anti_deadzone": 10,
+            "full_tilt": 92,
+            "curve": 150,
+            "right": {
+              "deadzone": 4,
+              "anti_deadzone": 6,
+              "full_tilt": 95,
+              "curve": 200
+            },
+            "centre": [
+              [
+                -420,
+                310
+              ],
+              [
+                96,
+                -128
+              ]
+            ],
+            "dpad": "Off",
+            "triggers": "LeftX"
+          },
+          "pressure": {
+            "left_trigger": null,
+            "right_trigger": 3,
+            "keep_buttons": false,
+            "dpad": "Left",
+            "shoulders": "Off",
+            "start": 0,
+            "full": 100
+          },
+          "lab": {
+            "touch": {
+              "mode": "Trackball",
+              "sensitivity": 60,
+              "friction_ms": 900,
+              "tap": true,
+              "scroll": false
+            },
+            "flick": {
+              "enabled": false,
+              "counts_per_turn": 3600,
+              "duration_ms": 80,
+              "threshold": 85,
+              "gyro_mouse": true,
+              "gyro_sensitivity": 10
+            },
+            "triggers": [
+              {
+                "mode": "HipFire",
+                "soft": 25,
+                "full": 90,
+                "hysteresis": 3,
+                "delay_ms": 250,
+                "soft_button": 9,
+                "full_button": 0,
+                "exclusive": true
+              },
+              {
+                "mode": "Normal",
+                "soft": 25,
+                "full": 90,
+                "hysteresis": 3,
+                "delay_ms": 100,
+                "soft_button": 9,
+                "full_button": 0,
+                "exclusive": true
+              }
+            ],
+            "debounce_ms": 0,
+            "dsu": false,
+            "dynamic": {
+              "mode": "Breathe",
+              "period_ms": 2000,
+              "idle_seconds": 0
+            },
+            "adaptive_enabled": false,
+            "adaptive": [
+              {
+                "mode": "Vibration",
+                "start": 0,
+                "end": 9,
+                "strength": 8,
+                "frequency": 60
+              },
+              {
+                "mode": "Off",
+                "start": 3,
+                "end": 7,
+                "strength": 3,
+                "frequency": 20
+              }
+            ]
+          },
+          "programs": [
+            "forzahorizon5.exe",
+            "dirtrally2.exe"
+          ]
+        },
+        {
+          "name": "Shooter",
+          "bindings": {},
+          "light": "Off",
+          "brightness": 10,
+          "low_battery_flash": true,
+          "gyro": {
+            "mode": "Aiming",
+            "sensitivity": 25,
+            "invert_y": true,
+            "aim_sensitivity": 400,
+            "y_scale": 200,
+            "toggle": false,
+            "off_button": 63,
+            "acceleration": {
+              "factor": 400,
+              "from": 300,
+              "to": 600
+            },
+            "tightening": 5,
+            "anti_deadzone": 40,
+            "tilt": true
+          },
+          "sticks": {
+            "deadzone": 15,
+            "anti_deadzone": 5,
+            "full_tilt": 80,
+            "curve": 70,
+            "right": {
+              "deadzone": 12,
+              "anti_deadzone": 0,
+              "full_tilt": 100,
+              "curve": 100
+            },
+            "centre": [
+              [
+                1200,
+                -800
+              ],
+              [
+                0,
+                13107
+              ]
+            ],
+            "dpad": "Right",
+            "triggers": "LeftY"
+          },
+          "pressure": {
+            "left_trigger": 9,
+            "right_trigger": 10,
+            "keep_buttons": true,
+            "dpad": "Off",
+            "shoulders": "Off",
+            "start": 40,
+            "full": 50
+          },
+          "lab": {
+            "touch": {
+              "mode": "Off",
+              "sensitivity": 100,
+              "friction_ms": 180,
+              "tap": true,
+              "scroll": true
+            },
+            "flick": {
+              "enabled": false,
+              "counts_per_turn": 3600,
+              "duration_ms": 80,
+              "threshold": 85,
+              "gyro_mouse": true,
+              "gyro_sensitivity": 10
+            },
+            "triggers": [
+              {
+                "mode": "Normal",
+                "soft": 25,
+                "full": 90,
+                "hysteresis": 3,
+                "delay_ms": 100,
+                "soft_button": 9,
+                "full_button": 0,
+                "exclusive": true
+              },
+              {
+                "mode": "Normal",
+                "soft": 25,
+                "full": 90,
+                "hysteresis": 3,
+                "delay_ms": 100,
+                "soft_button": 9,
+                "full_button": 0,
+                "exclusive": true
+              }
+            ],
+            "debounce_ms": 0,
+            "dsu": false,
+            "dynamic": {
+              "mode": "Rumble",
+              "period_ms": 4000,
+              "idle_seconds": 600
+            },
+            "adaptive_enabled": false,
+            "adaptive": [
+              {
+                "mode": "Off",
+                "start": 3,
+                "end": 7,
+                "strength": 3,
+                "frequency": 20
+              },
+              {
+                "mode": "Off",
+                "start": 3,
+                "end": 7,
+                "strength": 3,
+                "frequency": 20
+              }
+            ]
+          },
+          "programs": [
+            "cod.exe"
+          ]
+        },
+        {
+          "name": "Menus",
+          "bindings": {},
+          "light": "Player",
+          "brightness": 10,
+          "low_battery_flash": true,
+          "gyro": {
+            "mode": "Off",
+            "sensitivity": 25,
+            "invert_y": true,
+            "aim_sensitivity": 400,
+            "y_scale": 200,
+            "toggle": false,
+            "off_button": 63,
+            "acceleration": {
+              "factor": 400,
+              "from": 300,
+              "to": 600
+            },
+            "tightening": 5,
+            "anti_deadzone": 40,
+            "tilt": true
+          },
+          "sticks": {
+            "deadzone": 15,
+            "anti_deadzone": 5,
+            "full_tilt": 80,
+            "curve": 70,
+            "right": {
+              "deadzone": 12,
+              "anti_deadzone": 0,
+              "full_tilt": 100,
+              "curve": 100
+            },
+            "centre": [
+              [
+                1200,
+                -800
+              ],
+              [
+                0,
+                13107
+              ]
+            ],
+            "dpad": "Right",
+            "triggers": "LeftY"
+          },
+          "pressure": {
+            "left_trigger": 9,
+            "right_trigger": 10,
+            "keep_buttons": true,
+            "dpad": "Off",
+            "shoulders": "Off",
+            "start": 40,
+            "full": 50
+          },
+          "lab": {
+            "touch": {
+              "mode": "Off",
+              "sensitivity": 100,
+              "friction_ms": 180,
+              "tap": true,
+              "scroll": true
+            },
+            "flick": {
+              "enabled": false,
+              "counts_per_turn": 3600,
+              "duration_ms": 80,
+              "threshold": 85,
+              "gyro_mouse": true,
+              "gyro_sensitivity": 10
+            },
+            "triggers": [
+              {
+                "mode": "Normal",
+                "soft": 25,
+                "full": 90,
+                "hysteresis": 3,
+                "delay_ms": 100,
+                "soft_button": 9,
+                "full_button": 0,
+                "exclusive": true
+              },
+              {
+                "mode": "Normal",
+                "soft": 25,
+                "full": 90,
+                "hysteresis": 3,
+                "delay_ms": 100,
+                "soft_button": 9,
+                "full_button": 0,
+                "exclusive": true
+              }
+            ],
+            "debounce_ms": 0,
+            "dsu": false,
+            "dynamic": {
+              "mode": "Rumble",
+              "period_ms": 4000,
+              "idle_seconds": 600
+            },
+            "adaptive_enabled": false,
+            "adaptive": [
+              {
+                "mode": "Off",
+                "start": 3,
+                "end": 7,
+                "strength": 3,
+                "frequency": 20
+              },
+              {
+                "mode": "Off",
+                "start": 3,
+                "end": 7,
+                "strength": 3,
+                "frequency": 20
+              }
+            ]
+          },
+          "programs": [
+            "cod.exe"
+          ]
+        }
+      ],
+      "active": 1,
+      "native": false,
+      "native_light": false,
+      "mic_control": false,
+      "xbox": false,
+      "model": null,
+      "output": "DualShock4"
+    }
+  },
+  "virtual_driver": "Viiper",
+  "split_joycons": true,
+  "mappings": {
+    "0300be79790000000600000000000000": "0300be79790000000600000000000000,Pad,a:b2,b:b1,x:b3,y:b0,platform:Windows,"
+  }
+}

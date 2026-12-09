@@ -19,6 +19,7 @@ use open_controller_core::i18n::{Lang, Text, fill};
 use open_controller_core::ipc::ToTray;
 use open_controller_core::keyboard;
 use open_controller_core::mapping::{self, HidBytes, RawInput, axis};
+use open_controller_core::net::NetError;
 use open_controller_core::platform::VirtualDriver;
 use open_controller_core::rating::{self, Rating};
 use open_controller_core::report::{self, Diagnosis, Submission};
@@ -27,6 +28,8 @@ use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
 const MONO: &str = "Consolas";
+/// How many of the log's last lines a report carries.
+const LOG_LINES: usize = 40;
 
 /// SDL's gamepad buttons, then the ones OpenController adds, by bit.
 const BUTTON_NAMES: [&str; 43] = [
@@ -81,7 +84,7 @@ pub enum Stage {
     Editing,
     Sending,
     Sent,
-    Failed(String),
+    Failed(NetError),
 }
 
 pub struct Report {
@@ -101,6 +104,8 @@ pub struct Report {
     pub asked_press: bool,
     /// The system's name, read away from the interface thread when the dialog opens.
     pub system: Option<String>,
+    /// The log's last lines, read with the system's name.
+    pub log: Vec<String>,
     /// The controller as it was when the dialog opened, kept should it disconnect.
     pub pad: PadView,
     /// Buttons seen pressed while the dialog is open, and how far each axis went.
@@ -355,6 +360,8 @@ fn assignments(bindings: &Bindings) -> String {
             Action::Macro(steps) => format!("macro of {} steps", steps.len()),
             Action::Off => "nothing".into(),
             Action::Repeat(b) => format!("Xbox {b}, repeated"),
+            Action::NextProfile => "next profile".into(),
+            Action::PreviousProfile => "previous profile".into(),
         };
         format!("{name} → {does}")
     };
@@ -547,6 +554,12 @@ pub fn compose(r: &Report, diagnosis: Option<&Diagnosis>, snapshot: &Snapshot, l
             let _ = writeln!(s, "{line}");
         }
     }
+    if !r.log.is_empty() {
+        let _ = writeln!(s, "\n== Log");
+        for line in &r.log {
+            let _ = writeln!(s, "{line}");
+        }
+    }
     // Cut between characters: a name in the log may take more than one byte per letter.
     let mut end = report::MAX_LEN.min(s.len());
     while !s.is_char_boundary(end) {
@@ -595,6 +608,7 @@ impl MainView {
             asked_message: false,
             asked_press: false,
             system: None,
+            log: Vec::new(),
             pad,
             seen: 0,
             axes: [(0, 0); axis::COUNT],
@@ -622,10 +636,14 @@ impl MainView {
         self.send(ToTray::Diagnose(key), cx);
         self.send(ToTray::RawInput(Some(key)), cx);
         cx.spawn(async move |this, cx| {
-            let system = cx.background_executor().spawn(async { report::system() }).await;
+            let (system, log) = cx
+                .background_executor()
+                .spawn(async { (report::system(), open_controller_core::log::tail(&open_controller_core::paths::data_dir(), LOG_LINES)) })
+                .await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(r) = this.report.as_mut() {
                     r.system = Some(system);
+                    r.log = log.iter().map(|l| report::scrub(l)).collect();
                     cx.notify();
                 }
             });
@@ -642,19 +660,6 @@ impl MainView {
         self.send(ToTray::RawInput(None), cx);
         self.focus.focus(window, cx);
         cx.notify();
-    }
-
-    /// Tab and Shift+Tab move between the dialog's fields.
-    pub fn report_tab(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(r) = &self.report else { return };
-        let fields = [r.model.focus_handle(cx), r.message.focus_handle(cx), r.email.focus_handle(cx)];
-        let at = fields.iter().position(|f| f.is_focused(window));
-        let next = match (at, back) {
-            (Some(i), false) => (i + 1) % fields.len(),
-            (Some(i), true) => (i + fields.len() - 1) % fields.len(),
-            (None, _) => 0,
-        };
-        fields[next].focus(window, cx);
     }
 
     /// The gamepad mapping of the controller a report is on, once the resident process told it;
@@ -814,8 +819,8 @@ impl MainView {
                 let arrived = r.arrived(self.mapping_of(r.id.key, &r.pad, cx).as_deref());
                 let arrived_text = if arrived.is_empty() { text.report_nothing_pressed.to_string() } else { arrived.join(", ") };
                 let failure = match state {
-                    Stage::Failed(e) if e == "rate" => Some(text.report_rate.to_string()),
-                    Stage::Failed(e) => Some(fill(text.report_failed, e)),
+                    Stage::Failed(NetError::RateLimited) => Some(text.report_rate.to_string()),
+                    Stage::Failed(e) => Some(fill(text.report_failed, e.message(text))),
                     _ => None,
                 };
                 div()
@@ -963,6 +968,18 @@ impl MainView {
 
         let dialog = div()
             .id("report-dialog")
+            .role(gpui::Role::Dialog)
+            .aria_label(if r.unknown { text.report_title_unknown } else { text.report_title })
+            // Escape closes it and Tab stays in it, wherever in it the focus is.
+            .key_context(crate::ui::REPORT)
+            .track_focus(&self.scopes.report)
+            .on_action(cx.listener(|this, _: &crate::ui::Cancel, window, cx| this.close_report(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &crate::ui::FocusNext, window, cx| crate::ui::focus_within(&this.scopes.report, false, window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::ui::FocusPrev, window, cx| crate::ui::focus_within(&this.scopes.report, true, window, cx)),
+            )
             .w_full()
             .max_w(px(560.))
             .max_h_full()

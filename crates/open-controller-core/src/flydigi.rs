@@ -26,7 +26,9 @@
 //! The Apex 3, 4 and 5 have triggers that push back: [`trigger`] sends them the Lab's effects and
 //! those of game mods made for Flydigi's app.
 
+pub(crate) mod side;
 pub mod trigger;
+pub(crate) mod writer;
 
 use crate::device::Power;
 use crate::extras::{LEFT_PADDLE1, LEFT_PADDLE2, MISC1, MISC2, MISC3, MISC4, MISC5, MISC6, RIGHT_PADDLE1, RIGHT_PADDLE2};
@@ -280,10 +282,9 @@ pub fn app_drives(vendor: u16) -> bool {
     vendor == VENDOR
 }
 
-/// Receivers whose one pad Windows lists as two gamepads, two interfaces of one USB device: the
-/// Flydigi 2.4G receiver came twice, in two slots, in an Apex 2 owner's report. Receivers that
-/// really carry two pads (PlayStation 2 adapters, the Joy-Con grip) must not be here.
-pub const LISTED_TWICE: [(u16, u16); 1] = [(VENDOR, 0x2411)];
+/// Receivers whose one pad Windows lists as two gamepads, two interfaces of one USB device:
+/// the rows marked `listed_twice` in `models`.
+pub const LISTED_TWICE: &[(u16, u16)] = &crate::models::LISTED_TWICE;
 
 /// The extra buttons OpenController reads from the report: C and Z under ABXY, M6 and M5 on top
 /// beside the left and right bumpers, Return under the right stick, and ))) left of Home (Pairing
@@ -482,8 +483,20 @@ impl Apex2 {
 }
 
 /// A pad's HID device, opened beside SDL's handle: each handle gets every report, and what is
-/// written goes to the same pad.
-pub struct Port(*mut SDL_hid_device);
+/// written goes to the same pad. Shared between the input thread, which reads it, and the pad's
+/// writer thread ([`writer`]); it closes once neither holds it.
+#[derive(Clone)]
+pub struct Port(std::sync::Arc<Device>);
+
+struct Device(*mut SDL_hid_device);
+
+// SDL's HIDAPI (3.4.22, built with `HIDAPI_USING_SDL_RUNTIME`) keeps reading and writing apart on
+// one device: on Windows each has its own OVERLAPPED and buffer, on Linux and macOS they are
+// separate calls on the device, and the errors go to SDL's per-thread error rather than the
+// device. So one thread may read while another writes. Opening and closing stay on the input
+// thread: see `Device`'s drop.
+unsafe impl Send for Device {}
+unsafe impl Sync for Device {}
 
 impl Port {
     pub fn open(node: &str) -> Option<Port> {
@@ -497,27 +510,48 @@ impl Port {
                 SDL_hid_exit();
                 return None;
             }
-            Some(Port(dev))
+            Some(Port(std::sync::Arc::new(Device(dev))))
         }
     }
 
-    /// Sends an output report, its id first. Whether the pad took it.
+    /// Sends an output report, its id first. Whether the pad took it. Waits for the pad: up to a
+    /// second on Windows for one that does not take it, so only a writer thread calls it.
     pub fn write(&self, report: &[u8]) -> bool {
-        unsafe { SDL_hid_write(self.0, report.as_ptr(), report.len()) >= 0 }
+        unsafe { SDL_hid_write(self.0.0, report.as_ptr(), report.len()) >= 0 }
     }
 
     fn read(&self, buf: &mut [u8]) -> i32 {
-        unsafe { SDL_hid_read_timeout(self.0, buf.as_mut_ptr(), buf.len(), 0) }
+        unsafe { SDL_hid_read_timeout(self.0.0, buf.as_mut_ptr(), buf.len(), 0) }
+    }
+
+    /// Whether both are the same handle on the device.
+    pub fn same(&self, other: &Port) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
     }
 }
 
 impl Drop for Port {
+    /// A writer thread never lets go of a device last: HIDAPI counts its users without a lock, so
+    /// the count goes down on the input thread, which lets go of what a writer left (`let_go`).
+    fn drop(&mut self) {
+        if writer::ON_WRITER.with(|w| w.get()) {
+            writer::bury(self.0.clone());
+        }
+    }
+}
+
+impl Drop for Device {
     fn drop(&mut self) {
         unsafe {
             SDL_hid_close(self.0);
             SDL_hid_exit();
         }
     }
+}
+
+/// Closes the devices the pads' writer threads let go of. On the input thread, now and then.
+pub fn let_go() {
+    writer::let_go();
 }
 
 /// The pad's report, opened beside SDL's handle, and what it last said. Until a report comes the
@@ -620,13 +654,11 @@ impl V1Reader {
         origin.open().map(|port| Self::on(Some(port), origin, false))
     }
 
-    /// Opens interface 2 of the receiver SDL reads as a gamepad at `sdl_path`, and asks which pad
-    /// is on it. `info` says once it answers.
-    pub fn on_receiver(sdl_path: &str, now: Instant) -> Option<V1Reader> {
+    /// Opens interface 2 of the receiver SDL reads as a gamepad at `sdl_path`. Which pad is on it
+    /// is asked at once ([`V1Reader::ask_again`]); `info` says once it answers.
+    pub fn on_receiver(sdl_path: &str) -> Option<V1Reader> {
         let origin = Origin::Receiver(sdl_path.to_string());
-        let mut r = Self::on(Some(origin.open()?), origin, true);
-        r.ask(now);
-        Some(r)
+        Some(Self::on(Some(origin.open()?), origin, true))
     }
 
     fn on(port: Option<Port>, origin: Origin, receiver: bool) -> V1Reader {
@@ -644,15 +676,9 @@ impl V1Reader {
         }
     }
 
-    /// Sends a command to the pad (output report 0x05). Not while its handle is lost.
-    pub fn write(&self, report: &[u8]) -> bool {
-        self.port.as_ref().is_some_and(|p| p.write(report))
-    }
-
-    fn ask(&mut self, now: Instant) {
-        // It may fail now and then, as SDL finds: asked again later.
-        self.write(&ASK_MODEL);
-        self.asked = Some(now);
+    /// Its handle, for what is written to the pad (output report 0x05); none while it is lost.
+    pub fn port(&self) -> Option<&Port> {
+        self.port.as_ref()
     }
 
     /// Its handle failed: what the pad held is let go, and SDL's reading of the receiver stands
@@ -671,13 +697,16 @@ impl V1Reader {
         self.port.is_none() && self.lost_at.is_none_or(|at| now.duration_since(at) >= REOPEN_EVERY)
     }
 
-    /// Asks the pad about itself when it is time: every few seconds until it answers, then now and
-    /// then for its battery.
-    pub fn ask_again(&mut self, now: Instant) {
+    /// Whether to ask the pad about itself now ([`ASK_MODEL`]): at once, then every few seconds
+    /// until it answers, then now and then for its battery. It may not take the question, as SDL
+    /// finds, and is asked again later.
+    pub fn ask_again(&mut self, now: Instant) -> bool {
         let every = if self.info.is_some() { BATTERY_EVERY } else { ASK_EVERY };
-        if self.asked.is_none_or(|at| now.duration_since(at) >= every) {
-            self.ask(now);
+        let due = self.asked.is_none_or(|at| now.duration_since(at) >= every);
+        if due {
+            self.asked = Some(now);
         }
+        due
     }
 
     /// Takes in what the pad sent since the last look, without waiting.
@@ -1032,7 +1061,7 @@ mod tests {
         assert_eq!(s, sdl_holding_a(), "SDL's reading stands, its trigger too");
         assert_eq!((r.air, r.last), ((0, 0), Apex2::default()), "no air mouse turning, nothing held");
         assert_eq!(r.info.map(|i| i.model), Some(APEX2_MODEL), "what it said of itself is kept");
-        assert!(!r.write(&ASK_MODEL), "nothing goes out while lost");
+        assert!(r.port().is_none(), "nothing goes out while lost");
     }
 
     #[test]

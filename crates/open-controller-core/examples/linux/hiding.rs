@@ -40,6 +40,7 @@ fn start_sdl() {
 }
 
 /// What a game sees: a fresh process with its own SDL.
+#[allow(clippy::disallowed_methods)]
 fn game_sees() -> Vec<String> {
     let out = Command::new(std::env::current_exe().unwrap()).arg("game").output().expect("could not start the game");
     String::from_utf8_lossy(&out.stdout).lines().map(str::to_string).collect()

@@ -3,11 +3,12 @@
 //! channel only the user can open: a named pipe local to the session on Windows, a Unix socket
 //! in the user's runtime directory elsewhere.
 
-use crate::engine::{Command, Live, PadKey, Snapshot};
+use crate::engine::Command;
 use crate::i18n::Lang;
 use crate::platform::VirtualDriver;
 use crate::profile::Edit;
 use crate::report::Diagnosis;
+use crate::wire::{Live, PadKey, Snapshot};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::io;
@@ -21,7 +22,7 @@ pub use pipe::{Pipe, Reader, is_disconnect, remove_socket};
 
 /// The version of these messages. Raised whenever either side would misread the other's, so a
 /// window from one release meeting a resident process from another can tell.
-pub const PROTO: u32 = 4;
+pub const PROTO: u32 = 5;
 
 /// What the resident process tells the window.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -51,7 +52,7 @@ fn parse<T: DeserializeOwned>(line: &[u8], skipped: &mut u64) -> Option<T> {
             *skipped += 1;
             // 1, 2, 4, 8...: a stream of them does not flood the log.
             if skipped.is_power_of_two() {
-                eprintln!("open-controller: skipped a message that did not parse ({skipped} so far): {e}");
+                crate::oc_log!("skipped a message that did not parse ({skipped} so far): {e}");
             }
             None
         }
@@ -209,7 +210,6 @@ impl Pref {
 mod tests {
     use super::pipe::pipe_name;
     use super::*;
-    use crate::engine::Snapshot;
 
     fn prefs() -> ToWindow {
         let prefs = Prefs {
@@ -228,6 +228,7 @@ mod tests {
             input: Default::default(),
             gyro: Some([0.5, -0.25, 0.]),
             aim: (120, -40),
+            gyro_on: true,
             raw: None,
             output: Default::default(),
             led: Some([255, 0, 64]),

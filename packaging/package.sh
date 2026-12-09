@@ -1,7 +1,9 @@
 #!/bin/sh
-# Packages a release build for Linux or macOS into dist/, with a .sha256 next to it.
+# Packages a release build for Linux or macOS into dist/, with a .sha256 next to each file.
 #   packaging/package.sh linux 0.2.0 target/release
 #   packaging/package.sh macos 0.2.0 target/universal/release universal
+# Linux makes the tarball and, when nFPM is installed, a .deb and an .rpm from the same files
+# (packaging/linux/nfpm.yaml).
 # MACOS_SIGN_IDENTITY names a code signing identity in the keychain for the macOS app; without it
 # the app is signed ad hoc.
 set -eu
@@ -17,12 +19,27 @@ linux)
     name="open-controller-$version-linux-$arch"
     rm -rf "$name" && mkdir "$name"
     cp "$build/open-controller" "$build/open-controller-ui" "$name/"
-    "$build/open-controller" --udev-rule > "$name/70-open-controller.rules"
-    cp "$root/packaging/linux/"* "$root/assets/icon-512.png" "$root/assets/icon.svg" \
+    # The rule without an owner, for packages; install.sh writes one for the user who installs.
+    "$build/open-controller" --udev-rule-packaged > "$name/70-open-controller.rules"
+    cp "$root/packaging/linux/install.sh" "$root/packaging/linux/uninstall.sh" \
+        "$root/packaging/linux/io.github.brunovncs.open-controller.desktop" "$root/assets/icon-512.png" "$root/assets/icon.svg" \
         "$root/README.md" "$root/LICENSE" "$root/THIRD_PARTY_NOTICES.md" "$root/CHANGELOG.md" "$name/"
     chmod +x "$name/install.sh" "$name/uninstall.sh"
     tar -czf "$name.tar.gz" "$name"
     sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+    if command -v nfpm >/dev/null; then
+        case "$arch" in
+        x64) goarch=amd64 ;;
+        *) goarch=$arch ;;
+        esac
+        for format in deb rpm; do
+            (cd "$root" && VERSION="$version" ARCH="$goarch" STAGE="$root/dist/$name" \
+                nfpm package --config packaging/linux/nfpm.yaml --packager "$format" --target "dist/$name.$format")
+            sha256sum "$name.$format" > "$name.$format.sha256"
+        done
+    else
+        echo "nfpm is not installed: no .deb or .rpm" >&2
+    fi
     ;;
 macos)
     name="open-controller-$version-macos-$arch"

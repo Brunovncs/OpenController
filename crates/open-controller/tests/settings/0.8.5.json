@@ -1,0 +1,310 @@
+{
+  "hide_originals": false,
+  "check_updates": false,
+  "language": "pt",
+  "controllers": {
+    "model:057e:2009": {
+      "list": [
+        {
+          "name": "Shooter",
+          "bindings": {},
+          "light": "Off",
+          "brightness": 10,
+          "low_battery_flash": true,
+          "gyro": {
+            "mode": "Aiming",
+            "sensitivity": 25,
+            "invert_y": true,
+            "aim_sensitivity": 400,
+            "y_scale": 200,
+            "toggle": false,
+            "off_button": 63,
+            "acceleration": {
+              "factor": 400,
+              "from": 300,
+              "to": 600
+            },
+            "tightening": 5,
+            "anti_deadzone": 40,
+            "tilt": true
+          },
+          "sticks": {
+            "deadzone": 15,
+            "anti_deadzone": 5,
+            "dpad": "Right"
+          },
+          "pressure": {
+            "left_trigger": 2,
+            "right_trigger": null,
+            "keep_buttons": false
+          },
+          "programs": [
+            "cod.exe"
+          ]
+        }
+      ],
+      "active": 0,
+      "native": true,
+      "model": "onikuma-c1",
+      "output": "Xbox360"
+    },
+    "serial:98b6e9a1c2d3": {
+      "list": [
+        {
+          "name": "Racing",
+          "bindings": {
+            "16": {
+              "Xbox": "LeftStick"
+            },
+            "17": {
+              "Xbox": "RightTrigger"
+            }
+          },
+          "light": "Battery",
+          "brightness": 100,
+          "low_battery_flash": false,
+          "gyro": {
+            "mode": "Always",
+            "sensitivity": 400,
+            "invert_y": false,
+            "aim_sensitivity": null,
+            "y_scale": 25,
+            "toggle": false,
+            "off_button": 10,
+            "acceleration": {
+              "factor": 150,
+              "from": 60,
+              "to": 180
+            },
+            "tightening": 30,
+            "anti_deadzone": 0,
+            "tilt": false
+          },
+          "sticks": {
+            "deadzone": 0,
+            "anti_deadzone": 10,
+            "dpad": "Off"
+          },
+          "pressure": {
+            "left_trigger": null,
+            "right_trigger": 3,
+            "keep_buttons": false
+          },
+          "programs": [
+            "forzahorizon5.exe",
+            "dirtrally2.exe"
+          ]
+        }
+      ],
+      "active": 0,
+      "native": false,
+      "model": null,
+      "output": "Xbox360"
+    },
+    "serial:e417d8bc366c": {
+      "list": [
+        {
+          "name": "",
+          "bindings": {
+            "15": {
+              "Keys": {
+                "mods": 0,
+                "key": 116
+              }
+            },
+            "16": {
+              "Xbox": "A"
+            },
+            "17": {
+              "Macro": [
+                {
+                  "Keys": {
+                    "mods": 3,
+                    "key": 83
+                  }
+                },
+                {
+                  "Wait": 40
+                },
+                {
+                  "Keys": {
+                    "mods": 0,
+                    "key": 13
+                  }
+                }
+              ]
+            },
+            "18": {
+              "Keys": {
+                "mods": 4,
+                "key": 0
+              }
+            },
+            "19": {
+              "Xbox": "Guide"
+            }
+          },
+          "light": {
+            "Color": [
+              255,
+              80,
+              0
+            ]
+          },
+          "brightness": 60,
+          "low_battery_flash": true,
+          "gyro": {
+            "mode": {
+              "Holding": 9
+            },
+            "sensitivity": 150,
+            "invert_y": true,
+            "aim_sensitivity": 80,
+            "y_scale": 100,
+            "toggle": true,
+            "off_button": null,
+            "acceleration": null,
+            "tightening": 0,
+            "anti_deadzone": 12,
+            "tilt": true
+          },
+          "sticks": {
+            "deadzone": 8,
+            "anti_deadzone": 0,
+            "dpad": "Left"
+          },
+          "pressure": {
+            "left_trigger": 9,
+            "right_trigger": 10,
+            "keep_buttons": true
+          },
+          "programs": []
+        },
+        {
+          "name": "Racing",
+          "bindings": {
+            "16": {
+              "Xbox": "LeftStick"
+            },
+            "17": {
+              "Xbox": "RightTrigger"
+            }
+          },
+          "light": "Battery",
+          "brightness": 100,
+          "low_battery_flash": false,
+          "gyro": {
+            "mode": "Always",
+            "sensitivity": 400,
+            "invert_y": false,
+            "aim_sensitivity": null,
+            "y_scale": 25,
+            "toggle": false,
+            "off_button": 10,
+            "acceleration": {
+              "factor": 150,
+              "from": 60,
+              "to": 180
+            },
+            "tightening": 30,
+            "anti_deadzone": 0,
+            "tilt": false
+          },
+          "sticks": {
+            "deadzone": 0,
+            "anti_deadzone": 10,
+            "dpad": "Off"
+          },
+          "pressure": {
+            "left_trigger": null,
+            "right_trigger": 3,
+            "keep_buttons": false
+          },
+          "programs": [
+            "forzahorizon5.exe",
+            "dirtrally2.exe"
+          ]
+        },
+        {
+          "name": "Shooter",
+          "bindings": {},
+          "light": "Off",
+          "brightness": 10,
+          "low_battery_flash": true,
+          "gyro": {
+            "mode": "Aiming",
+            "sensitivity": 25,
+            "invert_y": true,
+            "aim_sensitivity": 400,
+            "y_scale": 200,
+            "toggle": false,
+            "off_button": 63,
+            "acceleration": {
+              "factor": 400,
+              "from": 300,
+              "to": 600
+            },
+            "tightening": 5,
+            "anti_deadzone": 40,
+            "tilt": true
+          },
+          "sticks": {
+            "deadzone": 15,
+            "anti_deadzone": 5,
+            "dpad": "Right"
+          },
+          "pressure": {
+            "left_trigger": 2,
+            "right_trigger": null,
+            "keep_buttons": false
+          },
+          "programs": [
+            "cod.exe"
+          ]
+        },
+        {
+          "name": "Menus",
+          "bindings": {},
+          "light": "Player",
+          "brightness": 10,
+          "low_battery_flash": true,
+          "gyro": {
+            "mode": "Off",
+            "sensitivity": 25,
+            "invert_y": true,
+            "aim_sensitivity": 400,
+            "y_scale": 200,
+            "toggle": false,
+            "off_button": 63,
+            "acceleration": {
+              "factor": 400,
+              "from": 300,
+              "to": 600
+            },
+            "tightening": 5,
+            "anti_deadzone": 40,
+            "tilt": true
+          },
+          "sticks": {
+            "deadzone": 15,
+            "anti_deadzone": 5,
+            "dpad": "Right"
+          },
+          "pressure": {
+            "left_trigger": 2,
+            "right_trigger": null,
+            "keep_buttons": false
+          },
+          "programs": [
+            "cod.exe"
+          ]
+        }
+      ],
+      "active": 1,
+      "native": false,
+      "model": null,
+      "output": "DualShock4"
+    }
+  },
+  "virtual_driver": "Viiper"
+}

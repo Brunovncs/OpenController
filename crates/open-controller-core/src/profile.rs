@@ -392,15 +392,39 @@ pub fn export(p: &Profile) -> String {
     serde_json::to_string_pretty(&file).unwrap_or_default()
 }
 
+/// Why a file could not be imported as a profile.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ImportError {
+    NotAProfile,
+    /// A profile file whose profile this version cannot read, with serde's reason for the log.
+    Unreadable(String),
+    /// The file itself could not be read.
+    File(String),
+}
+
+impl ImportError {
+    /// What went wrong, in the user's language, as a clause that goes into a sentence.
+    pub fn message(&self, text: &crate::i18n::Text) -> &'static str {
+        match self {
+            ImportError::NotAProfile => text.errors.not_a_profile,
+            ImportError::Unreadable(_) => text.errors.profile_unreadable,
+            ImportError::File(_) => text.errors.file_unreadable,
+        }
+    }
+}
+
 /// The profile in a file [`export`] wrote, or why it cannot be read. What this version does not
 /// know is kept, as it is in the settings.
-pub fn import(text: &str) -> Result<Profile, String> {
-    let v: Value = serde_json::from_str(text).map_err(|_| "it is not a profile file".to_string())?;
+pub fn import(text: &str) -> Result<Profile, ImportError> {
+    let v: Value = serde_json::from_str(text).map_err(|_| ImportError::NotAProfile)?;
     if v.get("kind").and_then(Value::as_str) != Some(FILE_KIND) {
-        return Err("it is not a profile file".into());
+        return Err(ImportError::NotAProfile);
     }
-    let profile = v.get("profile").cloned().ok_or("it holds no profile")?;
-    serde_json::from_value(profile).map_err(|e| format!("its profile cannot be read: {e}"))
+    let profile = v.get("profile").cloned().ok_or(ImportError::NotAProfile)?;
+    serde_json::from_value(profile).map_err(|e| {
+        crate::oc_log!("an imported profile cannot be read: {e}");
+        ImportError::Unreadable(e.to_string())
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -426,6 +450,12 @@ pub struct Profiles {
     /// What games see it as. Kept for the controller rather than per profile: changing it makes
     /// the virtual controller again, which a game would see as one leaving and another arriving.
     pub output: Output,
+    /// The program in front when a profile was picked from the tray or with a controller's
+    /// button: while it stays in front, the profile picked is the one in use, even when another
+    /// one names it. The resident process lets go of it once another program comes to the front.
+    /// Never saved nor sent to the window.
+    #[serde(skip)]
+    pub picked_for: Option<Box<str>>,
     /// Fields a newer version wrote (see [`Profile::extra`]).
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -482,6 +512,101 @@ pub enum Edit {
     /// Names the controller (see [`Profiles::name`]); `None` or nothing typed goes back to its
     /// model's name.
     Name(Option<String>),
+    /// Puts the profiles back as they were before an edit, as Undo does. The profile picked stays
+    /// the one picked since, unless the edit added or removed one (see [`Profiles::apply`]).
+    Restore(Box<Profiles>),
+}
+
+impl Edit {
+    /// The setting it changes, for edits that come one after another while a value is typed or
+    /// dragged, which Undo takes back as one; `None` for the ones always undone on their own.
+    fn setting(&self) -> Option<(std::mem::Discriminant<Edit>, usize)> {
+        let at = match self {
+            Edit::Bind { button, .. } => usize::from(*button),
+            Edit::Rename(i, _) => *i,
+            Edit::Lab(_) | Edit::Light(_) | Edit::Brightness(_) | Edit::Gyro(_) | Edit::Sticks(_) | Edit::Pressure(_) | Edit::Name(_) => 0,
+            _ => return None,
+        };
+        Some((std::mem::discriminant(self), at))
+    }
+
+    /// Whether Undo takes it back. Picking a profile is not undone: Undo puts back what profiles
+    /// hold, not which one is in use, which the tray and the controller's buttons change too.
+    fn undoable(&self) -> bool {
+        !matches!(self, Edit::Select(_) | Edit::Restore(_))
+    }
+}
+
+/// How long edits of one setting count as one step for Undo, from the last of them.
+pub const UNDO_JOIN: std::time::Duration = std::time::Duration::from_secs(1);
+/// Steps Undo goes back, at most.
+pub const UNDO_STEPS: usize = 50;
+
+/// A controller's profiles before each edit made in the window, for Undo. Kept by the window
+/// while the controller's page is open, so it goes with the page and with the controller.
+#[derive(Clone, Debug, Default)]
+pub struct History {
+    steps: Vec<Profiles>,
+    /// The setting last changed and when.
+    last: Option<((std::mem::Discriminant<Edit>, usize), std::time::Instant)>,
+}
+
+impl History {
+    /// Keeps `before`, the profiles as they were, ahead of `edit`. An edit that changes nothing
+    /// is no step, and neither is one of the setting the last step changed, within [`UNDO_JOIN`].
+    /// Whether it is a step of its own, which one Undo takes back.
+    pub fn record(&mut self, before: &Profiles, edit: &Edit, now: std::time::Instant) -> bool {
+        if !edit.undoable() {
+            return false;
+        }
+        let mut after = before.clone();
+        after.apply(edit.clone());
+        if after == *before {
+            return false;
+        }
+        let setting = edit.setting();
+        let joins = matches!((self.last, setting), (Some((s, at)), Some(n)) if s == n && now.saturating_duration_since(at) < UNDO_JOIN);
+        self.last = setting.map(|s| (s, now));
+        if joins {
+            return false;
+        }
+        if self.steps.len() >= UNDO_STEPS {
+            self.steps.remove(0);
+        }
+        self.steps.push(before.clone());
+        true
+    }
+
+    /// The edit that takes back the last step, if there is one.
+    pub fn undo(&mut self) -> Option<Edit> {
+        self.last = None;
+        self.steps.pop().map(|p| Edit::Restore(Box::new(p)))
+    }
+
+    pub fn len(&self) -> usize {
+        self.steps.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.steps.is_empty()
+    }
+}
+
+/// Profile switches asked for with a controller's button, by where its settings are kept, and
+/// whether forward. The resident process makes them, as it makes the tray's: its settings are
+/// what the profiles are, and a switch made here would be undone by its next edit.
+static SWITCHES: std::sync::Mutex<Vec<(String, bool)>> = std::sync::Mutex::new(Vec::new());
+
+/// Asks for the next profile of the controllers kept under `store`, or the one before.
+pub fn ask_switch(store: &str, forward: bool) {
+    if let Ok(mut s) = SWITCHES.lock() {
+        s.push((store.to_string(), forward));
+    }
+}
+
+/// The switches asked for since the last call.
+pub fn take_switches() -> Vec<(String, bool)> {
+    SWITCHES.lock().map(|mut s| std::mem::take(&mut *s)).unwrap_or_default()
 }
 
 impl Profiles {
@@ -496,6 +621,7 @@ impl Profiles {
             model: None,
             name: None,
             output: Output::Xbox360,
+            picked_for: None,
             extra: Map::new(),
         }
     }
@@ -538,9 +664,10 @@ impl Profiles {
     }
 
     /// The profile in use while `program` is in front: the first that names it, or the one the
-    /// user chose.
+    /// user chose. One picked from the tray or with a button while `program` is in front wins.
     pub fn in_use(&self, program: &str) -> usize {
         if !program.is_empty()
+            && self.picked_for.as_deref() != Some(program)
             && let Some(i) = self.list.iter().position(|p| p.programs.iter().any(|x| x == program))
         {
             return i;
@@ -572,8 +699,16 @@ impl Profiles {
             // The same limit `sanitised` keeps: buttons are bits of a u64.
             Edit::Bind { button: 64.., .. } => {}
             Edit::Bind { button, action } => {
+                let action = action.and_then(|a| a.sanitised());
+                // A button that switches profiles is given to the others too where it is free, or
+                // the profile switched to could not switch back.
+                if let Some(a) = action.as_ref().filter(|a| a.switches_profile()) {
+                    for p in &mut self.list {
+                        p.bindings.entry(button).or_insert_with(|| a.clone());
+                    }
+                }
                 let b = &mut self.active_mut().bindings;
-                match action.and_then(|a| a.sanitised()) {
+                match action {
                     Some(a) => b.insert(button, a),
                     None => b.remove(&button),
                 };
@@ -668,6 +803,20 @@ impl Profiles {
             Edit::Model(key) => self.model = key.filter(|k| !k.is_empty() && k.len() <= 40),
             Edit::Name(name) => {
                 self.name = name.map(|n| n.trim().chars().take(MAX_NAME).collect::<String>()).filter(|n| !n.is_empty());
+            }
+            Edit::Restore(before) => {
+                let mut before = before.sanitised();
+                // The profile picked stays picked: since the snapshot was taken it may have been
+                // switched from the tray or with a button, which Undo is not about. Only an edit
+                // that added or removed profiles moved them; then it is found by what it holds.
+                before.active = if before.list.len() == self.list.len() {
+                    self.active
+                } else {
+                    let now = self.active();
+                    before.list.iter().position(|p| p == now).unwrap_or(before.active)
+                };
+                before.picked_for = self.picked_for.take();
+                *self = before;
             }
         }
     }
@@ -836,6 +985,110 @@ mod tests {
         assert_eq!(other.active().name, "Racing");
         assert_eq!(other.active().bindings, p.active().bindings);
         assert!(import("{}").is_err() && import("not json").is_err() && import(r#"{"kind":"something else"}"#).is_err());
+    }
+
+    #[test]
+    fn undo_puts_back_what_profiles_hold_but_not_which_one_is_picked() {
+        let t = std::time::Instant::now();
+        let mut h = History::default();
+        let mut p = Profiles::new("A".into());
+        let edit = |p: &mut Profiles, h: &mut History, e: Edit| {
+            h.record(p, &e, t);
+            p.apply(e);
+        };
+        edit(&mut p, &mut h, Edit::Add("B".into()));
+        edit(&mut p, &mut h, Edit::Bind { button: 16, action: Some(Action::Xbox(XboxButton::A)) });
+        edit(&mut p, &mut h, Edit::Select(0));
+        assert_eq!(h.len(), 2, "picking a profile is no step");
+        // Switched from the tray meanwhile, for the game in front.
+        p.apply(Edit::Select(1));
+        p.picked_for = Some("game.exe".into());
+        p.apply(h.undo().unwrap());
+        assert!(p.list[1].bindings.is_empty(), "the assignment is taken back");
+        assert_eq!((p.active, p.picked_for.as_deref()), (1, Some("game.exe")), "the pick stands");
+        p.apply(h.undo().unwrap());
+        assert_eq!((p.list.len(), p.active), (1, 0), "the profile added is gone, and the one in use is the one left");
+        assert!(h.undo().is_none());
+
+        // Deleting a profile and undoing it: the one picked now is found again by what it holds.
+        let mut p = Profiles::new("A".into());
+        p.apply(Edit::Add("B".into()));
+        p.apply(Edit::Add("C".into()));
+        p.apply(Edit::Select(2));
+        let mut h = History::default();
+        edit(&mut p, &mut h, Edit::Delete(0));
+        assert_eq!(p.active().name, "C");
+        p.apply(Edit::Select(0));
+        p.apply(h.undo().unwrap());
+        assert_eq!((p.list.len(), p.active().name.as_str()), (3, "B"), "B was picked after the delete");
+    }
+
+    #[test]
+    fn edits_of_one_setting_in_a_row_are_one_step() {
+        let t = std::time::Instant::now();
+        let ms = |n| t + std::time::Duration::from_millis(n);
+        let mut h = History::default();
+        let mut p = Profiles::default();
+        let mut edit = |p: &mut Profiles, e: Edit, at| {
+            h.record(p, &e, at);
+            p.apply(e);
+        };
+        for (i, at) in [(30, 0), (31, 400), (32, 1300), (33, 2200)] {
+            edit(&mut p, Edit::Brightness(i), ms(at));
+        }
+        edit(&mut p, Edit::Brightness(33), ms(2300));
+        edit(&mut p, Edit::Gyro(Gyro { sensitivity: 150, ..Gyro::default() }), ms(2400));
+        edit(&mut p, Edit::Bind { button: 16, action: Some(Action::Off) }, ms(2500));
+        edit(&mut p, Edit::Bind { button: 17, action: Some(Action::Off) }, ms(2600));
+        edit(&mut p, Edit::Delete(0), ms(2700));
+        assert_eq!(h.len(), 4, "typed brightness, the gyro, and each button; deleting the only profile changes nothing");
+        let mut undo = |p: &mut Profiles| p.apply(h.undo().unwrap());
+        undo(&mut p);
+        assert_eq!(p.active().bindings.len(), 1);
+        undo(&mut p);
+        assert!(p.active().bindings.is_empty());
+        undo(&mut p);
+        assert_eq!((p.active().gyro, p.active().brightness), (Gyro::default(), 33));
+        undo(&mut p);
+        assert!(p.is_default(), "a value typed or dragged comes back in one step");
+
+        let mut h = History::default();
+        let p = Profiles::default();
+        for i in 0..UNDO_STEPS + 10 {
+            h.record(&p, &Edit::Add(format!("{i}")), t);
+        }
+        assert_eq!(h.len(), UNDO_STEPS);
+    }
+
+    #[test]
+    fn a_profile_picked_for_the_program_in_front_wins_while_it_stays() {
+        let mut p = Profiles::new("A".into());
+        p.apply(Edit::Add("Shooter".into()));
+        p.apply(Edit::AddProgram(1, "game.exe".into()));
+        p.apply(Edit::Select(0));
+        assert_eq!(p.in_use("game.exe"), 1, "the program names it");
+        p.picked_for = Some("game.exe".into());
+        assert_eq!(p.in_use("game.exe"), 0, "picked by hand with the game in front");
+        assert_eq!(p.in_use("other.exe"), 0);
+        p.picked_for = Some("other.exe".into());
+        assert_eq!(p.in_use("game.exe"), 1, "picked for another program");
+        let text = serde_json::to_string(&p).unwrap();
+        assert!(!text.contains("picked_for") && serde_json::from_str::<Profiles>(&text).unwrap().picked_for.is_none(), "{text}");
+    }
+
+    #[test]
+    fn a_profile_switch_goes_to_every_profile_where_its_button_is_free() {
+        let mut p = Profiles::new("A".into());
+        p.apply(Edit::Add("B".into()));
+        p.apply(Edit::Add("C".into()));
+        p.apply(Edit::Bind { button: 16, action: Some(Action::Xbox(XboxButton::Y)) });
+        p.apply(Edit::Select(0));
+        p.apply(Edit::Bind { button: 16, action: Some(Action::NextProfile) });
+        let at = |p: &Profiles, i: usize| p.list[i].bindings.get(&16).cloned();
+        assert_eq!((at(&p, 0), at(&p, 1)), (Some(Action::NextProfile), Some(Action::NextProfile)));
+        assert_eq!(at(&p, 2), Some(Action::Xbox(XboxButton::Y)), "a button doing something else keeps it");
+        p.apply(Edit::Bind { button: 16, action: None });
+        assert_eq!((at(&p, 0), at(&p, 1)), (None, Some(Action::NextProfile)), "taking it away is for one profile");
     }
 
     #[test]

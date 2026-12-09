@@ -6,7 +6,7 @@ use crate::art;
 use crate::theme::{Theme, icon as glyph, layout, radius};
 use crate::ui::MainView;
 use crate::widgets::{
-    Kind, battery, body, button, caption, chip, display, icon, icon_label_button, info_tip, player_mark, title, with_tip,
+    Kind, Reach, battery, body, button, caption, chip, display, icon, icon_label_button, info_tip, player_mark, title, with_tip,
 };
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -126,6 +126,13 @@ pub fn links(pad: &PadView, text: &Text, t: &Theme) -> Div {
     div().flex().flex_wrap().gap(px(6.)).children(names.map(|n| chip(n, t.text2, t.layer).border_1().border_color(t.stroke)))
 }
 
+/// Whether OpenController stayed down after crashing too often, which the window says for as
+/// long as it is open. The note is taken when first asked for.
+fn stopped_after_crashes() -> bool {
+    static STOPPED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *STOPPED.get_or_init(|| open_controller_core::log::take_stopped(&open_controller_core::paths::data_dir()))
+}
+
 pub fn banner(message: String, action: Option<AnyElement>, t: &Theme) -> Div {
     div()
         .flex()
@@ -174,7 +181,7 @@ impl Render for DraggedPad {
 }
 
 impl MainView {
-    fn tile(&self, i: usize, pad: &PadView, width: f32, text: &'static Text, cx: &mut Context<Self>) -> AnyElement {
+    fn tile(&mut self, i: usize, pad: &PadView, width: f32, text: &'static Text, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
         let key = pad.key;
         let away = matches!(pad.role, Role::Waiting { .. } | Role::Unmapped | Role::Unavailable | Role::Idle);
@@ -214,7 +221,7 @@ impl MainView {
             .pt(px(22.))
             .rounded_t(px(radius::TILE))
             .relative()
-            .child(div().when(away, |d| d.opacity(0.45)).child(art::controller(pad, ART_SCALE, &t)))
+            .child(div().when(away, |d| d.opacity(0.45)).child(self.drawing(pad, art::Place::Tile, ART_SCALE, cx)))
             .when(!shown_status.is_empty(), |d| {
                 d.child(
                     div()
@@ -255,6 +262,8 @@ impl MainView {
             .border_color(t.stroke)
             .cursor_pointer()
             .hover(move |s| s.bg(t.layer_hover).border_color(t.stroke_strong))
+            .reach(gpui::Role::Button, pad.name.clone(), &t)
+            .aria_description(status(pad, text))
             .on_click(cx.listener(move |this, _, _, cx| this.open(key, cx)))
             .when(swappable, |d| {
                 d.on_drag(dragged, |d, _, _, cx| cx.new(|_| d.clone()))
@@ -357,6 +366,9 @@ impl MainView {
                     crate::requirements::attention(&snap, text)
                         .map(|m| (m.to_string(), Some(requirements(cx))))
                         .or_else(|| self.ds3_banner(cx))
+                        .or_else(|| {
+                            (!self.model.read(cx).demo && stopped_after_crashes()).then(|| (text.errors.crash_stopped.to_string(), None))
+                        })
                 }
             }
         };

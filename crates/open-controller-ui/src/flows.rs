@@ -1,0 +1,148 @@
+//! The window driven as a person would, by keys, on GPUI's test platform: no screen, no
+//! resident process, the example controllers of `--demo`.
+
+use crate::ui::{MainView, Screen, Tab};
+use crate::{Model, text_field, ui};
+use gpui::{AppContext, Entity, FocusHandle, Focusable, TestAppContext, VisualTestContext};
+use open_controller_core::PadKey;
+use open_controller_core::binding::{Action, Chord, Step, modifier};
+use open_controller_core::extras::LEFT_PADDLE1;
+
+const PAD: PadKey = PadKey::Slot(1);
+
+fn open(cx: &mut TestAppContext) -> (Entity<MainView>, &mut VisualTestContext) {
+    cx.update(|cx| {
+        text_field::bind_keys(cx);
+        ui::bind_keys(cx);
+    });
+    let model = cx.new(|_| Model::demo());
+    cx.add_window_view(|window, cx| MainView::new(model, window, cx))
+}
+
+/// The open controller's page, its first paddle's editor open on `tab`, listening for keys.
+fn listen(view: &Entity<MainView>, tab: Tab, cx: &mut VisualTestContext) {
+    view.update_in(cx, |v, window, cx| {
+        v.open(PAD, cx);
+        let pad = v.pad(PAD, cx).unwrap();
+        v.edit(&pad, LEFT_PADDLE1, cx);
+        let e = v.page.editor.as_mut().unwrap();
+        e.tab = tab;
+        e.recording = true;
+        v.focus.focus(window, cx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+}
+
+fn assigned(view: &Entity<MainView>, cx: &mut VisualTestContext) -> Option<Action> {
+    view.update(cx, |v, cx| v.pad(PAD, cx).unwrap().profiles.active().bindings.get(&LEFT_PADDLE1).cloned())
+}
+
+fn focused(cx: &mut VisualTestContext) -> Option<FocusHandle> {
+    cx.update(|window, cx| window.focused(cx))
+}
+
+#[gpui::test]
+fn escape_leaves_a_controllers_page(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    view.update(cx, |v, cx| v.open(PAD, cx));
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |v, _| v.on_page(PAD)));
+    cx.simulate_keystrokes("escape");
+    assert!(view.read_with(cx, |v, _| v.screen == Screen::Home));
+}
+
+#[gpui::test]
+fn escape_closes_the_editor_before_the_page(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    listen(&view, Tab::Key, cx);
+    cx.simulate_keystrokes("escape");
+    view.read_with(cx, |v, _| assert!(v.page.editor.as_ref().is_some_and(|e| !e.recording), "stops listening first"));
+    cx.simulate_keystrokes("escape");
+    view.read_with(cx, |v, _| assert!(v.on_page(PAD) && v.page.editor.is_none()));
+    cx.simulate_keystrokes("escape");
+    assert!(view.read_with(cx, |v, _| v.screen == Screen::Home));
+}
+
+#[gpui::test]
+fn a_key_pressed_while_listening_is_assigned(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    listen(&view, Tab::Key, cx);
+    cx.simulate_keystrokes("ctrl-k");
+    let Some(Action::Keys(Chord { mods, key })) = assigned(&view, cx) else { panic!("no key assigned") };
+    assert_eq!((mods, key), (modifier::CTRL, 0x4B));
+    assert!(view.read_with(cx, |v, _| v.page.editor.as_ref().is_some_and(|e| !e.recording)), "one key, then done");
+}
+
+#[gpui::test]
+fn tab_is_recorded_into_a_macro_rather_than_moving_on(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    listen(&view, Tab::Macro, cx);
+    let before = focused(cx);
+    cx.simulate_keystrokes("a tab");
+    let Some(Action::Macro(steps)) = assigned(&view, cx) else { panic!("no macro assigned") };
+    let keys: Vec<u16> = steps.iter().filter_map(|s| if let Step::Keys(c) = s { Some(c.key) } else { None }).collect();
+    assert_eq!(keys, [0x41, 0x09]);
+    assert_eq!(focused(cx), before, "the focus stayed where it was");
+}
+
+#[gpui::test]
+fn escape_closes_the_profile_menu(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    view.update_in(cx, |v, window, cx| {
+        v.open(PAD, cx);
+        v.page.profile_menu = Some(Default::default());
+        v.scopes.profile_menu.focus(window, cx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("escape");
+    view.read_with(cx, |v, _| assert!(v.on_page(PAD) && v.page.profile_menu.is_none()));
+    // With the focus anywhere else on the page too.
+    view.update_in(cx, |v, window, cx| {
+        v.page.profile_menu = Some(Default::default());
+        v.focus.focus(window, cx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("escape");
+    view.read_with(cx, |v, _| assert!(v.on_page(PAD) && v.page.profile_menu.is_none()));
+}
+
+#[gpui::test]
+fn tab_moves_across_the_buttons_and_back(cx: &mut TestAppContext) {
+    let (_view, cx) = open(cx);
+    let root = focused(cx);
+    cx.simulate_keystrokes("tab");
+    let first = focused(cx);
+    cx.simulate_keystrokes("tab");
+    let second = focused(cx);
+    assert!(first.is_some() && first != root && second.is_some() && second != first);
+    cx.simulate_keystrokes("shift-tab");
+    assert_eq!(focused(cx), first);
+}
+
+#[gpui::test]
+fn tab_stays_in_the_report(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    view.update_in(cx, |v, window, cx| {
+        v.open(PAD, cx);
+        v.open_report(PAD, false, window, cx);
+    });
+    cx.run_until_parked();
+    let field = view.read_with(cx, |v, cx| v.report.as_ref().unwrap().model.focus_handle(cx));
+    assert_eq!(focused(cx), Some(field));
+    let mut seen = Vec::new();
+    for _ in 0..12 {
+        cx.simulate_keystrokes("tab");
+        let inside = view.update_in(cx, |v, window, cx| v.scopes.report.contains_focused(window, cx));
+        assert!(inside, "Tab left the report");
+        let now = focused(cx).unwrap();
+        if !seen.contains(&now) {
+            seen.push(now);
+        }
+    }
+    assert!(seen.len() >= 3, "the report's fields and buttons take turns");
+    cx.simulate_keystrokes("escape");
+    assert!(view.read_with(cx, |v, _| v.report.is_none() && v.on_page(PAD)));
+}

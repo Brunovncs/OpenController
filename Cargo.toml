@@ -10,6 +10,10 @@ rust-version = "1.97"
 license = "MIT"
 repository = "https://github.com/Brunovncs/OpenController"
 
+[workspace.lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+
 [workspace.dependencies]
 open-controller-core = { path = "crates/open-controller-core" }
 crossbeam-channel = "0.5"

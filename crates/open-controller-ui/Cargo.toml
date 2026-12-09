@@ -7,6 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[lints]
+workspace = true
+
 [[bin]]
 name = "open-controller-ui"
 path = "src/main.rs"
@@ -25,6 +28,10 @@ unicode-segmentation = "1"
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+
+[dev-dependencies]
+# The same GPUI with its test platform, for the window's flow tests.
+gpui = { package = "gpui-pre", version = "=0.3.7", features = ["test-support"] }
 
 [build-dependencies]
 embed-resource = "3"

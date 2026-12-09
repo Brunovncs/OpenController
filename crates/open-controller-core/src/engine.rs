@@ -2,40 +2,47 @@
 //! read what the controllers sent, forward it to the virtual controllers, pass rumble back,
 //! sleep about a millisecond. The UI only sends commands and reads snapshots.
 
-use crate::binding::{self, Action, Bindings, Buttons, Chord};
+use crate::binding::{self, Action, Buttons, Chord};
 use crate::device::{self, Brand, Form, Identity, Link, Power};
-use crate::ds3::Sixaxis;
+use crate::ds3;
 use crate::ds4::{self, Motion};
 use crate::extras::{self, Art, Family, Features, Hint};
 use crate::flydigi::{self, V1Reader, trigger};
 use crate::handheld;
 use crate::hiding::Hider;
 use crate::hidtap::HidTap;
+use crate::input::{InputSource, Pad, Stick};
 use crate::keyboard::{Keyboard, Tap};
 use crate::mapping::{self, PadState, RawInput, XusbReport};
 use crate::models;
-use crate::motion::{self, GyroAim, TiltRate};
+use crate::motion::{self, GyroAim};
 use crate::platform::{
-    self, Bus, DRIVER_CHOICE, DS4_OUTPUT, Feedback, Io, JOURNAL_FILE, PLAYER_SLOTS, Report, VIRTUAL_PADS, VirtualDriver, bluetooth, devnode,
+    self, BusError, DRIVER_CHOICE, DS4_OUTPUT, Feedback, Io, JOURNAL_FILE, PLAYER_SLOTS, Report, VIRTUAL_PADS, VirtualDriver, bluetooth,
+    devnode,
 };
 use crate::plug::Plugger;
 use crate::profile::{self, GyroMode, Output, Profile, Profiles};
 use crate::report::{Diagnosis, GyroFacts};
 use crate::roster::{Attached, DeviceId, Roster, SlotId};
 use crate::rt;
-use crate::sdl::{Event, Gamepad, Joystick, Sdl};
+use crate::sdl::{Event, Sdl};
+use crate::side::{self, Ctx, Out, SideReader};
+use crate::vbus::VBus;
 #[cfg(windows)]
 use crate::vigem::gone;
 #[cfg(windows)]
 use crate::xinput;
 use crossbeam_channel::{Receiver, Sender, unbounded};
-use serde::{Deserialize, Serialize};
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+
+pub use crate::wire::{Driver, Live, LivePad, PadKey, PadView, Role, Snapshot};
 
 /// Without XInput's slots there is nothing to look for: players are numbered in order.
 #[cfg(not(windows))]
@@ -44,14 +51,6 @@ mod xinput {
 
     pub fn marker(_: u32) -> XusbReport {
         XusbReport::default()
-    }
-
-    pub fn find(_: &XusbReport) -> Option<u8> {
-        None
-    }
-
-    pub fn has_free_slot() -> bool {
-        false
     }
 
     pub fn at_rest(_: &XusbReport) -> bool {
@@ -116,6 +115,9 @@ const GYRO_DEADBAND: f32 = 0.05;
 /// How long stopping waits for the input thread to close the controllers and SDL, once the
 /// hidden ones are shown again. Past it the thread is left to the process's end.
 const LET_GO_WAIT: Duration = Duration::from_secs(2);
+/// How long stopping waits for the controllers' own writers to undo what they set (a Flydigi
+/// pad's trigger effects), all at once. Past it they finish on their own, before SDL quits.
+const CLOSE_WAIT: Duration = Duration::from_secs(1);
 /// Stops the handheld button readers when the engine stops.
 static HANDHELD_STOP: AtomicBool = AtomicBool::new(false);
 
@@ -133,12 +135,6 @@ pub struct Config {
     pub split_joycons: bool,
     /// Gamepad mappings their owners made for joysticks SDL has no layout for, by GUID.
     pub mappings: BTreeMap<String, String>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum PadKey {
-    Slot(u32),
-    Device(u32),
 }
 
 pub enum Command {
@@ -180,205 +176,6 @@ pub enum Command {
     Forget(String),
     /// Tells a Flydigi pad in its 360 mode to switch to its Android mode (`flydigi::ANDROID_KNOCK`).
     FlydigiAndroidMode(PadKey),
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub enum Role {
-    /// Games see it as an Xbox 360 controller in XInput slot `player` (0 to 3); `None` for a
-    /// fifth controller and up, which XInput games cannot see. Outside Windows, `player` is its
-    /// place in the order the virtual controllers were made, with no limit.
-    Virtual { player: Option<u8> },
-    /// The controller is away; its virtual controller stays for `remaining`.
-    Waiting { player: Option<u8>, remaining: Duration },
-    /// An XInput controller, which games already read directly.
-    Native { player: Option<u8> },
-    /// SDL has no button layout for this device.
-    Unmapped,
-    /// Recognised, but no virtual controller could be created.
-    Unavailable,
-    /// A port of a PlayStation 2 adapter that has not sent anything yet: an empty port looks
-    /// like a pad at rest forever, so it gets its virtual controller once a button or stick
-    /// moves, and never takes a player from the port in use.
-    Idle,
-    /// Left as it is by choice: games read the controller itself, no virtual controller is
-    /// made for it and nothing is written to it.
-    KeptNative,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct PadView {
-    #[serde(default)]
-    pub lab_status: crate::lab::Status,
-    /// Actual mute flag of Windows' default input endpoint, not a latched button press.
-    #[serde(default)]
-    pub microphone_muted: Option<bool>,
-    pub key: PadKey,
-    pub name: String,
-    pub brand: Brand,
-    /// Every connection the controller has right now, the active one first.
-    pub links: Vec<Link>,
-    pub power: Power,
-    pub role: Role,
-    /// Hidden from games by HidHide.
-    pub hidden: bool,
-    pub input: PadState,
-    /// The gyro in radians per second (pitch, yaw, roll) while its reports are on, and what it
-    /// adds to the right stick.
-    #[serde(default)]
-    pub gyro: Option<[f32; 3]>,
-    #[serde(default)]
-    pub aim: (i16, i16),
-    pub can_power_off: bool,
-    pub vendor: u16,
-    pub product: u16,
-    pub family: Family,
-    pub art: Art,
-    /// What it is made for: a flight stick or a wheel is drawn and left to games as such.
-    #[serde(default)]
-    pub form: Form,
-    /// What a joystick without a gamepad layout sends, by its own numbering; `None` for the rest.
-    #[serde(default)]
-    pub raw: Option<RawInput>,
-    /// The buttons it has beyond the Xbox set, as SDL button indices.
-    pub extras: Vec<u8>,
-    pub features: Features,
-    pub hint: Option<Hint>,
-    /// Where its settings are kept; `None` for a controller whose buttons cannot be assigned
-    /// (an XInput controller, which games read directly).
-    pub store: Option<String>,
-    /// The GUID SDL keys its mappings by; empty when unknown.
-    #[serde(default)]
-    pub guid: String,
-    /// Its buttons are read through a layout from SDL's list of controllers, which its owner can
-    /// replace by mapping it: a joystick SDL reads with no driver of its own.
-    #[serde(default)]
-    pub listed_mapping: bool,
-    /// Its buttons are read through a mapping its owner made.
-    #[serde(default)]
-    pub own_mapping: bool,
-    pub profiles: Profiles,
-    /// The profile in use right now: the chosen one, or one that names the program in front.
-    pub in_use: usize,
-}
-
-impl PadView {
-    pub fn profile(&self) -> &Profile {
-        &self.profiles.list[self.in_use.min(self.profiles.list.len() - 1)]
-    }
-
-    /// What its extra buttons do in the profile in use.
-    pub fn bindings(&self) -> &Bindings {
-        &self.profile().bindings
-    }
-
-    /// Takes in what it does now; whether that changed anything.
-    pub fn set_live(&mut self, l: &LivePad) -> bool {
-        let s = &mut self.lab_status;
-        let lab = s.output == l.output && s.led == l.led;
-        if lab && self.input == l.input && self.gyro == l.gyro && self.aim == l.aim && self.raw == l.raw {
-            return false;
-        }
-        self.input = l.input;
-        self.gyro = l.gyro;
-        self.aim = l.aim;
-        self.raw.clone_from(&l.raw);
-        s.output = l.output;
-        s.led = l.led;
-        true
-    }
-}
-
-/// What a controller of the last snapshot does from one frame to the next: all of it that
-/// changes without the rest of the snapshot changing.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct LivePad {
-    pub key: PadKey,
-    pub input: PadState,
-    pub gyro: Option<[f32; 3]>,
-    pub aim: (i16, i16),
-    pub raw: Option<RawInput>,
-    /// What the Lab's tools made of its input, as [`crate::lab::Status::output`].
-    pub output: PadState,
-    pub led: Option<[u8; 3]>,
-}
-
-impl LivePad {
-    fn at_rest(key: PadKey) -> LivePad {
-        LivePad { key, input: PadState::default(), gyro: None, aim: (0, 0), raw: None, output: PadState::default(), led: None }
-    }
-}
-
-/// The live input of every controller in the last snapshot, sent while someone watches in
-/// place of a whole snapshot at every frame.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Live {
-    pub pads: Vec<LivePad>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Driver {
-    Ready {
-        version: Option<String>,
-    },
-    Missing,
-    Failed(String),
-    /// This system has no such thing: macOS makes no virtual controllers and hides none.
-    Unsupported,
-    /// The Linux kernel has no uinput (WSL, some custom kernels), so no controller can be made.
-    NoKernelSupport,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Snapshot {
-    pub pads: Vec<PadView>,
-    pub vigem: Driver,
-    pub hidhide: Driver,
-    pub hiding: bool,
-    pub sdl_version: String,
-    pub sdl_error: Option<String>,
-    pub running: bool,
-    /// The program in front, as profiles name programs.
-    pub foreground: String,
-    /// The driver making the virtual controllers, which `vigem` is the state of. ViGEmBus unless
-    /// VIIPER was chosen and started.
-    #[serde(default)]
-    pub bus: VirtualDriver,
-    /// VIIPER when it is chosen: `Ready` while it makes the controllers, `Missing` or `Failed`
-    /// when it could not and ViGEmBus took over. `Unsupported` when it is not chosen.
-    #[serde(default = "unsupported")]
-    pub viiper: Driver,
-}
-
-fn unsupported() -> Driver {
-    Driver::Unsupported
-}
-
-impl Snapshot {
-    /// Takes in live input that came after it.
-    pub fn apply_live(&mut self, live: &Live) {
-        for l in &live.pads {
-            if let Some(p) = self.pads.iter_mut().find(|p| p.key == l.key) {
-                p.set_live(l);
-            }
-        }
-    }
-}
-
-impl Default for Snapshot {
-    fn default() -> Self {
-        Snapshot {
-            pads: Vec::new(),
-            vigem: Driver::Missing,
-            hidhide: Driver::Missing,
-            hiding: false,
-            sdl_version: String::new(),
-            sdl_error: None,
-            running: false,
-            foreground: String::new(),
-            bus: VirtualDriver::ViGEmBus,
-            viiper: Driver::Unsupported,
-        }
-    }
 }
 
 /// What the input thread published last: a snapshot, and the live input that came after it.
@@ -564,7 +361,7 @@ impl Resolved {
 /// A connected device, as SDL sees it.
 struct Phys {
     tools: Tools,
-    pad: Gamepad,
+    pad: Box<dyn Pad>,
     model: Model,
     /// What its profiles say now.
     resolved: Resolved,
@@ -586,7 +383,9 @@ struct Phys {
     raw: RawInput,
     /// Since when it holds buttons that repeat Xbox buttons, and whether those were last sent down.
     repeat: Option<(Instant, bool)>,
-    flydigi: FlydigiLink,
+    flydigi: flydigi::side::Link,
+    /// What OpenController reads and writes beside SDL, through a handle of its own.
+    side: Option<Box<dyn SideReader>>,
     /// It has shown it is there. False for a PlayStation 2 adapter's port until a button or stick
     /// moves (see [`Role::Idle`]).
     woke: bool,
@@ -599,6 +398,8 @@ struct MotionState {
     /// the right stick and when it was last read.
     gyro_on: bool,
     gyro_toggled: bool,
+    /// Whether the gyro moved the stick at the last report, for the window.
+    gyro_active: bool,
     aim: GyroAim,
     aim_out: (i16, i16),
     aim_at: Option<Instant>,
@@ -612,11 +413,6 @@ struct MotionState {
     /// reading in m/s².
     accel_on: bool,
     accel: Option<[f32; 3]>,
-    /// A DualShock 3's motion, which OpenController reads itself while it is wanted (see `ds3`),
-    /// and the rotation its accelerometer shows, with when that was last worked out.
-    sixaxis: Option<Sixaxis>,
-    tilt: TiltRate,
-    tilt_at: Option<Instant>,
 }
 
 impl MotionState {
@@ -630,10 +426,9 @@ impl MotionState {
     /// Its sensors were turned on or off: nothing read before counts.
     fn reset(&mut self) {
         self.stop_aim();
+        self.gyro_active = false;
         self.rate = None;
         self.accel = None;
-        self.tilt = TiltRate::default();
-        self.tilt_at = None;
     }
 
     /// What its motion sensors read, for a virtual DualShock 4: at rest when they are off.
@@ -642,142 +437,12 @@ impl MotionState {
     }
 }
 
-/// How OpenController reads and writes a Flydigi pad beside SDL.
-enum FlydigiPort {
-    /// An older pad's own report: its battery for all of them, and for an Apex 2 the triggers and
-    /// extra buttons SDL reads wrong.
-    V1(V1Reader),
-    /// An Apex 5's device, for its triggers.
-    V2(flydigi::Port),
-}
-
-/// What OpenController knows of a Flydigi pad, and of the other listing of its one pad.
-#[derive(Default)]
-struct FlydigiLink {
-    port: Option<FlydigiPort>,
-    /// Which Flydigi pad it is, once SDL or the pad said.
-    kind: Option<flydigi::Kind>,
-    /// What its triggers were last told.
-    sent: TriggersTold,
-    /// One of the two listings of a receiver's one pad (`flydigi::LISTED_TWICE`). Both read the
-    /// pad's own report, so only the one driving the slot puts it in its state and sends trigger
-    /// effects: the silent one would otherwise take the slot over with its sticks at rest.
-    twin: bool,
-    /// Whether its own Flydigi report goes into its state: always but for the twin not driving.
-    takes_report: bool,
-    /// Its state as SDL alone read it, before its own report went in: what tells which twin the
-    /// player uses, as the report reaches both.
-    sdl_state: PadState,
-    /// A Flydigi pad in its 360 mode being told to switch to Android: since when, and the step of
-    /// `flydigi::ANDROID_KNOCK` to send next.
-    knock: Option<(Instant, usize)>,
-}
-
-impl FlydigiLink {
-    fn v1(&self) -> Option<&V1Reader> {
-        match &self.port {
-            Some(FlydigiPort::V1(r)) => Some(r),
-            _ => None,
-        }
-    }
-}
-
-/// What a Flydigi pad's triggers were told, left and right, and when; `None` while they were told
-/// nothing, so the effect stored in the pad by Flydigi's app stays until there is one to send.
-#[derive(Clone, Copy, Debug, Default)]
-struct TriggersTold {
-    told: [Option<(trigger::Command, Instant)>; 2],
-    /// The last command sent, either side, and which: Flydigi's app waits this long between the
-    /// two, and the other side goes first next time, so one changing often cannot starve it.
-    wrote: Option<(Instant, usize)>,
-    /// A side whose last write failed, and when to try it again.
-    retry: [Option<Instant>; 2],
-}
-
-/// The time Flydigi's app leaves between its two triggers' commands.
-const TRIGGER_GAP: Duration = Duration::from_millis(100);
-/// How often an effect is sent again while it is on, should the pad have been turned off and on.
-const TRIGGER_RESEND: Duration = Duration::from_secs(5);
-/// How long after a write the pad refused it is tried again. SDL finds these writes fail now and
-/// then.
-const TRIGGER_RETRY: Duration = Duration::from_secs(1);
-
-impl TriggersTold {
-    /// The side to send next and what to send it, if any is due now.
-    fn next(&self, wanted: [trigger::Command; 2], now: Instant) -> Option<(usize, trigger::Command)> {
-        if self.wrote.is_some_and(|(w, _)| now.duration_since(w) < TRIGGER_GAP) {
-            return None;
-        }
-        let first = self.wrote.map_or(0, |(_, side)| 1 - side);
-        [first, 1 - first].into_iter().find_map(|side| {
-            // A refused write only waits: what is due then is judged as ever, so a pad never
-            // told anything is not told "off" either.
-            if self.retry[side].is_some_and(|at| now < at) {
-                return None;
-            }
-            let w = wanted[side];
-            let due = match self.told[side] {
-                None => !w.is_off(),
-                Some((t, at)) => t != w || !w.is_off() && now.duration_since(at) >= TRIGGER_RESEND,
-            };
-            due.then_some((side, w))
-        })
-    }
-
-    fn sent(&mut self, side: usize, c: trigger::Command, now: Instant) {
-        self.told[side] = Some((c, now));
-        self.wrote = Some((now, side));
-        self.retry[side] = None;
-    }
-
-    /// The pad refused the write: tried again in a while, whatever is wanted then.
-    fn failed(&mut self, side: usize, now: Instant) {
-        self.wrote = Some((now, side));
-        self.retry[side] = Some(now + TRIGGER_RETRY);
-    }
-
-    /// Whether an effect the pad was given may still be on.
-    fn any_on(&self) -> bool {
-        self.told.iter().flatten().any(|(c, _)| !c.is_off())
-    }
-}
-
 /// Whether OpenController drives this pad's triggers itself: a Flydigi Apex 3, 4 or 5 it has a
 /// way to write to.
 fn flydigi_triggers(p: &Phys) -> bool {
-    p.model.features.force_triggers && p.flydigi.kind.is_some_and(|k| k.force_triggers()) && p.flydigi.port.is_some()
-}
-
-/// Turns a Flydigi pad's triggers off, should it have been given an effect: one it keeps until it
-/// is turned off otherwise. With `retry`, a refused write is tried once more. Blocks for Flydigi's
-/// gap.
-fn clear_flydigi_triggers(p: &Phys, retry: bool) {
-    if !flydigi_triggers(p) || !p.flydigi.sent.any_on() {
-        return;
-    }
-    for side in 0..2 {
-        if side == 1 {
-            std::thread::sleep(TRIGGER_GAP);
-        }
-        if !send_flydigi_trigger(p, side, trigger::Command::OFF) {
-            if !retry {
-                // Unplugged, most likely: the other side would be refused too.
-                return;
-            }
-            std::thread::sleep(TRIGGER_GAP);
-            send_flydigi_trigger(p, side, trigger::Command::OFF);
-        }
-    }
-}
-
-/// Sends one trigger's effect to a Flydigi pad. Whether it took it.
-fn send_flydigi_trigger(p: &Phys, side: usize, c: trigger::Command) -> bool {
-    let n = if side == 0 { trigger::LEFT } else { trigger::RIGHT };
-    match &p.flydigi.port {
-        Some(FlydigiPort::V2(port)) => port.write(&trigger::v2_report(n, c)),
-        Some(FlydigiPort::V1(r)) => r.write(&trigger::v1_report(n, c)),
-        None => false,
-    }
+    p.model.features.force_triggers
+        && p.flydigi.kind.is_some_and(|k| k.force_triggers())
+        && p.side.as_ref().is_some_and(|s| s.drives_triggers())
 }
 
 struct Tools {
@@ -828,45 +493,47 @@ impl Tools {
 }
 
 impl Phys {
-    /// Its state as SDL has it, with what an Apex 2's own report says in place of what SDL reads
-    /// wrong. Should its report not open, its triggers are at least released rather than held.
-    fn read_pad(&mut self, now: Instant) {
-        self.pad.read(&mut self.state);
-        self.flydigi.sdl_state = self.state;
-        if self.model.family == Family::FlydigiApex2 && self.flydigi.takes_report {
-            match self.flydigi.v1() {
-                Some(r) => r.apply(&mut self.state, now),
-                None => flydigi::Apex2::default().apply(&mut self.state),
-            }
+    /// What its side reader is told of it.
+    fn ctx(&self, tilt: bool) -> Ctx {
+        Ctx {
+            apex2: self.model.family == Family::FlydigiApex2,
+            takes_report: self.flydigi.takes_report,
+            native: self.kind == Kind::Native,
+            gyro_on: self.motion.gyro_on,
+            tilt,
         }
     }
 
-    /// Reads the gyro and the accelerometer, while they are on. A DualShock 3's come from its
-    /// own report, with the up and down and sideways tilt worked out from the accelerometer
-    /// when `tilt` is on.
-    fn read_motion(&mut self, now: Instant, tilt: bool) {
-        let m = &mut self.motion;
-        if let Some(r) = self.flydigi.v1().filter(|_| self.model.family == Family::FlydigiApex2) {
-            // An Apex 2's air mouse: no accelerometer, and nothing to tilt by. The silent twin of
-            // a receiver stays still, as its sticks do.
-            m.rate = Some(if self.flydigi.takes_report { flydigi::air_rate(r.air) } else { [0.; 3] });
-            m.accel = None;
-            return;
+    fn side_kind(&self) -> Option<side::Kind> {
+        self.side.as_ref().map(|s| s.kind())
+    }
+
+    /// Its state as SDL has it, with what its side reader adds: an Apex 2's own report in place
+    /// of what SDL reads wrong, a handheld's own buttons. Should an Apex 2's report not open, its
+    /// triggers are at least released rather than held.
+    fn read_pad(&mut self, now: Instant) {
+        self.pad.read(&mut self.state);
+        self.flydigi.sdl_state = self.state;
+        let cx = self.ctx(false);
+        match &self.side {
+            Some(s) => s.apply(&cx, &mut self.state, now),
+            None if cx.apex2 && cx.takes_report => flydigi::Apex2::default().apply(&mut self.state),
+            None => {}
         }
-        let Some(sx) = m.sixaxis.as_mut() else {
-            m.rate = self.pad.gyro();
-            m.accel = if m.accel_on { self.pad.accel() } else { None };
-            return;
-        };
-        let Some(r) = sx.read(now) else {
-            (m.rate, m.accel) = (None, None);
-            return;
-        };
-        let dt = m.tilt_at.map_or(0., |t| now.duration_since(t).as_secs_f32());
-        m.tilt_at = Some(now);
-        let [pitch, _, roll] = if tilt { m.tilt.update(r.accel, dt) } else { [0.; 3] };
-        m.rate = Some([pitch, r.yaw, roll]);
-        m.accel = Some(r.accel);
+    }
+
+    /// Reads the gyro and the accelerometer, while they are on: SDL's, or what its side reader
+    /// reads in their place (a DualShock 3's motion, an Apex 2's air mouse).
+    fn read_motion(&mut self, now: Instant, tilt: bool) {
+        let cx = self.ctx(tilt);
+        let m = &mut self.motion;
+        match self.side.as_mut().and_then(|s| s.motion(&cx, now)) {
+            Some(sensed) => (m.rate, m.accel) = (sensed.rate, sensed.accel),
+            None => {
+                m.rate = self.pad.gyro();
+                m.accel = if m.accel_on { self.pad.accel() } else { None };
+            }
+        }
     }
 }
 
@@ -892,7 +559,7 @@ struct Unmapped {
     form: Form,
     /// SDL's device path, for the device tree in a report.
     path: String,
-    js: Option<Joystick>,
+    js: Option<Box<dyn Stick>>,
     raw: RawInput,
 }
 
@@ -975,7 +642,8 @@ struct Core {
     lights_at: Instant,
     microphone: crate::microphone::Monitor,
     microphone_seen: Option<bool>,
-    bus: Option<Arc<Bus>>,
+    bus: Option<Arc<VBus>>,
+    connect: Box<Connect>,
     /// Read once on connecting: the device tree is slow to query, and this is the input thread.
     bus_version: Option<String>,
     bus_error: Option<Driver>,
@@ -1031,7 +699,7 @@ struct Core {
     /// The handheld PC this is, if any, and what its built-in controller's own buttons hold.
     handheld: Option<&'static handheld::Machine>,
     handheld_rx: Receiver<handheld::Held>,
-    handheld_held: u64,
+    handheld_held: Rc<Cell<handheld::Held>>,
     /// Before `sdl`, so it is let go of before SDL quits.
     _handheld_reader: Option<handheld::Reader>,
     updated: Vec<DeviceId>,
@@ -1058,7 +726,17 @@ struct Core {
     /// Whether a mod's packet was logged since the port opened.
     mods_heard: bool,
     /// Last, so it is dropped last: SDL_Quit must come after every gamepad is closed.
-    sdl: Sdl,
+    sdl: Box<dyn InputSource>,
+}
+
+/// Connects to the virtual controller bus that driver makes: the system's, or a test's stand-in.
+type Connect = dyn Fn(VirtualDriver) -> Result<VBus, BusError>;
+
+/// The handheld PC this is, if any, and the threads reading its own buttons.
+struct Handheld {
+    machine: Option<&'static handheld::Machine>,
+    rx: Receiver<handheld::Held>,
+    reader: Option<handheld::Reader>,
 }
 
 fn run(config: Config, rx: Receiver<Msg>, shared: Arc<Mutex<Published>>, on_change: Box<dyn Fn() + Send>, shown: Sender<()>) {
@@ -1087,70 +765,12 @@ fn run(config: Config, rx: Receiver<Msg>, shared: Arc<Mutex<Published>>, on_chan
     };
     let _ = std::fs::create_dir_all(&config.data_dir);
     let hider = Hider::start(config.data_dir.join(JOURNAL_FILE));
-    let (feedback_tx, feedback_rx) = unbounded();
     let (handheld_tx, handheld_rx) = unbounded();
     HANDHELD_STOP.store(false, Ordering::Relaxed);
     let handheld_reader = handheld::start(handheld_tx, &HANDHELD_STOP);
-    let mut core = Core {
-        desktop: crate::desktop::Desktop::start(),
-        dsu: crate::dsu::Server::start(),
-        dsu_seen: Default::default(),
-        dsu_slots: Default::default(),
-        dsu_at: Instant::now(),
-        dsu_on: false,
-        lights_at: Instant::now(),
-        microphone: crate::microphone::Monitor::start(),
-        microphone_seen: None,
-        bus: None,
-        bus_version: None,
-        bus_error: None,
-        bus_retry: Instant::now(),
-        bus_refused: None,
-        driver: config.driver,
-        bus_driver: VirtualDriver::ViGEmBus,
-        viiper_error: None,
-        io: Io::new(),
-        plugger: None,
-        hider,
-        hiding: config.hide,
-        roster: Roster::new(GRACE),
-        phys: HashMap::new(),
-        unmapped: HashMap::new(),
-        mappings: config.mappings,
-        forgotten: HashSet::new(),
-        unopened: Vec::new(),
-        slots: HashMap::new(),
-        feedback_tx,
-        feedback_rx,
-        identify: Vec::new(),
-        turning_off: Vec::new(),
-        gone_halves: Vec::new(),
-        dsu_enabled: dsu_enabled(&config.profiles, ""),
-        profiles: config.profiles,
-        keyboard: Keyboard::start(),
-        held: Vec::new(),
-        macro_held: HashMap::new(),
-        started: Instant::now(),
-        foreground: String::new(),
-        handheld: handheld::this_machine(),
-        handheld_rx,
-        handheld_held: 0,
-        _handheld_reader: handheld_reader,
-        updated: Vec::with_capacity(16),
-        resend_due: Vec::with_capacity(8),
-        tool_ids: Vec::with_capacity(16),
-        log: VecDeque::new(),
-        changed: true,
-        input_changed: false,
-        raw_watch: None,
-        hid_tap: None,
-        flydigi_programs: flydigi::Programs::start(),
-        flydigi_app: false,
-        flydigi_station: false,
-        mods: trigger::Mods::new(trigger::MOD_PORT),
-        mods_heard: false,
-        sdl,
-    };
+    let handheld = Handheld { machine: handheld::this_machine(), rx: handheld_rx, reader: handheld_reader };
+    let connect = |d| platform::connect_bus(d).map(|b| VBus::Real(Arc::new(b)));
+    let mut core = Core::new(config, Box::new(sdl), hider, Box::new(connect), handheld);
     // Before the first events are read: a joystick one of these maps comes as a gamepad.
     for line in core.mappings.values() {
         core.sdl.add_mapping(line);
@@ -1180,29 +800,7 @@ fn run(config: Config, rx: Receiver<Msg>, shared: Arc<Mutex<Published>>, on_chan
                 Msg::Command(c) => core.command(c, now),
             }
         }
-        core.pump(now);
-        if watching {
-            core.read_unmapped();
-            core.read_watched();
-        }
-        core.handheld_buttons();
-        core.poll_sixaxis(now);
-        core.poll_flydigi(now);
-        core.poll_mods(now);
-        core.knock_flydigi(now);
-        core.forward(now);
-        core.update_tools(now);
-        core.flush_resends();
-        core.macro_buttons();
-        core.repeat_buttons(Instant::now());
-        core.feedback(now);
-        core.housekeeping(now);
-        core.microphone.watch(core.phys.values().any(|p| p.model.family.is_dualsense()));
-        let muted = core.microphone.muted();
-        if core.microphone_seen != muted {
-            core.microphone_seen = muted;
-            core.changed = true;
-        }
+        core.pass(now, watching);
 
         let waiting = core.roster.slots().iter().any(|s| s.lost_since.is_some());
         let countdown = waiting && now.duration_since(last_countdown) >= Duration::from_millis(500);
@@ -1237,9 +835,103 @@ fn run(config: Config, rx: Receiver<Msg>, shared: Arc<Mutex<Published>>, on_chan
 }
 
 impl Core {
+    /// The engine's state before the first pass, reading controllers from `sdl` and making
+    /// virtual ones on the bus `connect` connects to.
+    fn new(config: Config, sdl: Box<dyn InputSource>, hider: Hider, connect: Box<Connect>, handheld: Handheld) -> Core {
+        let (feedback_tx, feedback_rx) = unbounded();
+        Core {
+            desktop: crate::desktop::Desktop::start(),
+            dsu: crate::dsu::Server::start(),
+            dsu_seen: Default::default(),
+            dsu_slots: Default::default(),
+            dsu_at: Instant::now(),
+            dsu_on: false,
+            lights_at: Instant::now(),
+            microphone: crate::microphone::Monitor::start(),
+            microphone_seen: None,
+            bus: None,
+            connect,
+            bus_version: None,
+            bus_error: None,
+            bus_retry: Instant::now(),
+            bus_refused: None,
+            driver: config.driver,
+            bus_driver: VirtualDriver::ViGEmBus,
+            viiper_error: None,
+            io: Io::new(),
+            plugger: None,
+            hider,
+            hiding: config.hide,
+            roster: Roster::new(GRACE),
+            phys: HashMap::new(),
+            unmapped: HashMap::new(),
+            mappings: config.mappings,
+            forgotten: HashSet::new(),
+            unopened: Vec::new(),
+            slots: HashMap::new(),
+            feedback_tx,
+            feedback_rx,
+            identify: Vec::new(),
+            turning_off: Vec::new(),
+            gone_halves: Vec::new(),
+            dsu_enabled: dsu_enabled(&config.profiles, ""),
+            profiles: config.profiles,
+            keyboard: Keyboard::start(),
+            held: Vec::new(),
+            macro_held: HashMap::new(),
+            started: Instant::now(),
+            foreground: String::new(),
+            handheld: handheld.machine,
+            handheld_rx: handheld.rx,
+            handheld_held: Rc::default(),
+            _handheld_reader: handheld.reader,
+            updated: Vec::with_capacity(16),
+            resend_due: Vec::with_capacity(8),
+            tool_ids: Vec::with_capacity(16),
+            log: VecDeque::new(),
+            changed: true,
+            input_changed: false,
+            raw_watch: None,
+            hid_tap: None,
+            flydigi_programs: flydigi::Programs::start(),
+            flydigi_app: false,
+            flydigi_station: false,
+            mods: trigger::Mods::new(trigger::MOD_PORT),
+            mods_heard: false,
+            sdl,
+        }
+    }
+
+    /// One pass of the input thread: what the controllers sent is read and forwarded, and what
+    /// is due done. `watching`: someone looks at the controllers' input.
+    fn pass(&mut self, now: Instant, watching: bool) {
+        self.pump(now);
+        if watching {
+            self.read_unmapped();
+            self.read_watched();
+        }
+        self.handheld_buttons();
+        self.poll_sides(now);
+        self.poll_mods(now);
+        self.knock_flydigi(now);
+        self.forward(now);
+        self.update_tools(now);
+        self.flush_resends();
+        self.macro_buttons();
+        self.repeat_buttons(Instant::now());
+        self.feedback(now);
+        self.housekeeping(now);
+        self.microphone.watch(self.phys.values().any(|p| p.model.family.is_dualsense()));
+        let muted = self.microphone.muted();
+        if self.microphone_seen != muted {
+            self.microphone_seen = muted;
+            self.changed = true;
+        }
+    }
+
     fn connect_bus(&mut self) {
         let want = if DRIVER_CHOICE && self.viiper_error.is_none() { self.driver } else { VirtualDriver::ViGEmBus };
-        let mut result = platform::connect_bus(want);
+        let mut result = (self.connect)(want);
         self.bus_driver = want;
         if want == VirtualDriver::Viiper
             && let Err(e) = &result
@@ -1248,11 +940,11 @@ impl Core {
             self.note(format!("VIIPER: {why}; ViGEmBus makes the controllers instead"));
             self.viiper_error = Some(why);
             self.bus_driver = VirtualDriver::ViGEmBus;
-            result = platform::connect_bus(VirtualDriver::ViGEmBus);
+            result = (self.connect)(VirtualDriver::ViGEmBus);
         }
         match result {
             Ok(b) => {
-                self.bus_version = platform::bus_version(&b);
+                self.bus_version = b.version();
                 let bus = Arc::new(b);
                 self.plugger = Some(Plugger::start(bus.clone()));
                 self.bus = Some(bus);
@@ -1288,7 +980,7 @@ impl Core {
                 p.pad.rumble(0, 0, 0);
             }
             if let Some(bus) = self.bus.as_ref() {
-                let _ = platform::submit(bus, &mut self.io, t.serial, &Report::rest(t.output));
+                let _ = bus.submit(&mut self.io, t.serial, &Report::rest(t.output));
                 let _ = bus.unplug(&mut self.io, t.serial);
             }
             shown.extend(self.slot_instances(s));
@@ -1408,26 +1100,24 @@ impl Core {
                             mode: profile.map_or("no profile".into(), |pr| format!("{:?}", pr.gyro.mode)),
                             wanted: p.motion.gyro_on,
                             enabled: if p.model.features.sixaxis {
-                                p.motion.sixaxis.is_some()
+                                p.side_kind() == Some(side::Kind::Sixaxis)
                             } else if p.model.family == Family::FlydigiApex2 {
-                                p.flydigi.v1().is_some()
+                                p.side_kind() == Some(side::Kind::FlydigiV1)
                             } else {
                                 p.pad.gyro_enabled()
                             },
-                            air_mouse: p.flydigi.v1().filter(|_| p.model.family == Family::FlydigiApex2).map(|r| {
-                                format!("last right {} down {}, taken as 1 °/s a unit; the pad said {:?}", r.air.0, r.air.1, r.info)
-                            }),
+                            air_mouse: p
+                                .side
+                                .as_ref()
+                                .filter(|s| s.kind() == side::Kind::FlydigiV1 && p.model.family == Family::FlydigiApex2)
+                                .and_then(|s| s.describe()),
                             error: p.motion.gyro_error.clone(),
-                            sixaxis: p.motion.sixaxis.as_ref().map(|sx| {
-                                format!(
-                                    "order {:?}, words {:02x?}, yaw rest {:.2} °/s, failed reads {}, tilt {}",
-                                    sx.order(),
-                                    sx.words,
-                                    sx.bias().to_degrees(),
-                                    sx.failures,
-                                    profile.is_some_and(|pr| pr.gyro.tilt),
-                                )
-                            }),
+                            sixaxis: p
+                                .side
+                                .as_ref()
+                                .filter(|s| s.kind() == side::Kind::Sixaxis)
+                                .and_then(|s| s.describe())
+                                .map(|d| format!("{d}, tilt {}", profile.is_some_and(|pr| pr.gyro.tilt))),
                             output: Some(format!("{:?}", self.output_of(&p.model.store))),
                         });
                         Some((p.pad.facts(), gyro, p.path.clone()))
@@ -1507,6 +1197,7 @@ impl Core {
     }
 
     fn note(&mut self, line: String) {
+        crate::oc_log!("{line}");
         if self.log.len() == LOG_LINES {
             self.log.pop_front();
         }
@@ -1743,42 +1434,31 @@ impl Core {
         }
     }
 
-    /// A DualShock 3's motion is read by OpenController, not reported by SDL: while it is on,
-    /// the controller is looked at as often as its driver has something new.
-    fn poll_sixaxis(&mut self, now: Instant) {
-        for (&id, p) in &self.phys {
-            if p.motion.sixaxis.as_ref().is_some_and(|sx| sx.due(now)) {
-                mark_updated(&mut self.updated, id);
-            }
-        }
-    }
-
-    /// Reads each older Flydigi pad's own report: its battery, and an Apex 2's triggers, extra
-    /// buttons and air mouse. SDL tells of a new report only when something it reads changes, so a
-    /// trigger or C pressed alone would otherwise never be forwarded.
+    /// Takes in what each controller's side reader read since the last pass: whatever moved is
+    /// forwarded, and a battery or model the controller told is shown.
     ///
-    /// A pad whose model SDL did not say, on the receiver or a model SDL does not know, is learnt
-    /// from its answer: an Apex 2 then gets its drawing and buttons, an Apex 3 or 4 its trigger
-    /// effects, and any other is left to SDL but for its battery.
-    fn poll_flydigi(&mut self, now: Instant) {
+    /// A Flydigi pad whose model SDL did not say, on the receiver or a model SDL does not know, is
+    /// learnt from its answer: an Apex 2 then gets its drawing and buttons, an Apex 3 or 4 its
+    /// trigger effects, and any other is left to SDL but for its battery.
+    fn poll_sides(&mut self, now: Instant) {
         let mut found = Vec::new();
         for (&id, p) in &mut self.phys {
-            let Some(FlydigiPort::V1(r)) = p.flydigi.port.as_mut() else { continue };
-            let read = r.read(now);
-            r.ask_again(now);
-            if read.input || read.motion && p.motion.gyro_on {
+            let cx = p.ctx(false);
+            let Some(s) = p.side.as_mut() else { continue };
+            let polled = s.poll(&cx, now);
+            if polled.input {
                 mark_updated(&mut self.updated, id);
             }
-            if let Some(power) = r.power()
+            if let Some(power) = polled.power
                 && power != p.power
             {
                 p.power = power;
                 self.changed = true;
             }
             if p.flydigi.kind.is_none()
-                && let Some(i) = r.info
+                && let Some((number, receiver)) = polled.model
             {
-                found.push((id, i.model, r.receiver));
+                found.push((id, number, receiver));
             }
         }
         for (id, number, receiver) in found {
@@ -1903,13 +1583,15 @@ impl Core {
             if (m.gyro_on, m.accel_on) == (gyro, accel) {
                 continue;
             }
+            // A DualShock 3's motion is read by opening it alongside SDL, while it is wanted.
             m.gyro_error = if p.model.features.sixaxis {
-                let opened = if gyro && m.sixaxis.is_none() { Sixaxis::open(&p.path).map(|sx| m.sixaxis = Some(sx)) } else { Ok(()) };
-                if !gyro {
-                    m.sixaxis = None;
+                let sixaxis = p.side.as_ref().is_some_and(|s| s.kind() == side::Kind::Sixaxis);
+                let opened = if gyro && !sixaxis { ds3::Motion::open(&p.path).map(|sx| p.side = Some(Box::new(sx))) } else { Ok(()) };
+                if !gyro && sixaxis {
+                    p.side = None;
                 }
                 opened.err()
-            } else if p.model.family == Family::FlydigiApex2 && p.flydigi.v1().is_some() {
+            } else if p.model.family == Family::FlydigiApex2 && p.side.as_ref().is_some_and(|s| s.kind() == side::Kind::FlydigiV1) {
                 // Its air mouse is always in its report.
                 None
             } else {
@@ -1917,18 +1599,17 @@ impl Core {
             };
             (m.gyro_on, m.accel_on) = (gyro, accel);
             m.reset();
+            if let Some(s) = p.side.as_mut() {
+                s.reset_motion();
+            }
         }
     }
 
-    /// What the handheld's own buttons hold, merged into its built-in controller's state.
+    /// What the handheld's own buttons hold, for its built-in controller's reader to merge into
+    /// its state.
     fn handheld_buttons(&mut self) {
-        let mut changed = false;
         while let Ok(held) = self.handheld_rx.try_recv() {
-            self.handheld_held = held;
-            changed = true;
-        }
-        if changed && let Some((&id, _)) = self.phys.iter().find(|(_, p)| p.model.family == Family::Handheld && p.kind == Kind::Native) {
-            mark_updated(&mut self.updated, id);
+            self.handheld_held.set(held);
         }
     }
 
@@ -2102,24 +1783,24 @@ impl Core {
         // leaves out. A model SDL does not know is learnt from the pad's answer (`poll_flydigi`).
         let fd_type = pad.flydigi_type();
         let fd_kind = fd_type.map(flydigi::Kind::from_sdl).filter(|&k| k != flydigi::Kind::Other);
-        let port = if vendor == flydigi::VENDOR && fd_type.is_some() {
-            let port = V1Reader::open(&path).map(FlydigiPort::V1);
+        let port: Option<Box<dyn SideReader>> = if vendor == flydigi::VENDOR && fd_type.is_some() {
+            let port = V1Reader::open(&path).map(flydigi::side::Side::v1);
             if port.is_none() {
                 self.note(format!("could not open the Flydigi pad's own report: {}", crate::sdl::error()));
             }
-            port
+            port.map(|s| Box::new(s) as _)
         } else if (vendor, product) == (flydigi::VENDOR, flydigi::RECEIVER) {
-            let port = V1Reader::on_receiver(&path, Instant::now()).map(FlydigiPort::V1);
+            let port = V1Reader::on_receiver(&path).map(flydigi::side::Side::v1);
             if port.is_none() {
                 self.note(format!("could not open the Flydigi receiver's own report: {}", crate::sdl::error()));
             }
-            port
+            port.map(|s| Box::new(s) as _)
         } else if fd_kind == Some(flydigi::Kind::Apex5) {
-            let port = flydigi::Port::open(&path).map(FlydigiPort::V2);
+            let port = flydigi::Port::open(&path).map(flydigi::side::Side::v2);
             if port.is_none() {
                 self.note(format!("could not open the Flydigi Apex 5 for its triggers: {}", crate::sdl::error()));
             }
-            port
+            port.map(|s| Box::new(s) as _)
         } else {
             None
         };
@@ -2184,7 +1865,9 @@ impl Core {
             motion: MotionState::default(),
             raw: RawInput::default(),
             repeat: None,
-            flydigi: FlydigiLink { port, kind: fd_kind, twin: twin_of.is_some(), takes_report: true, ..FlydigiLink::default() },
+            flydigi: flydigi::side::Link { kind: fd_kind, twin: twin_of.is_some(), takes_report: true, ..Default::default() },
+            // A handheld's own buttons go to its built-in controller.
+            side: port.or_else(|| built_in.map(|_| Box::new(handheld::Buttons::new(self.handheld_held.clone())) as _)),
             woke: starts_awake(family),
             pad,
         };
@@ -2346,7 +2029,7 @@ impl Core {
     fn removed(&mut self, id: DeviceId, now: Instant) {
         self.unopened.retain(|u| u.0 != id);
         let owner = self.owner_of(id);
-        let Some(p) = self.phys.remove(&id) else {
+        let Some(mut p) = self.phys.remove(&id) else {
             self.release_keys(owner);
             return;
         };
@@ -2361,8 +2044,10 @@ impl Core {
             let _ = p.pad.trigger_effect(Default::default());
         }
         // Gone from SDL while still plugged in (Flydigi's app took it back): its effect would stay.
-        // Once only: a pad really unplugged refuses, and the other pads wait meanwhile.
-        clear_flydigi_triggers(&p, false);
+        // Once only, away from this thread: a pad really unplugged refuses.
+        if let Some(t) = p.side.take().and_then(|s| s.close(false)) {
+            crate::sdl::leave(t);
+        }
         self.macro_held.remove(&id);
         if let Kind::Slot(s) = p.kind {
             self.roster.detach(id, now);
@@ -2582,6 +2267,13 @@ impl Core {
                     self.held.push((s, button, *c));
                 }
                 Action::Macro(steps) if before & 1 << button == 0 => self.keyboard.play(steps.clone(), dev),
+                // The resident process makes the switch; a snapshot wakes it to.
+                Action::NextProfile | Action::PreviousProfile if before & 1 << button == 0 => {
+                    if let Some(p) = self.phys.get(&dev) {
+                        crate::profile::ask_switch(&p.model.store, *action == Action::NextProfile);
+                    }
+                    self.changed = true;
+                }
                 _ => {}
             }
         }
@@ -2687,7 +2379,7 @@ impl Core {
         if t.refused.is_some_and(|(_, again)| now < again) {
             return;
         }
-        match platform::submit(bus, &mut self.io, t.serial, &report) {
+        match bus.submit(&mut self.io, t.serial, &report) {
             Ok(()) => {
                 t.last = Some(report);
                 t.accepted = true;
@@ -2723,14 +2415,12 @@ impl Core {
                 p.woke = true;
                 self.changed = true;
             }
-            if p.model.family == Family::Handheld && p.kind == Kind::Native {
-                p.state.buttons |= self.handheld_held;
-            }
             if p.motion.gyro_on {
                 let gyro = p.resolved.profile.as_ref().map(|x| x.gyro).unwrap_or_default();
                 let active = motion::gyro_active(&gyro, &p.state, &before, &mut p.motion.gyro_toggled);
                 p.read_motion(now, gyro.tilt);
                 let m = &mut p.motion;
+                m.gyro_active = active;
                 match (active, m.rate) {
                     (true, Some(rate)) => {
                         let dt = m.aim_at.map_or(0.004, |t| now.duration_since(t).as_secs_f32());
@@ -2881,20 +2571,12 @@ impl Core {
                     p.tools.error = error;
                     p.tools.last_effect = Some((effects, now));
                 }
-            } else if flydigi_triggers(p) && p.flydigi.twin && other_drives {
+            } else if flydigi_triggers(p) {
                 // The other listing of the receiver drives the pad's triggers; this one must not
                 // turn them off. Told afresh should it take the slot.
-                p.flydigi.sent = TriggersTold::default();
-            } else if flydigi_triggers(p) {
-                let lab = effects.map(trigger::Command::from_effect);
-                let wanted = [0, 1].map(|i| from_mods[i].unwrap_or(lab[i]));
-                if let Some((side, c)) = p.flydigi.sent.next(wanted, now) {
-                    let took = send_flydigi_trigger(p, side, c);
-                    if took {
-                        p.flydigi.sent.sent(side, c, now);
-                    } else {
-                        p.flydigi.sent.failed(side, now);
-                    }
+                let out =
+                    if p.flydigi.twin && other_drives { Out::Quiet } else { Out::Triggers(flydigi::side::wanted(from_mods, effects)) };
+                if let Some(took) = p.side.as_mut().and_then(|s| s.output(out)) {
                     let error = (!took).then(|| "The controller did not take the trigger effect.".to_string());
                     self.changed |= error != p.tools.error;
                     p.tools.error = error;
@@ -3051,7 +2733,7 @@ impl Core {
         if self.bus.is_none() && now >= self.bus_retry {
             self.connect_bus();
         }
-        if let Some(why) = self.bus.as_deref().and_then(platform::bus_lost) {
+        if let Some(why) = self.bus.as_deref().and_then(VBus::lost) {
             self.leave_viiper(why);
         }
         // The slots keep their controllers, shown to games until the bus is back. Connecting is
@@ -3072,6 +2754,7 @@ impl Core {
             }
         }
         self.follow_hider();
+        flydigi::let_go();
         self.plug_missing(now);
         self.watch_flydigi_app();
         self.find_player_slots(now);
@@ -3156,7 +2839,7 @@ impl Core {
             let _ = bus.unplug(&mut self.io, serial);
             return;
         }
-        let listener = Some(platform::listen(&bus, serial, output, self.feedback_tx.clone()));
+        let listener = bus.listen(serial, output, self.feedback_tx.clone());
         let search = if PLAYER_SLOTS && output == Output::Xbox360 {
             Search::Looking {
                 marker: xinput::marker(serial),
@@ -3203,6 +2886,7 @@ impl Core {
         }
         let mut lit = Vec::new();
         let mut free = None;
+        let bus = self.bus.as_deref();
         for (&s, x) in self.slots.iter_mut() {
             // A DualShock 4 has no XInput slot.
             let Some(t) = x.target.as_mut().filter(|t| t.output == Output::Xbox360) else { continue };
@@ -3217,7 +2901,7 @@ impl Core {
                     if shown {
                         t.search = Search::Looking { marker, until, next_look: now + MARKER_POLL, research, backoff };
                     }
-                    if let Some(i) = shown.then(|| xinput::find(&marker)).flatten() {
+                    if let Some(i) = shown.then(|| bus.and_then(|b| b.find_player(&marker))).flatten() {
                         t.search = Search::Found(i);
                         lit.push((s, i));
                     } else if now >= until {
@@ -3231,7 +2915,7 @@ impl Core {
                     t.search = Search::Waiting { next: now + FREE_SLOT_POLL, backoff };
                 }
                 Search::Waiting { next, backoff } if now >= next => {
-                    t.search = if *free.get_or_insert_with(xinput::has_free_slot) {
+                    t.search = if *free.get_or_insert_with(|| bus.is_some_and(VBus::has_free_slot)) {
                         Search::Looking { marker: xinput::marker(t.serial), until: now + RESEARCH, next_look: now, research: true, backoff }
                     } else {
                         // All four taken: look again later, not on every pass.
@@ -3278,7 +2962,7 @@ impl Core {
         x.failed_at = None;
         let Some(t) = x.target.take() else { return };
         if let Some(bus) = self.bus.as_ref() {
-            let _ = platform::submit(bus, &mut self.io, t.serial, &Report::rest(t.output));
+            let _ = bus.submit(&mut self.io, t.serial, &Report::rest(t.output));
             let _ = bus.unplug(&mut self.io, t.serial);
         }
         // The feedback thread ends once its controller is gone.
@@ -3429,6 +3113,7 @@ impl Core {
             input: p.state,
             gyro: p.motion.rate,
             aim: p.motion.aim_out,
+            gyro_on: p.motion.gyro_on && p.motion.gyro_active,
             raw: (self.raw_watch == Some(key)).then(|| p.raw.clone()),
             output: p.tools.runtime.output,
             led: p.led,
@@ -3466,6 +3151,7 @@ impl Core {
             input: PadState::default(),
             gyro: None,
             aim: (0, 0),
+            gyro_on: false,
             can_power_off: false,
             vendor: model.map(|m| m.vendor).unwrap_or(0),
             product: model.map(|m| m.product).unwrap_or(0),
@@ -3499,9 +3185,20 @@ impl Core {
                 let _ = p.pad.trigger_effect(Default::default());
             }
         }
-        for p in self.phys.values() {
-            clear_flydigi_triggers(p, true);
+        // Every writer undoes its effects at once, and they are waited for together.
+        let closing: Vec<_> = self.phys.values_mut().filter_map(|p| p.side.take()?.close(true)).collect();
+        let until = Instant::now() + CLOSE_WAIT;
+        for t in closing {
+            while !t.is_finished() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            if t.is_finished() {
+                let _ = t.join();
+            } else {
+                crate::sdl::leave(t);
+            }
         }
+        flydigi::let_go();
         for p in self.phys.values().filter(|p| !matches!(p.kind, Kind::Slot(s) if self.is_native(s))) {
             p.pad.rumble(0, 0, 0);
         }
@@ -3590,83 +3287,10 @@ fn dsu_source_key(store: &str, path: &str) -> String {
 }
 
 #[cfg(test)]
+mod replay;
+
+#[cfg(test)]
 mod tests {
-    #[test]
-    fn flydigi_triggers_are_told_one_side_at_a_time_and_only_when_needed() {
-        use super::{TRIGGER_GAP, TRIGGER_RESEND, TriggersTold};
-        use crate::flydigi::trigger::{Command, mode};
-        let race = Command { mode: mode::RACE, params: [40, 200, 0, 0, 0] };
-        let lock = Command { mode: mode::LOCK, params: [90, 255, 0, 0, 0] };
-        let off = Command::OFF;
-        let t0 = std::time::Instant::now();
-        let mut told = TriggersTold::default();
-        assert_eq!(told.next([off, off], t0), None, "nothing on: what the pad keeps from Flydigi's app stays");
-        assert_eq!(told.next([race, lock], t0), Some((0, race)));
-        told.sent(0, race, t0);
-        assert_eq!(told.next([race, lock], t0 + TRIGGER_GAP / 2), None, "Flydigi's gap between the two");
-        let t1 = t0 + TRIGGER_GAP;
-        assert_eq!(told.next([race, lock], t1), Some((1, lock)));
-        told.sent(1, lock, t1);
-        let t2 = t1 + TRIGGER_GAP;
-        assert_eq!(told.next([race, lock], t2), None, "both told");
-        assert!(told.any_on());
-        // Again after a while, should the pad have been turned off and on.
-        assert_eq!(told.next([race, lock], t0 + TRIGGER_RESEND), Some((0, race)));
-        // Turned off: cleared once, then left alone.
-        assert_eq!(told.next([off, lock], t2), Some((0, off)));
-        told.sent(0, off, t2);
-        let t3 = t2 + TRIGGER_RESEND * 2;
-        assert_eq!(told.next([off, lock], t3), Some((1, lock)), "only the side still on is sent again");
-        told.sent(1, off, t3);
-        assert!(!told.any_on());
-        assert_eq!(told.next([off, off], t3 + TRIGGER_RESEND * 2), None);
-    }
-
-    #[test]
-    fn a_trigger_changing_all_the_time_does_not_starve_the_other() {
-        use super::{TRIGGER_GAP, TriggersTold};
-        use crate::flydigi::trigger::{Command, mode};
-        let mut told = TriggersTold::default();
-        let mut t = std::time::Instant::now();
-        let right = Command { mode: mode::LOCK, params: [90, 255, 0, 0, 0] };
-        let mut right_sent = false;
-        for i in 0..6u8 {
-            // A mod moving the left effect at every look.
-            let left = Command { mode: mode::RACE, params: [i * 10, 200, 0, 0, 0] };
-            if let Some((side, c)) = told.next([left, right], t) {
-                told.sent(side, c, t);
-                right_sent |= side == 1;
-            }
-            t += TRIGGER_GAP;
-        }
-        assert!(right_sent);
-    }
-
-    #[test]
-    fn a_refused_trigger_write_is_tried_again() {
-        use super::{TRIGGER_GAP, TRIGGER_RETRY, TriggersTold};
-        use crate::flydigi::trigger::{Command, mode};
-        let race = Command { mode: mode::RACE, params: [40, 200, 0, 0, 0] };
-        let t0 = std::time::Instant::now();
-        let mut told = TriggersTold::default();
-        told.sent(0, race, t0);
-        let t1 = t0 + TRIGGER_GAP;
-        // Turning it off fails: the effect would stay on without another try.
-        assert_eq!(told.next([Command::OFF, Command::OFF], t1), Some((0, Command::OFF)));
-        told.failed(0, t1);
-        assert_eq!(told.next([Command::OFF, Command::OFF], t1 + TRIGGER_GAP), None, "not at once");
-        assert_eq!(told.next([Command::OFF, Command::OFF], t1 + TRIGGER_RETRY), Some((0, Command::OFF)));
-        told.sent(0, Command::OFF, t1 + TRIGGER_RETRY);
-        assert!(!told.any_on());
-        assert_eq!(told.next([Command::OFF, Command::OFF], t1 + TRIGGER_RETRY * 3), None);
-        // A first effect refused, then turned off before the retry: the pad, never told
-        // anything, keeps what Flydigi's app stored.
-        let mut fresh = TriggersTold::default();
-        assert_eq!(fresh.next([race, Command::OFF], t0), Some((0, race)));
-        fresh.failed(0, t0);
-        assert_eq!(fresh.next([Command::OFF, Command::OFF], t0 + TRIGGER_RETRY), None);
-    }
-
     #[test]
     fn dsu_distinguishes_identical_serialless_pads_but_keeps_serialled_links_together() {
         assert_ne!(super::dsu_source_key("model:1234:5678", "usb-a"), super::dsu_source_key("model:1234:5678", "usb-b"));

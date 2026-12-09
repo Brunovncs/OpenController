@@ -1,4 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// Printing reaches no one in a release build on Windows: `oc_log!` writes to the log instead.
+#![cfg_attr(not(test), deny(clippy::print_stdout, clippy::print_stderr))]
 
 //! The resident process: the engine, and on Windows the notification-area icon, a few megabytes.
 //! The window is a separate program (`open-controller-ui`), started on demand and connected over
@@ -23,13 +25,15 @@ use crossbeam_channel::{Receiver, Sender, bounded};
 use open_controller_core::i18n::Lang;
 use open_controller_core::instance::{self, Instance};
 use open_controller_core::ipc::{Prefs, ToTray, ToWindow};
+use open_controller_core::oc_log;
+use open_controller_core::profile::{Edit, Profiles};
 use open_controller_core::report::Diagnosis;
 use open_controller_core::{APP_ID, Command, Config, Engine, Live, PadKey, Snapshot, learn};
 use server::Notify;
 use settings::Settings;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 #[cfg(unix)]
@@ -59,6 +63,10 @@ impl TryFrom<u32> for Msg {
 const SAVE_AFTER: Duration = Duration::from_millis(400);
 /// The longest a change waits to be written while changes keep coming.
 const SAVE_WITHIN: Duration = Duration::from_secs(2);
+/// After this many crashes within `CRASHES_WITHIN`, a crash leaves OpenController down rather
+/// than start it again, which would only crash once more, and the window says so.
+const MAX_CRASHES: usize = 3;
+const CRASHES_WITHIN: Duration = Duration::from_secs(10 * 60);
 
 /// The engine, while it runs. On Windows it runs only while this session is the one at the
 /// console: ViGEmBus and HidHide serve the whole machine, so with two users signed in an engine
@@ -103,12 +111,13 @@ impl Input {
         }
     }
 
-    pub fn published(&self) -> (Arc<Snapshot>, Option<Arc<Live>>) {
-        self.engine.read().unwrap_or_else(PoisonError::into_inner).as_ref().map(Engine::published).unwrap_or_default()
+    /// The program in front, as last told; empty until then.
+    pub fn foreground(&self) -> String {
+        self.foreground.lock().unwrap_or_else(PoisonError::into_inner).clone().unwrap_or_default()
     }
 
-    pub fn pad_count(&self) -> usize {
-        self.engine.read().unwrap_or_else(PoisonError::into_inner).as_ref().map_or(0, Engine::pad_count)
+    pub fn published(&self) -> (Arc<Snapshot>, Option<Arc<Live>>) {
+        self.engine.read().unwrap_or_else(PoisonError::into_inner).as_ref().map(Engine::published).unwrap_or_default()
     }
 
     pub fn diagnose(&self, key: PadKey) -> Option<Diagnosis> {
@@ -225,6 +234,46 @@ impl Control {
         }
     }
 
+    /// Switches the controllers kept under `store` to their next profile, or the one before,
+    /// from the one in use now, as a button assigned to it asks. The profile switched to stays in
+    /// use while the program in front does, even when another profile names that program.
+    pub fn step_profile(&self, store: &str, forward: bool) {
+        let program = self.engine.foreground();
+        let Some(Some(profiles)) = self.update(|s| {
+            let p = s.controllers.get_mut(store)?;
+            let (n, at) = (p.list.len(), p.in_use(&program));
+            p.apply(Edit::Select(if forward { (at + 1) % n } else { (at + n - 1) % n }));
+            p.picked_for = Some(program.into());
+            Some(p.clone())
+        }) else {
+            return;
+        };
+        self.engine.send(Command::SetProfiles(store.to_string(), profiles));
+    }
+
+    /// The program in front changed. A profile picked with a button for the one before lets go,
+    /// so a profile that names a program takes over again when it comes back to the front.
+    pub fn foreground(&self, program: String) {
+        self.engine.send(Command::Foreground(program.clone()));
+        let released: Vec<(String, Profiles)> = self
+            .settings
+            .lock()
+            .map(|mut s| {
+                s.controllers
+                    .iter_mut()
+                    .filter(|(_, p)| p.picked_for.as_deref().is_some_and(|f| f != program))
+                    .map(|(k, p)| {
+                        p.picked_for = None;
+                        (k.clone(), p.clone())
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        for (store, p) in released {
+            self.engine.send(Command::SetProfiles(store, p));
+        }
+    }
+
     /// Changes the mappings made in the window and hands them to the engine.
     fn edit_mappings(&self, change: impl FnOnce(&mut BTreeMap<String, String>)) {
         if let Some(m) = self.update(|s| {
@@ -299,21 +348,34 @@ pub struct Args {
     pub minimized: bool,
     smoke: bool,
     restore: bool,
+    after_crash: bool,
     quit: bool,
     udev_rule: bool,
+    packaged_rule: bool,
     data_dir: Option<PathBuf>,
 }
 
 fn parse_args() -> Args {
-    let mut args = Args { minimized: false, smoke: false, restore: false, quit: false, udev_rule: false, data_dir: None };
+    let mut args = Args {
+        minimized: false,
+        smoke: false,
+        restore: false,
+        after_crash: false,
+        quit: false,
+        udev_rule: false,
+        packaged_rule: false,
+        data_dir: None,
+    };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
             "--minimized" => args.minimized = true,
             "--smoke" => args.smoke = true,
             "--restore" => args.restore = true,
+            "--after-crash" => args.after_crash = true,
             "--quit" => args.quit = true,
             "--udev-rule" => args.udev_rule = true,
+            "--udev-rule-packaged" => args.packaged_rule = true,
             "--data-dir" => args.data_dir = it.next().map(PathBuf::from),
             _ => {}
         }
@@ -327,15 +389,15 @@ fn parse_args() -> Args {
 pub fn open_window() {
     let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())) else { return };
     let exe = dir.join(format!("open-controller-ui{}", std::env::consts::EXE_SUFFIX));
-    let mut child = match std::process::Command::new(exe).spawn() {
+    let mut child = match open_controller_core::proc::hidden(exe).spawn() {
         Ok(c) => c,
-        Err(e) => return eprintln!("open-controller: could not start the window: {e}"),
+        Err(e) => return oc_log!("could not start the window: {e}"),
     };
     let started = Instant::now();
     let _ = std::thread::Builder::new().name("window".into()).spawn(move || {
         let Ok(status) = child.wait() else { return };
         if !status.success() && started.elapsed() < Duration::from_secs(10) {
-            eprintln!("open-controller: the window closed right after starting ({status})");
+            oc_log!("the window closed right after starting ({status})");
             sys::window_failed(CONTROL.get().map(|c| c.lang()).unwrap_or_default());
         }
     });
@@ -360,6 +422,24 @@ fn save_when_changed(control: Arc<Control>, changed: Receiver<()>) {
     });
 }
 
+/// What the tray shows of the controllers, as a number that changes when it does: each one's
+/// name, player and profiles, and the one in use.
+fn tray_view(s: &Snapshot) -> u64 {
+    use open_controller_core::Role;
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for p in &s.pads {
+        let player = match p.role {
+            Role::Virtual { player } | Role::Waiting { player, .. } | Role::Native { player } => player,
+            _ => None,
+        };
+        (&p.name, player, &p.store, p.in_use).hash(&mut h);
+        p.profiles.list.iter().for_each(|x| x.name.hash(&mut h));
+    }
+    s.pads.len().hash(&mut h);
+    h.finish()
+}
+
 /// Reachable from the window procedure and the foreground watcher without borrowing anything.
 pub static CONTROL: OnceLock<Arc<Control>> = OnceLock::new();
 
@@ -374,21 +454,45 @@ fn config(data_dir: &Path, settings: &Settings) -> Config {
     }
 }
 
-/// Logs a panic to `crash.log`. Release builds abort right after, so on Windows a `--restore` of
-/// its own then shows again the controllers this process hid, instead of leaving them hidden
-/// until the next start.
+/// Logs a panic to `crash.log`. Release builds abort right after, so an `--after-crash` of its
+/// own then shows again the controllers this process hid and starts OpenController again,
+/// instead of leaving the user without controllers until they start it by hand.
 fn on_panic(data_dir: &Path) {
     let dir = data_dir.to_path_buf();
-    open_controller_core::crash::install(data_dir, move || {
+    open_controller_core::log::on_panic(data_dir, move || {
         if let Some(c) = CONTROL.get() {
             c.flush_on_crash();
         }
-        if cfg!(all(windows, panic = "abort"))
+        if cfg!(panic = "abort")
+            && !under_systemd()
             && let Ok(exe) = std::env::current_exe()
         {
-            let _ = std::process::Command::new(exe).arg("--restore").arg("--data-dir").arg(&dir).spawn();
+            let _ = open_controller_core::proc::hidden(exe).arg("--after-crash").arg("--data-dir").arg(&dir).spawn();
         }
     });
+}
+
+/// Started by the systemd user service, which starts it again itself after a crash (its
+/// `Restart=on-failure`) and would end a process this one left behind.
+fn under_systemd() -> bool {
+    cfg!(target_os = "linux") && std::env::var_os("INVOCATION_ID").is_some()
+}
+
+/// Whether OpenController may start again after crashing `crashes` times within `CRASHES_WITHIN`.
+fn may_start_again(crashes: usize) -> bool {
+    crashes < MAX_CRASHES
+}
+
+/// After a crash: unless it keeps crashing, in which case it stays down, shows the controllers
+/// again and leaves a note for the window.
+fn stays_down(data_dir: &Path) -> bool {
+    let crashes = open_controller_core::log::crashes_since(data_dir, CRASHES_WITHIN);
+    if may_start_again(crashes) {
+        return false;
+    }
+    oc_log!("{crashes} crashes in {} minutes: not starting again on its own", CRASHES_WITHIN.as_secs() / 60);
+    open_controller_core::log::mark_stopped(data_dir);
+    true
 }
 
 /// `--smoke`: the engine must come up (SDL initialised; drivers may be missing, as on CI).
@@ -406,7 +510,10 @@ fn smoke(engine: &Engine, data_dir: &std::path::Path) -> i32 {
                 snap.hidhide,
                 snap.pads.len()
             );
-            println!("{line}");
+            #[allow(clippy::print_stdout)]
+            {
+                println!("{line}");
+            }
             let _ = std::fs::write(data_dir.join("smoke.log"), format!("{line}\n"));
             return if ok { 0 } else { 1 };
         }
@@ -415,8 +522,9 @@ fn smoke(engine: &Engine, data_dir: &std::path::Path) -> i32 {
 }
 
 fn main() {
-    let args = parse_args();
+    let mut args = parse_args();
     let data_dir = args.data_dir.clone().unwrap_or_else(open_controller_core::paths::data_dir);
+    open_controller_core::log::init(&data_dir);
     if args.quit {
         // For the uninstaller: ask the running instance to quit the clean way and wait for it. A
         // copy still starting up holds the lock before it listens for "quit", so keep asking.
@@ -435,13 +543,41 @@ fn main() {
         };
         std::process::exit(if done { 0 } else { 1 });
     }
-    if args.restore {
+    if args.after_crash {
+        // The process that crashed may still be ending. An open window may have started another
+        // copy meanwhile, which takes over the hidden controllers: they are its to show.
+        if !instance::wait_gone(APP_ID, Duration::from_secs(10)) || instance::running(APP_ID) {
+            return;
+        }
+        let code = sys::restore(&data_dir);
+        if stays_down(&data_dir) {
+            std::process::exit(code);
+        }
+        oc_log!("starting again after a crash");
+        args.minimized = true;
+    } else if args.restore {
         std::process::exit(sys::restore(&data_dir));
+    } else if args.minimized && under_systemd() && stays_down(&data_dir) {
+        sys::restore(&data_dir);
+        // Exiting cleanly is what keeps systemd from starting it yet again.
+        std::process::exit(0);
     }
     if args.udev_rule {
-        // For packagers and the install script: the udev rule the window would install.
+        // For the install script: the udev rule the window would install.
         #[cfg(target_os = "linux")]
-        print!("{}", open_controller_core::linux::setup::rule());
+        #[allow(clippy::print_stdout)]
+        {
+            print!("{}", open_controller_core::linux::setup::rule());
+        }
+        return;
+    }
+    if args.packaged_rule {
+        // For packages: the same rule for whoever is at the seat, with no owner.
+        #[cfg(target_os = "linux")]
+        #[allow(clippy::print_stdout)]
+        {
+            print!("{}", open_controller_core::linux::setup::packaged_rule());
+        }
         return;
     }
     let Instance::First { _mutex, show } = instance::claim(APP_ID) else { return };
@@ -456,13 +592,25 @@ fn main() {
     let on_change = {
         let notify = notify.clone();
         let waker = waker.clone();
-        // The tray shows only how many controllers there are: it is woken when that changes,
-        // not at every frame of live input.
-        let pads = AtomicUsize::new(usize::MAX);
+        // The tray shows the controllers and their profiles: it is woken when those change, not
+        // at every frame of live input, which comes with the same snapshot.
+        let shown: Mutex<(Option<Arc<Snapshot>>, u64)> = Mutex::new((None, 0));
         move || {
             notify.snapshot();
-            let n = CONTROL.get().map_or(0, |c| c.engine.pad_count());
-            if pads.swap(n, Ordering::AcqRel) != n {
+            let Some(c) = CONTROL.get() else { return };
+            for (store, forward) in open_controller_core::profile::take_switches() {
+                c.step_profile(&store, forward);
+            }
+            let (snapshot, _) = c.engine.published();
+            let mut shown = shown.lock().unwrap_or_else(PoisonError::into_inner);
+            if shown.0.as_ref().is_some_and(|s| Arc::ptr_eq(s, &snapshot)) {
+                return;
+            }
+            let view = tray_view(&snapshot);
+            let changed = shown.1 != view || shown.0.is_none();
+            *shown = (Some(snapshot), view);
+            drop(shown);
+            if changed {
                 waker.post(Msg::Snapshot);
             }
         }
@@ -507,4 +655,40 @@ fn main() {
     // Unplugs the virtual controllers and shows the hidden ones again.
     control.engine.stop();
     leave();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_crash_loop_stays_down() {
+        assert!(may_start_again(0));
+        assert!(may_start_again(MAX_CRASHES - 1));
+        assert!(!may_start_again(MAX_CRASHES));
+        assert!(!may_start_again(MAX_CRASHES + 5));
+    }
+
+    #[test]
+    fn three_crashes_in_ten_minutes_stop_it() {
+        let dir = std::env::temp_dir().join(format!("oc-crash-guard-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // Entries as the panic hook writes them, for this program.
+        let program = std::env::current_exe().unwrap().file_stem().unwrap().to_string_lossy().into_owned();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let entry = |ago: u64| {
+            format!(
+                "{} {program} 0.9.13: thread 'engine' panicked at e.rs:1:1:\nboom\n\n",
+                open_controller_core::log::timestamp(std::time::UNIX_EPOCH + Duration::from_secs(now - ago))
+            )
+        };
+        std::fs::write(dir.join(open_controller_core::log::CRASH_FILE), entry(3_600) + &entry(120)).unwrap();
+        assert!(!stays_down(&dir), "two recent crashes");
+        assert!(!open_controller_core::log::take_stopped(&dir));
+        std::fs::write(dir.join(open_controller_core::log::CRASH_FILE), entry(3_600) + &entry(300) + &entry(120) + &entry(0)).unwrap();
+        assert!(stays_down(&dir), "three within ten minutes");
+        assert!(open_controller_core::log::take_stopped(&dir), "the window is told");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

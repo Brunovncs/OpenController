@@ -47,15 +47,21 @@ impl MainLoop {
     }
 }
 
-/// Nothing is left hidden by a run that was killed: grabs end with the process.
-pub fn restore(_: &std::path::Path) -> i32 {
+/// A run that was killed leaves its grabs behind as they end with the process, but on Linux not
+/// the `hidraw` nodes it closed: starting the hiding opens those again.
+pub fn restore(_data_dir: &std::path::Path) -> i32 {
+    #[cfg(target_os = "linux")]
+    if let Err(e) = open_controller_core::linux::grab::Cloak::start(std::path::Path::new("")) {
+        open_controller_core::oc_log!("could not show the hidden controllers again: {e}");
+        return 1;
+    }
     0
 }
 
 /// Tells the user the window did not open, with a desktop notification where `notify-send`
 /// exists, since a program started from the applications menu has nowhere to print.
 pub fn window_failed(lang: Lang) {
-    let _ = std::process::Command::new("notify-send")
+    let _ = open_controller_core::proc::hidden("notify-send")
         .args([
             "--app-name=OpenController",
             &format!("--icon={}", open_controller_core::APP_ID),

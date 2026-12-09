@@ -82,7 +82,15 @@ if [ "${1:-}" != "--no-rule" ]; then
     if [ "$(id -u)" != 0 ]; then
         echo "Installing the udev rule (virtual controllers and controller access) needs your password."
     fi
-    if ! { as_root install -m 0644 "$here/70-open-controller.rules" "$rules" &&
+    # Written for the user who plays, whose controllers' HID nodes become theirs so OpenController
+    # can close them to games while it hides one. The 70-open-controller.rules beside this script
+    # is the one packages install, for no one user.
+    if [ -n "$owner" ]; then
+        rule=$(sudo -u "$SUDO_USER" "$here/open-controller" --udev-rule)
+    else
+        rule=$("$here/open-controller" --udev-rule)
+    fi
+    if ! { printf '%s\n' "$rule" | as_root sh -c 'umask 022 && cat > "$1"' sh "$rules" &&
         printf 'uinput\n' | as_root tee "$modules" >/dev/null; }; then
         echo "The udev rule was not installed. Run ./install.sh again, or set it up in the window under Settings, Requirements." >&2
         # The Steam Deck's user has no password until one is set, so sudo can't ask for it.

@@ -3,6 +3,7 @@
 
 use crate::theme::icon as glyph;
 use crate::ui::MainView;
+use crate::widgets::Reach;
 use crate::widgets::{Kind, body, button, caption, chip, display, group, icon_button, info_tip, labelled, row, section, segmented, switch};
 use gpui::prelude::FluentBuilder;
 use gpui::{AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px};
@@ -89,6 +90,7 @@ impl MainView {
                     .cursor_pointer()
                     .hover(move |s| s.bg(t.layer_hover))
                     .on_click(cx.listener(move |this, _, _, cx| this.send(req(!on), cx)))
+                    .reach_switch(label, on, &t)
                     .child(labelled(body(label, t.text), hint, &t).flex_1())
                     .child(switch(on, text.on, text.off, &t))
             };
@@ -150,7 +152,7 @@ impl MainView {
                     .items_center()
                     .gap(px(12.))
                     .pb(px(4.))
-                    .child(icon_button("back", glyph::BACK, &t).on_click(cx.listener(|this, _, _, cx| this.home(cx))))
+                    .child(icon_button("back", glyph::BACK, text.a11y.back, &t).on_click(cx.listener(|this, _, _, cx| this.home(cx))))
                     .child(display(text.settings, t.text)),
             )
             .child(section(text.options, &t).pt(px(16.)))

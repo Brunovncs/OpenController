@@ -1,38 +1,109 @@
-//! A controller's Motion section, aiming with the gyro, and its pressure-sensitive buttons. Both
-//! edit the chosen profile and apply as they are changed; the Sticks section is in `sticks.rs`.
+//! A controller's Motion section, aiming with the gyro with what it does live, and its
+//! pressure-sensitive buttons. Both edit the chosen profile and apply as they are changed; the
+//! Sticks section is in `sticks.rs`, the experimental cards in `lab.rs`.
 
 use crate::detail::{place_name, printed_name};
+use crate::numbers::{heading, setting};
 use crate::theme::{Theme, icon as glyph, radius};
 use crate::ui::MainView;
-use crate::widgets::{self, body, caption, card, icon, labelled, row, strong, switch};
+use crate::widgets::Reach;
+use crate::widgets::{self, body, caption, card, icon, labelled, row, switch};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled,
-    div, px,
+    AnyElement, Bounds, Context, Div, InteractiveElement, IntoElement, ParentElement, Pixels, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, canvas, div, point, px,
 };
 use open_controller_core::binding::Bindings;
 use open_controller_core::i18n::Text;
 use open_controller_core::mapping::{self, button};
+use open_controller_core::number;
 use open_controller_core::platform;
 use open_controller_core::profile::{Acceleration, DpadStick, Edit, Gyro, GyroMode, Output, Pressure, StickAxis};
-use open_controller_core::{PadKey, PadView};
+use open_controller_core::{PadKey, PadView, Role};
 
-/// A row of choices that edits the controller's profile.
+/// A row of choices that edits the controller's profile, its default marked.
+#[allow(clippy::too_many_arguments)]
 fn segmented<T: Copy + PartialEq + 'static>(
     id: &'static str,
     choices: Vec<(T, SharedString)>,
     picked: T,
+    default: Option<T>,
     t: &Theme,
     on_pick: impl Fn(T) -> Edit + 'static,
     key: PadKey,
     cx: &mut Context<MainView>,
 ) -> Div {
-    widgets::segmented(id, choices, picked, t, cx, move |this, v, cx| this.edit_now(key, on_pick(v), cx))
+    widgets::segmented_marked(id, choices, picked, default, t, cx, move |this, v, cx| this.edit_now(key, on_pick(v), cx))
 }
 
-/// A setting's name, with more about it behind an info mark when `tip` is not empty, and its control.
-fn setting(label: &'static str, tip: &'static str, t: &Theme, control: Div) -> Div {
-    div().flex().flex_col().gap(px(8.)).child(labelled(strong(label, t.text), tip, t)).child(control)
+/// What the gyro does now: the dot it adds to the right stick, dim while paused, and how fast the
+/// controller turns against where Steady slow movements stops calming it.
+fn aim_block(pad: &PadView, g: Gyro, text: &'static Text, t: &Theme) -> Div {
+    let u = text.tuning;
+    let on = pad.gyro_on;
+    let speed = pad.gyro.map(|[pitch, yaw, _]| pitch.hypot(yaw).to_degrees());
+    let state = match speed {
+        None => Some(caption(text.lab.waiting, t.text2)),
+        Some(_) if !on => Some(caption(u.aim_paused, t.text2)),
+        Some(_) => None,
+    };
+    let full = SPEED_SCALE;
+    let mut bar = div().relative().w(px(200.)).h(px(8.)).rounded(px(radius::CHIP)).bg(t.control).overflow_hidden().child(
+        div().absolute().left_0().top_0().h_full().w(gpui::relative((speed.unwrap_or(0.) / full).min(1.))).bg(if on {
+            t.accent
+        } else {
+            t.text3
+        }),
+    );
+    if g.tightening > 0 {
+        let mark = (f32::from(g.tightening) / full).min(1.);
+        bar = bar
+            .child(div().absolute().left_0().top_0().h_full().w(gpui::relative(mark)).bg(t.text3.opacity(0.25)))
+            .child(div().absolute().top_0().h_full().left(gpui::relative(mark)).w(px(2.)).bg(t.text));
+    }
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(20.))
+        .child(div().rounded(px(radius::CONTROL)).bg(t.control).child(aim_view(pad.aim, on, t)))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .children(state)
+                .child(labelled(caption(u.aim_speed, t.text), u.aim_speed_tip, t))
+                .child(bar)
+                .child(caption(u.aim_desc, t.text2).max_w(px(260.))),
+        )
+}
+
+/// Speeds the turn speed's bar shows, in degrees a second: past Steady slow movements' highest,
+/// short of a flick.
+const SPEED_SCALE: f32 = 60.;
+
+/// The gyro's push on the right stick as a dot on a stick's travel, dim while paused.
+fn aim_view(aim: (i16, i16), on: bool, t: &Theme) -> impl IntoElement {
+    use crate::sticks::{INSET, PLOT, disc, line, ring};
+    let t = *t;
+    canvas(
+        |_, _, _| {},
+        move |bounds: Bounds<Pixels>, _, window, _| {
+            let r = PLOT / 2. - INSET;
+            let c = bounds.origin + point(px(PLOT / 2.), px(PLOT / 2.));
+            ring(c, r, 1., if on { t.stroke_strong } else { t.stroke }, window);
+            line(c - point(px(5.), px(0.)), c + point(px(5.), px(0.)), 1., t.stroke_strong, window);
+            line(c - point(px(0.), px(5.)), c + point(px(0.), px(5.)), 1., t.stroke_strong, window);
+            // Xbox sticks count up as positive, the screen down.
+            let v = [f32::from(aim.0) / 32767., -f32::from(aim.1) / 32767.];
+            let len = v[0].hypot(v[1]);
+            let k = if len > 1.08 { 1.08 / len } else { 1. };
+            disc(c + point(px(v[0] * k * r), px(v[1] * k * r)), 5., if on { t.accent } else { t.text3 }, window);
+        },
+    )
+    .w(px(PLOT))
+    .h(px(PLOT))
 }
 
 /// The axes a pair can move, each stick's across and up and down.
@@ -94,11 +165,27 @@ impl MainView {
             .cursor_pointer()
             .hover(move |s| s.bg(t.layer_hover))
             .on_click(cx.listener(move |this, _, _, cx| this.edit_now(key, edit.clone(), cx)))
+            .reach_switch(label, on, &t)
             .child(labelled(body(label, t.text), desc, &t).flex_1())
             .child(switch(on, text.on, text.off, &t))
     }
 
+    /// The Motion section: the gyro's aim, with what it does live, the gyro moving the mouse with
+    /// Flick Stick, and its motion shared with emulators.
     pub fn motion_section(&self, pad: &PadView, text: &'static Text, cx: &mut Context<Self>) -> AnyElement {
+        let gyro =
+            (pad.store.is_some() && !matches!(pad.role, Role::KeptNative | Role::Native { .. })).then(|| self.gyro_card(pad, text, cx));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(20.))
+            .children(gyro)
+            .children(self.flick_gyro_card(pad, text, cx))
+            .children(self.emulators_card(pad, text, cx))
+            .into_any_element()
+    }
+
+    fn gyro_card(&self, pad: &PadView, text: &'static Text, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let key = pad.key;
         let g = pad.profiles.active().gyro;
@@ -118,6 +205,7 @@ impl MainView {
                 GyroMode::Aiming => 2,
                 GyroMode::Holding(_) => 3,
             },
+            Some(0),
             &t,
             move |m| {
                 mode_of(match m {
@@ -144,43 +232,23 @@ impl MainView {
         // The button that pauses the gyro is any of the same, but not the one that turns it on.
         let mut pauses: Vec<(Option<u8>, SharedString)> = vec![(None, text.gyro_none.into())];
         pauses.extend(holds.iter().filter(|(b, _)| Some(*b) != holding).map(|(b, name)| (Some(*b), name.clone())));
-        let hold_picker =
-            holding.map(|h| segmented("gyro-hold", holds, h, &t, move |b| Edit::Gyro(Gyro { mode: GyroMode::Holding(b), ..g }), key, cx));
+        let hold_picker = holding
+            .map(|h| segmented("gyro-hold", holds, h, None, &t, move |b| Edit::Gyro(Gyro { mode: GyroMode::Holding(b), ..g }), key, cx));
         let hold_note = holding.is_some_and(|h| bindings.contains_key(&h)).then(|| caption(text.gyro_button_assigned, t.caution));
         let press = holding.map(|_| {
             segmented(
                 "gyro-press",
                 vec![(false, text.gyro_press_hold.into()), (true, text.gyro_press_toggle.into())],
                 g.toggle,
+                Some(false),
                 &t,
                 move |v| Edit::Gyro(Gyro { toggle: v, ..g }),
                 key,
                 cx,
             )
         });
-        let sens = segmented(
-            "gyro-sens",
-            [50u16, 75, 100, 150, 200, 300].into_iter().map(|v| (v, format!("{v} %").into())).collect(),
-            g.sensitivity,
-            &t,
-            move |v| Edit::Gyro(Gyro { sensitivity: v, ..g }),
-            key,
-            cx,
-        );
-        let mut aims: Vec<(Option<u16>, SharedString)> = vec![(None, text.gyro_same.into())];
-        aims.extend([50u16, 75, 100, 150, 200].into_iter().map(|v| (Some(v), format!("{v} %").into())));
-        let aim_sens =
-            segmented("gyro-aim-sens", aims, g.aim_sensitivity, &t, move |v| Edit::Gyro(Gyro { aim_sensitivity: v, ..g }), key, cx);
-        let vertical = segmented(
-            "gyro-vertical",
-            [50u16, 75, 100, 125, 150].into_iter().map(|v| (v, format!("{v} %").into())).collect(),
-            g.y_scale,
-            &t,
-            move |v| Edit::Gyro(Gyro { y_scale: v, ..g }),
-            key,
-            cx,
-        );
-        let pause = segmented("gyro-pause", pauses, g.off_button, &t, move |b| Edit::Gyro(Gyro { off_button: b, ..g }), key, cx);
+        let pause =
+            segmented("gyro-pause", pauses, g.off_button, Some(None), &t, move |b| Edit::Gyro(Gyro { off_button: b, ..g }), key, cx);
         let invert = g.invert_y;
         let on = g.mode != GyroMode::Off;
         // While aiming is the only time the gyro works in that mode, so it has one sensitivity;
@@ -220,44 +288,45 @@ impl MainView {
                 this.page.gyro_advanced = !this.page.gyro_advanced;
                 cx.notify();
             }));
+        let reset = (number::reset::gyro(g) != g).then(|| Edit::Gyro(number::reset::gyro(g)));
         card(&t)
             .flex()
             .flex_col()
             .gap(px(20.))
             .p(px(20.))
             .max_w(px(760.))
+            .child(heading(text.tuning.gyro_title, "", None, self.reset_link("gyro-reset", key, reset, cx), text, &t))
+            .when(on, |d| d.child(aim_block(pad, g, text, &t)))
             .children(note)
-            .child(setting(text.gyro_mode, text.gyro_desc, &t, modes))
-            .when_some(hold_picker, |d, p| d.child(setting(text.gyro_button, text.gyro_button_note, &t, p).children(hold_note)))
-            .when_some(press, |d, p| d.child(setting(text.gyro_press, "", &t, p)))
+            .child(setting(text.gyro_mode, "", text.gyro_desc, true, &t).child(modes))
+            .when_some(hold_picker, |d, p| {
+                d.child(setting(text.gyro_button, "", text.gyro_button_note, false, &t).child(p).children(hold_note))
+            })
+            .when_some(press, |d, p| d.child(setting(text.gyro_press, "", text.tuning.gyro_press_desc, false, &t).child(p)))
             .children(tilt)
             .children(to_games)
             .when(on, |d| {
-                d.child(setting(text.gyro_sensitivity, "", &t, sens))
-                    .when(aim_shown, |d| d.child(setting(text.gyro_aim_sensitivity, "", &t, aim_sens)))
-                    .child(
-                        setting(text.gyro_vertical, "", &t, vertical).child(
-                            row(&t)
-                                .id("gyro-invert")
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(t.layer_hover))
-                                .on_click(
-                                    cx.listener(move |this, _, _, cx| this.edit_now(key, Edit::Gyro(Gyro { invert_y: !invert, ..g }), cx)),
-                                )
-                                .child(body(text.gyro_invert, t.text).flex_1())
-                                .child(switch(invert, text.on, text.off, &t)),
-                        ),
-                    )
-                    .when(pause_shown, |d| d.child(setting(text.gyro_pause, text.gyro_pause_desc, &t, pause)))
+                d.child(self.number(pad, &number::GYRO_SENSITIVITY, 0, text, cx))
+                    .when(aim_shown, |d| d.child(self.number(pad, &number::GYRO_AIM_SENSITIVITY, 0, text, cx)))
+                    .child(self.number(pad, &number::GYRO_VERTICAL, 0, text, cx))
+                    .child(self.toggle(
+                        "gyro-invert",
+                        (text.gyro_invert, text.tuning.gyro_invert_desc),
+                        invert,
+                        Edit::Gyro(Gyro { invert_y: !invert, ..g }),
+                        key,
+                        cx,
+                    ))
+                    .when(pause_shown, |d| d.child(setting(text.gyro_pause, "", text.gyro_pause_desc, false, &t).child(pause)))
                     .child(advanced)
-                    .when(open, |d| d.child(crate::motion::enter(self.gyro_advanced_settings(g, key, text, cx), "gyro-advanced")))
+                    .when(open, |d| d.child(crate::motion::enter(self.gyro_advanced_settings(pad, g, text, cx), "gyro-advanced")))
             })
-            .into_any_element()
     }
 
     /// Acceleration, tightening and the gyro's anti-deadzone: settings most people leave alone.
-    fn gyro_advanced_settings(&self, g: Gyro, key: PadKey, text: &'static Text, cx: &mut Context<Self>) -> Div {
+    fn gyro_advanced_settings(&self, pad: &PadView, g: Gyro, text: &'static Text, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
+        let key = pad.key;
         let custom = match g.acceleration {
             Some(a) => self.page.gyro_custom || (a != Acceleration::LIGHT && a != Acceleration::STRONG),
             None => false,
@@ -268,10 +337,11 @@ impl MainView {
             Some(a) if a == Acceleration::LIGHT => 1,
             Some(_) => 2,
         };
-        let accel = widgets::segmented(
+        let accel = widgets::segmented_marked(
             "gyro-accel",
             vec![(0u8, text.off.into()), (1, text.gyro_light.into()), (2, text.gyro_strong.into()), (3, text.gyro_custom.into())],
             kind,
+            Some(0),
             &t,
             cx,
             move |this, v, cx| {
@@ -285,20 +355,7 @@ impl MainView {
                 this.edit_now(key, Edit::Gyro(Gyro { acceleration, ..g }), cx);
             },
         );
-        let custom_rows = g.acceleration.filter(|_| custom).map(|a| {
-            let mut preset =
-                |id: &'static str, values: &[u16], picked: u16, label: fn(u16) -> String, set: fn(Acceleration, u16) -> Acceleration| {
-                    segmented(
-                        id,
-                        values.iter().map(|&v| (v, label(v).into())).collect(),
-                        picked,
-                        &t,
-                        move |v| Edit::Gyro(Gyro { acceleration: Some(set(a, v)), ..g }),
-                        key,
-                        cx,
-                    )
-                };
-            let speed = |v: u16| format!("{v} °/s");
+        let custom_rows = g.acceleration.filter(|_| custom).map(|_| {
             div()
                 .flex()
                 .flex_col()
@@ -306,57 +363,18 @@ impl MainView {
                 .pl(px(16.))
                 .border_l_2()
                 .border_color(t.stroke)
-                .child(setting(
-                    text.gyro_fast,
-                    "",
-                    &t,
-                    preset(
-                        "gyro-fast",
-                        &[125, 150, 200, 300],
-                        a.factor,
-                        |v| format!("+{} %", v - 100),
-                        |a, v| Acceleration { factor: v, ..a },
-                    ),
-                ))
-                .child(setting(
-                    text.gyro_from,
-                    "",
-                    &t,
-                    preset("gyro-from", &[0, 20, 40, 60, 90], a.from, speed, |a, v| Acceleration { from: v, ..a }),
-                ))
-                .child(setting(
-                    text.gyro_to,
-                    "",
-                    &t,
-                    preset("gyro-to", &[120, 160, 180, 240, 300], a.to, speed, |a, v| Acceleration { to: v, ..a }),
-                ))
+                .child(self.number(pad, &number::GYRO_FAST, 0, text, cx))
+                .child(self.number(pad, &number::GYRO_FROM, 0, text, cx))
+                .child(self.number(pad, &number::GYRO_TO, 0, text, cx))
         });
-        let tightening = segmented(
-            "gyro-tightening",
-            [0u16, 5, 10, 15].into_iter().map(|v| (v, if v == 0 { text.off.into() } else { format!("{v} °/s").into() })).collect(),
-            g.tightening,
-            &t,
-            move |v| Edit::Gyro(Gyro { tightening: v, ..g }),
-            key,
-            cx,
-        );
-        let ad = segmented(
-            "gyro-anti-deadzone",
-            [0u8, 6, 12, 18, 24].into_iter().map(|v| (v, format!("{v} %").into())).collect(),
-            g.anti_deadzone,
-            &t,
-            move |v| Edit::Gyro(Gyro { anti_deadzone: v, ..g }),
-            key,
-            cx,
-        );
         div()
             .flex()
             .flex_col()
             .gap(px(20.))
-            .child(setting(text.gyro_acceleration, text.gyro_acceleration_desc, &t, accel))
+            .child(setting(text.gyro_acceleration, "", text.gyro_acceleration_desc, false, &t).child(accel))
             .when_some(custom_rows, |d, r| d.child(r))
-            .child(setting(text.gyro_tightening, text.gyro_tightening_desc, &t, tightening))
-            .child(setting(text.gyro_anti_deadzone, text.gyro_anti_deadzone_desc, &t, ad))
+            .child(self.number(pad, &number::GYRO_TIGHTENING, 0, text, cx))
+            .child(self.number(pad, &number::GYRO_ANTI_DEADZONE, 0, text, cx))
     }
 
     /// Pressure-sensitive buttons on the triggers and the sticks, with how hard each is pressed
@@ -372,14 +390,31 @@ impl MainView {
             c.extend(mapping::PRESSURE[..6].iter().map(|&b| (Some(b as u8), pressure_name(text, b))));
             c
         };
-        let lt =
-            segmented("pressure-lt", choices(), p.left_trigger, &t, move |b| Edit::Pressure(Pressure { left_trigger: b, ..p }), key, cx);
-        let rt =
-            segmented("pressure-rt", choices(), p.right_trigger, &t, move |b| Edit::Pressure(Pressure { right_trigger: b, ..p }), key, cx);
+        let lt = segmented(
+            "pressure-lt",
+            choices(),
+            p.left_trigger,
+            Some(None),
+            &t,
+            move |b| Edit::Pressure(Pressure { left_trigger: b, ..p }),
+            key,
+            cx,
+        );
+        let rt = segmented(
+            "pressure-rt",
+            choices(),
+            p.right_trigger,
+            Some(None),
+            &t,
+            move |b| Edit::Pressure(Pressure { right_trigger: b, ..p }),
+            key,
+            cx,
+        );
         let dpad = segmented(
             "pressure-dpad",
             vec![(DpadStick::Off, text.off.into()), (DpadStick::Left, text.stick_left.into()), (DpadStick::Right, text.stick_right.into())],
             p.dpad,
+            Some(DpadStick::Off),
             &t,
             move |v| Edit::Pressure(Pressure { dpad: v, ..p }),
             key,
@@ -389,27 +424,9 @@ impl MainView {
             "pressure-shoulders",
             axis_choices(text),
             p.shoulders,
+            Some(StickAxis::Off),
             &t,
             move |v| Edit::Pressure(Pressure { shoulders: v, ..p }),
-            key,
-            cx,
-        );
-        let percent = |v: u8| -> SharedString { format!("{v} %").into() };
-        let start = segmented(
-            "pressure-start",
-            [0u8, 5, 10, 15, 20].into_iter().map(|v| (v, percent(v))).collect(),
-            p.start,
-            &t,
-            move |v| Edit::Pressure(Pressure { start: v, ..p }),
-            key,
-            cx,
-        );
-        let full = segmented(
-            "pressure-full",
-            [100u8, 90, 80, 70, 60].into_iter().map(|v| (v, percent(v))).collect(),
-            p.full,
-            &t,
-            move |v| Edit::Pressure(Pressure { full: v, ..p }),
             key,
             cx,
         );
@@ -418,6 +435,7 @@ impl MainView {
             let edit = Edit::Pressure(Pressure { keep_buttons: !p.keep_buttons, ..p });
             self.toggle("pressure-keep", (text.pressure_keep, text.pressure_keep_desc), p.keep_buttons, edit, key, cx)
         });
+        let reset = (number::reset::pressure(p) != p).then(|| Edit::Pressure(number::reset::pressure(p)));
         let mut meters = div().flex().flex_wrap().gap(px(8.));
         for (i, &b) in mapping::PRESSURE.iter().enumerate() {
             // As it counts, so the range set below shows on it.
@@ -445,14 +463,14 @@ impl MainView {
             .gap(px(20.))
             .p(px(20.))
             .mt(px(20.))
-            .child(labelled(strong(text.pressure_title, t.text), text.pressure_desc, &t))
+            .child(heading(text.pressure_title, text.pressure_desc, None, self.reset_link("pressure-reset", key, reset, cx), text, &t))
             .child(meters)
-            .child(setting(text.pressure_lt, "", &t, lt))
-            .child(setting(text.pressure_rt, "", &t, rt))
-            .child(setting(text.pressure_dpad, text.pressure_dpad_desc, &t, dpad))
-            .child(setting(text.pressure_shoulders, text.pressure_shoulders_desc, &t, shoulders))
-            .child(setting(text.pressure_start, text.pressure_start_desc, &t, start))
-            .child(setting(text.pressure_full, text.pressure_full_desc, &t, full))
+            .child(setting(text.pressure_lt, "", text.tuning.pressure_lt_desc, false, &t).child(lt))
+            .child(setting(text.pressure_rt, "", text.tuning.pressure_rt_desc, false, &t).child(rt))
+            .child(setting(text.pressure_dpad, "", text.pressure_dpad_desc, false, &t).child(dpad))
+            .child(setting(text.pressure_shoulders, "", text.pressure_shoulders_desc, false, &t).child(shoulders))
+            .child(self.number(pad, &number::PRESSURE_START, 0, text, cx))
+            .child(self.number(pad, &number::PRESSURE_FULL, 0, text, cx))
             .children(keep)
             .into_any_element()
     }

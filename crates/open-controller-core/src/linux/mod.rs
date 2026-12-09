@@ -23,6 +23,12 @@ mod ioc {
         make(1, ty, nr, size_of::<T>())
     }
 
+    /// `_IOC(_IOC_WRITE, ...)` for a request whose size is that of what it carries, such as a
+    /// string.
+    pub const fn iow_sized(ty: u8, nr: u8, size: usize) -> libc::c_ulong {
+        make(1, ty, nr, size)
+    }
+
     pub const fn iowr<T>(ty: u8, nr: u8) -> libc::c_ulong {
         make(3, ty, nr, size_of::<T>())
     }
@@ -34,7 +40,7 @@ pub mod bluetooth {
     pub fn disconnect(address: u64) -> bool {
         let b = address.to_be_bytes();
         let mac = format!("{:02X}:{:02X}:{:02X}:{:02X}:{:02X}:{:02X}", b[2], b[3], b[4], b[5], b[6], b[7]);
-        std::process::Command::new("bluetoothctl")
+        crate::proc::hidden("bluetoothctl")
             .args(["disconnect", &mac])
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())

@@ -1,0 +1,517 @@
+//! Replays what controllers did through the engine, with SDL and the virtual controller bus stood
+//! in for: a timeline of controllers coming, pressing and going (JSON, as `PadState` reads), run
+//! pass by pass on a clock of its own, and what games would have been shown checked after. The
+//! lifecycle bugs of earlier releases are kept here as timelines.
+//!
+//! Nothing here touches a real device, driver or HidHide: the input is scripted, the bus records,
+//! and hiding is inert.
+
+#![cfg_attr(target_os = "macos", allow(dead_code))]
+
+use super::*;
+use crate::device::{PadType, SdlConnection};
+use crate::input::{InputSource, Pad, Stick};
+use crate::report::Facts;
+use crate::vbus::fake::{self, Recorder};
+use serde::Deserialize;
+use std::cell::RefCell;
+
+/// A controller as the stand-in for SDL shows it.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default)]
+struct Spec {
+    name: String,
+    vendor: u16,
+    product: u16,
+    serial: Option<String>,
+    /// Its device path; `fake/<id>` when left out.
+    path: String,
+    /// SDL takes it for an Xbox controller.
+    xbox: bool,
+    /// What it holds as it comes.
+    state: PadState,
+}
+
+impl Default for Spec {
+    fn default() -> Spec {
+        Spec {
+            name: "Controller".into(),
+            vendor: 0x1234,
+            product: 0x5678,
+            serial: None,
+            path: String::new(),
+            xbox: false,
+            state: PadState::default(),
+        }
+    }
+}
+
+/// One thing that happens on a timeline.
+#[derive(Clone, Debug, Deserialize)]
+enum Step {
+    /// A controller comes, as SDL tells of a new gamepad.
+    Connect { id: u32, pad: Spec },
+    /// It leaves: unplugged, turned off, out of range.
+    Disconnect(u32),
+    /// It sends a report: what it holds now.
+    Input { id: u32, state: PadState },
+    /// The same with only buttons held, as SDL numbers them, sticks at rest.
+    Hold { id: u32, buttons: u64 },
+    /// Time goes by, in milliseconds, the engine running as it does.
+    Wait(u64),
+    /// The controller is kept native from now on, or made an Xbox controller again, as its page
+    /// sets it.
+    Native { id: u32, on: bool },
+    /// The bus keeps the virtual controllers asked for from finishing, or lets them.
+    HoldPlugs(bool),
+}
+
+/// What the stand-in for SDL holds: the controllers connected and the news not read yet.
+#[derive(Default)]
+struct World {
+    events: VecDeque<Event>,
+    pads: HashMap<u32, (Spec, Option<i32>)>,
+}
+
+struct FakeInput(Rc<RefCell<World>>);
+
+struct FakePad {
+    world: Rc<RefCell<World>>,
+    id: u32,
+    spec: Spec,
+}
+
+impl FakePad {
+    fn state(&self) -> PadState {
+        self.world.borrow().pads.get(&self.id).map_or(PadState::default(), |(s, _)| s.state)
+    }
+}
+
+impl InputSource for FakeInput {
+    fn poll(&self) -> Option<Event> {
+        self.0.borrow_mut().events.pop_front()
+    }
+    fn open(&self, id: u32) -> Option<Box<dyn Pad>> {
+        let spec = self.0.borrow().pads.get(&id)?.0.clone();
+        Some(Box::new(FakePad { world: self.0.clone(), id, spec }))
+    }
+    fn is_gamepad(&self, id: u32) -> bool {
+        self.0.borrow().pads.contains_key(&id)
+    }
+    fn joystick_info(&self, id: u32) -> (String, u16, u16) {
+        self.0.borrow().pads.get(&id).map_or_else(Default::default, |(s, _)| (s.name.clone(), s.vendor, s.product))
+    }
+    fn joystick_form(&self, _: u32) -> Form {
+        Form::Gamepad
+    }
+    fn joystick_path(&self, id: u32) -> String {
+        self.0.borrow().pads.get(&id).map_or_else(String::new, |(s, _)| s.path.clone())
+    }
+    fn joystick_guid(&self, _: u32) -> String {
+        String::new()
+    }
+    fn open_joystick(&self, _: u32) -> Option<Box<dyn Stick>> {
+        None
+    }
+    fn joystick_facts(&self, _: u32) -> Facts {
+        Facts::default()
+    }
+    fn add_mapping(&self, _: &str) -> bool {
+        false
+    }
+    fn split_joycons(&self, _: bool) {}
+    fn joycons(&self) -> Vec<(bool, String)> {
+        Vec::new()
+    }
+}
+
+impl Pad for FakePad {
+    fn read(&self, out: &mut PadState) {
+        *out = self.state();
+    }
+    fn read_raw(&self, _: &mut RawInput) -> bool {
+        false
+    }
+    fn name(&self) -> String {
+        self.spec.name.clone()
+    }
+    fn vendor(&self) -> u16 {
+        self.spec.vendor
+    }
+    fn product(&self) -> u16 {
+        self.spec.product
+    }
+    fn serial(&self) -> Option<String> {
+        self.spec.serial.clone()
+    }
+    fn path(&self) -> String {
+        self.spec.path.clone()
+    }
+    fn pad_type(&self) -> PadType {
+        if self.spec.xbox { PadType::Xbox360 } else { PadType::Standard }
+    }
+    fn form(&self) -> Form {
+        Form::Gamepad
+    }
+    fn connection(&self) -> SdlConnection {
+        SdlConnection::Wired
+    }
+    fn power(&self) -> Power {
+        Power::Wired
+    }
+    fn flydigi_type(&self) -> Option<u8> {
+        None
+    }
+    fn has_button(&self, b: u32) -> bool {
+        b < mapping::button::COUNT
+    }
+    fn features(&self) -> Features {
+        Features { rumble: true, ..Features::default() }
+    }
+    fn facts(&self) -> Facts {
+        Facts::default()
+    }
+    fn set_sensors(&self, _: bool, _: bool) -> Result<(), String> {
+        Ok(())
+    }
+    fn accel(&self) -> Option<[f32; 3]> {
+        None
+    }
+    fn gyro(&self) -> Option<[f32; 3]> {
+        None
+    }
+    fn gyro_enabled(&self) -> bool {
+        false
+    }
+    fn rumble(&self, _: u16, _: u16, _: u32) {}
+    fn rumble_triggers(&self, _: u16, _: u16, _: u32) {}
+    fn set_player(&self, index: i32) {
+        if let Some((_, player)) = self.world.borrow_mut().pads.get_mut(&self.id) {
+            *player = Some(index);
+        }
+    }
+    fn player(&self) -> Option<u8> {
+        self.world.borrow().pads.get(&self.id).and_then(|(_, p)| u8::try_from((*p)?).ok())
+    }
+    fn extend_mapping(&self, _: &str) {}
+    fn set_led(&self, _: [u8; 3]) {}
+    fn set_ds4_light(&self, _: [u8; 3], _: u16, _: u16) {}
+    fn trigger_effect(&self, _: [crate::lab::TriggerEffect; 2]) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// The engine, its stand-ins and its clock.
+struct Replay {
+    core: Core,
+    world: Rc<RefCell<World>>,
+    bus: Arc<Recorder>,
+    now: Instant,
+}
+
+/// How long a pass of the replay takes on its clock while time goes by.
+const TICK: Duration = Duration::from_millis(4);
+/// How long the plug thread may take, in real time, before a replay gives up on it.
+const PLUG_WAIT: Duration = Duration::from_secs(5);
+
+impl Replay {
+    fn new() -> Replay {
+        let world = Rc::new(RefCell::new(World::default()));
+        let bus = Arc::new(Recorder::default());
+        let theirs = bus.clone();
+        let connect = move |_| Ok(VBus::Fake(theirs.clone()));
+        let config = Config {
+            data_dir: PathBuf::new(),
+            hide: true,
+            profiles: HashMap::new(),
+            driver: VirtualDriver::ViGEmBus,
+            split_joycons: false,
+            mappings: BTreeMap::new(),
+        };
+        let (_, rx) = unbounded();
+        let handheld = Handheld { machine: None, rx, reader: None };
+        let mut core = Core::new(config, Box::new(FakeInput(world.clone())), Hider::inert(), Box::new(connect), handheld);
+        core.connect_bus();
+        Replay { core, world, bus, now: Instant::now() }
+    }
+
+    /// Plays a timeline written as JSON, a list of [`Step`]s.
+    fn play(&mut self, timeline: &str) {
+        let steps: Vec<Step> = serde_json::from_str(timeline).expect("a timeline");
+        for s in steps {
+            self.step(s);
+        }
+    }
+
+    fn step(&mut self, s: Step) {
+        match s {
+            Step::Connect { id, mut pad } => {
+                if pad.path.is_empty() {
+                    pad.path = format!("fake/{id}");
+                }
+                let mut w = self.world.borrow_mut();
+                w.pads.insert(id, (pad, None));
+                w.events.push_back(Event::GamepadAdded(id));
+                drop(w);
+                self.pass();
+            }
+            Step::Disconnect(id) => {
+                let mut w = self.world.borrow_mut();
+                w.pads.remove(&id);
+                w.events.push_back(Event::GamepadRemoved(id));
+                drop(w);
+                self.pass();
+            }
+            Step::Input { id, state } => self.input(id, state),
+            Step::Hold { id, buttons } => self.input(id, PadState { buttons, ..PadState::default() }),
+            Step::Wait(ms) => self.wait(Duration::from_millis(ms)),
+            Step::Native { id, on } => {
+                let store = self.core.phys[&id].model.store.clone();
+                let mut profiles = self.core.profiles.get(&store).cloned().unwrap_or_default();
+                profiles.apply(crate::profile::Edit::Native(on));
+                self.core.command(Command::SetProfiles(store, profiles), self.now);
+                self.pass();
+            }
+            Step::HoldPlugs(on) => self.bus.hold(on),
+        }
+    }
+
+    fn input(&mut self, id: u32, state: PadState) {
+        let mut w = self.world.borrow_mut();
+        if let Some((s, _)) = w.pads.get_mut(&id) {
+            s.state = state;
+            w.events.push_back(Event::GamepadUpdated(id));
+        }
+        drop(w);
+        self.pass();
+    }
+
+    /// One pass of the input thread, a tick later.
+    fn pass(&mut self) {
+        self.now += TICK;
+        self.core.pass(self.now, false);
+    }
+
+    fn plugging(&self) -> bool {
+        self.core.plugger.as_ref().is_some_and(Plugger::busy) && !self.bus.held()
+    }
+
+    /// Time goes by: passes a tick apart, each waiting in real time for a plug under way, as the
+    /// input thread would meet its result a pass or two later.
+    fn wait(&mut self, d: Duration) {
+        let until = self.now + d;
+        let give_up = Instant::now() + PLUG_WAIT;
+        while self.now < until || self.plugging() {
+            if self.plugging() {
+                assert!(Instant::now() < give_up, "the plug thread never answered");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            self.pass();
+        }
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        self.core.snapshot(self.now)
+    }
+
+    fn slot_of(&self, id: u32) -> Option<SlotId> {
+        self.core.roster.slot_of(id)
+    }
+
+    /// The serial of a slot's virtual controller.
+    fn serial(&self, s: SlotId) -> Option<u32> {
+        self.core.target(s).map(|t| t.serial)
+    }
+
+    fn role(&self, s: SlotId) -> Option<Role> {
+        self.snapshot().pads.into_iter().find(|p| p.key == PadKey::Slot(s.0)).map(|p| p.role)
+    }
+
+    /// What a virtual controller shows games now.
+    fn shows(&self, serial: u32) -> Option<Report> {
+        self.bus.shows(serial)
+    }
+
+    fn plugged(&self) -> Vec<u32> {
+        self.bus.plugged()
+    }
+
+    fn count(&self, f: impl Fn(&fake::Event) -> bool) -> usize {
+        self.bus.events().iter().filter(|e| f(e)).count()
+    }
+}
+
+/// An Xbox report holding these SDL buttons, as a virtual controller shows them.
+fn holding(buttons: u64) -> Report {
+    Report::Xusb(mapping::to_xusb(&PadState { buttons, ..PadState::default() }))
+}
+
+const A: u64 = 1 << mapping::button::SOUTH;
+
+#[test]
+fn a_controller_that_joins_is_shown_to_games() {
+    let mut r = Replay::new();
+    r.play(
+        r#"[
+            {"Connect": {"id": 1, "pad": {"serial": "aa:bb:cc:dd:ee:01"}}},
+            {"Wait": 50},
+            {"Hold": {"id": 1, "buttons": 1}}
+        ]"#,
+    );
+    let pads = r.snapshot().pads;
+    assert_eq!(pads.len(), 1);
+    if !VIRTUAL_PADS {
+        // Left to games as it is: nothing is plugged in.
+        assert!(matches!(pads[0].role, Role::Native { .. }), "{:?}", pads[0].role);
+        assert!(r.plugged().is_empty());
+        return;
+    }
+    let s = r.slot_of(1).expect("a slot");
+    assert_eq!(r.role(s), Some(Role::Virtual { player: Some(0) }), "player 1");
+    let serial = r.serial(s).expect("a virtual controller");
+    assert_eq!(r.plugged(), [serial]);
+    assert_eq!(r.shows(serial), Some(holding(A)));
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_controller_back_within_the_grace_period_keeps_its_slot() {
+    let mut r = Replay::new();
+    r.play(
+        r#"[
+            {"Connect": {"id": 1, "pad": {"serial": "aa:bb:cc:dd:ee:01"}}},
+            {"Wait": 50},
+            {"Disconnect": 1},
+            {"Wait": 5000}
+        ]"#,
+    );
+    let s = SlotId(1);
+    let serial = r.serial(s).expect("kept while it is away");
+    assert!(matches!(r.role(s), Some(Role::Waiting { player: Some(0), .. })), "{:?}", r.role(s));
+    // SDL numbers it anew when it comes back.
+    r.play(
+        r#"[
+            {"Connect": {"id": 7, "pad": {"serial": "aa:bb:cc:dd:ee:01"}}},
+            {"Wait": 50},
+            {"Hold": {"id": 7, "buttons": 1}}
+        ]"#,
+    );
+    assert_eq!(r.slot_of(7), Some(s), "the same slot");
+    assert_eq!(r.serial(s), Some(serial), "the same virtual controller: games saw no controller leave");
+    assert_eq!(r.role(s), Some(Role::Virtual { player: Some(0) }));
+    assert_eq!(r.count(|e| matches!(e, fake::Event::Plugged(..))), 1);
+    assert_eq!(r.count(|e| matches!(e, fake::Event::Unplugged(_))), 0);
+    assert_eq!(r.shows(serial), Some(holding(A)));
+    // Past the grace period it is let go of.
+    r.play(r#"[{"Disconnect": 7}, {"Wait": 15100}]"#);
+    assert_eq!(r.serial(s), None);
+    assert!(r.plugged().is_empty(), "unplugged");
+    assert!(r.snapshot().pads.is_empty());
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn the_flydigi_xinput_listing_shares_the_pads_slot_and_never_takes_it_over() {
+    // A Vader 5 Pro or Apex 5 that SDL reads with its own driver is listed through XInput too.
+    // That listing comes with a button XInput left held from before, and goes silent.
+    let mut r = Replay::new();
+    r.play(
+        r#"[
+            {"Connect": {"id": 1, "pad": {"name": "Flydigi Vader 5 Pro", "vendor": 14295, "product": 9473, "path": "fake/vader"}}},
+            {"Wait": 50},
+            {"Connect": {"id": 2, "pad": {"name": "Controller", "vendor": 14295, "product": 9473, "path": "XInput#1", "xbox": true,
+                "state": {"buttons": 1, "axes": [0, 0, 0, 0, 0, 0]}}}},
+            {"Wait": 50},
+            {"Hold": {"id": 2, "buttons": 1}},
+            {"Wait": 50}
+        ]"#,
+    );
+    let s = r.slot_of(1).expect("a slot");
+    assert_eq!(r.slot_of(2), Some(s), "one slot for the one pad");
+    assert_eq!(r.core.roster.source(s), Some(1), "the pad itself drives it");
+    let serial = r.serial(s).expect("a virtual controller");
+    assert_eq!(r.plugged(), [serial], "no second player");
+    assert_eq!(r.shows(serial), Some(holding(0)), "the held button never reaches games");
+    assert_eq!(r.snapshot().pads.len(), 1);
+    // The pad itself goes on driving it.
+    r.play(r#"[{"Hold": {"id": 1, "buttons": 2}}]"#);
+    assert_eq!(r.shows(serial), Some(holding(2)));
+    // Unplugged, the pad leaves; the listing it leaves behind keeps the slot alone.
+    r.play(r#"[{"Disconnect": 1}, {"Wait": 20}]"#);
+    assert_eq!(r.core.roster.source(s), Some(2));
+    assert_eq!(r.plugged(), [serial]);
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_controller_made_native_while_its_virtual_one_is_plugged_in_gets_none() {
+    let mut r = Replay::new();
+    r.play(
+        r#"[
+            {"HoldPlugs": true},
+            {"Connect": {"id": 1, "pad": {"serial": "aa:bb:cc:dd:ee:01"}}},
+            {"Wait": 20}
+        ]"#,
+    );
+    let s = r.slot_of(1).expect("a slot");
+    assert!(r.core.plugger.as_ref().is_some_and(|p| p.is_pending(s)), "being plugged in");
+    r.play(r#"[{"Native": {"id": 1, "on": true}}, {"HoldPlugs": false}, {"Wait": 50}]"#);
+    assert_eq!(r.role(s), Some(Role::KeptNative));
+    assert_eq!(r.serial(s), None);
+    assert!(r.plugged().is_empty(), "the late virtual controller is unplugged at once");
+    assert_eq!(r.count(|e| matches!(e, fake::Event::Plugged(..))), 1);
+    assert_eq!(r.count(|e| matches!(e, fake::Event::Report(..))), 0, "games were shown nothing");
+    // Made an Xbox controller again, it gets one.
+    r.play(r#"[{"Native": {"id": 1, "on": false}}, {"Wait": 50}, {"Hold": {"id": 1, "buttons": 1}}]"#);
+    let serial = r.serial(s).expect("a virtual controller");
+    assert_eq!(r.plugged(), [serial]);
+    assert_eq!(r.shows(serial), Some(holding(A)));
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_controller_turned_off_with_buttons_held_leaves_nothing_held() {
+    let mut r = Replay::new();
+    r.play(
+        r#"[
+            {"Connect": {"id": 1, "pad": {"serial": "aa:bb:cc:dd:ee:01"}}},
+            {"Wait": 50},
+            {"Input": {"id": 1, "state": {"buttons": 3, "axes": [20000, 0, 0, 0, 0, 32767]}}},
+            {"Wait": 10}
+        ]"#,
+    );
+    let s = r.slot_of(1).expect("a slot");
+    let serial = r.serial(s).expect("a virtual controller");
+    assert_ne!(r.shows(serial), Some(holding(0)), "held");
+    r.play(r#"[{"Disconnect": 1}, {"Wait": 10}]"#);
+    assert_eq!(r.serial(s), Some(serial), "still plugged in for the grace period");
+    assert_eq!(r.shows(serial), Some(holding(0)), "but let go of");
+    r.play(r#"[{"Wait": 3000}]"#);
+    assert_eq!(r.shows(serial), Some(holding(0)));
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn an_empty_adapter_port_does_not_take_player_one() {
+    // A ShanWan Twin USB Joystick owner's report: the empty port, listed first, got player 1, and
+    // Roblox, which moves with player 1 only, ignored the pad in use.
+    let mut r = Replay::new();
+    r.play(
+        r#"[
+            {"Connect": {"id": 1, "pad": {"name": "Twin USB Joystick", "vendor": 2064, "product": 1, "path": "fake/port1"}}},
+            {"Connect": {"id": 2, "pad": {"name": "Twin USB Joystick", "vendor": 2064, "product": 1, "path": "fake/port2"}}},
+            {"Wait": 100}
+        ]"#,
+    );
+    let (empty, used) = (r.slot_of(1).expect("a slot"), r.slot_of(2).expect("a slot"));
+    assert_ne!(empty, used);
+    assert!(r.plugged().is_empty(), "neither has shown it is there");
+    assert_eq!(r.role(empty), Some(Role::Idle));
+    r.play(r#"[{"Hold": {"id": 2, "buttons": 1}}, {"Wait": 50}]"#);
+    assert_eq!(r.role(used), Some(Role::Virtual { player: Some(0) }), "the pad in use is player 1");
+    assert_eq!(r.role(empty), Some(Role::Idle), "the empty port still waits");
+    let serial = r.serial(used).expect("a virtual controller");
+    assert_eq!(r.plugged(), [serial]);
+    r.play(r#"[{"Hold": {"id": 2, "buttons": 0}}, {"Hold": {"id": 2, "buttons": 1}}]"#);
+    assert_eq!(r.shows(serial), Some(holding(A)));
+}

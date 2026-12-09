@@ -36,11 +36,11 @@ impl std::fmt::Display for BusError {
 
 impl BusError {
     /// How the settings show it.
-    pub fn driver(&self) -> crate::engine::Driver {
+    pub fn driver(&self) -> crate::wire::Driver {
         match self {
             BusError::ViGEm(e) => e.driver(),
-            BusError::Viiper(viiper::BusError::ServerMissing | viiper::BusError::UsbipMissing) => crate::engine::Driver::Missing,
-            BusError::Viiper(e) => crate::engine::Driver::Failed(e.to_string()),
+            BusError::Viiper(viiper::BusError::ServerMissing | viiper::BusError::UsbipMissing) => crate::wire::Driver::Missing,
+            BusError::Viiper(e) => crate::wire::Driver::Failed(e.to_string()),
         }
     }
 }

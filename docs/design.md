@@ -109,10 +109,15 @@ on Windows except as copies of other buttons.
 
 ## Known models
 
-`models.rs` names 602 controllers by USB id and puts each in a family, taken from SDL 3.4's own
-lists (`controller_list.h`, `usb_ids.h`, its HIDAPI drivers and built-in Windows mappings) plus the
-8BitDo range, and the ids Linux's xpad, hid-sony and hid-nintendo drivers know (facts only, no
-code). The family decides what the extra buttons are called, how the controller is drawn
+`models.rs` names over 900 controllers by USB id and puts each in a family, taken from SDL 3.4's
+own lists (`controller_list.h`, `usb_ids.h`, its HIDAPI drivers and built-in Windows mappings) plus
+the 8BitDo range, and the ids Linux's xpad, hid-sony and hid-nintendo drivers know (facts only, no
+code). Everything else known about one controller sits in the same row: the name shown instead of
+a clumsy one, its own drawing, its shape when the family does not tell it, a hint its ids alone
+give, a missing mapping, whether it is a receiver or one Windows lists twice, and the models sold
+under their own name with its ids. Rows are plain Rust (`m(ids, family, name)` and a method for
+each further fact), so a misspelt family or hint does not compile, and the lookups the rest of the
+code uses (`lookup`, `drawing`, `ALIASES` and the others) read from it. The family decides what the extra buttons are called, how the controller is drawn
 and what the window tells the user about it (switch an 8BitDo to D-input, close Steam, allow
 third-party apps in Flydigi's app on its newer pads). Which extra buttons a controller really has
 is always asked of SDL when it connects; the table only names them. Where SDL's driver reports buttons its mapping
@@ -215,9 +220,20 @@ carry over, plus the gyro and accelerometer in SDL's frame, which is a DualShock
 driver's controller answers the calibration request (feature 0x02) with its own numbers, and games
 read the sensors through them, so the values are scaled to what that report says: SDL reads back
 what was sent to within a thousandth (`examples/ds4_loopback.rs`). It has no XInput slot, so it is
-never looked for there and lights the player colour of the first player. Linux is left out: a
-uinput device cannot carry the serial SDL pairs a motion node with its controller by, and a uhid
-DualShock 4 would have to answer the kernel driver's whole start-up exchange.
+never looked for there and lights the player colour of the first player.
+
+Linux makes it with uinput, as `hid-playstation` makes a real one: a gamepad (054c:05c4, version
+0x8111, the name and the button and axis layout SDL's mapping for that driver is filed under) and
+its motion sensors as a second device, "... Motion Sensors", with `INPUT_PROP_ACCELEROMETER`, the
+driver's resolutions (8192 per g, 1024 per degree a second, which SDL divides by) and a microsecond
+`MSC_TIMESTAMP` with every reading. SDL pairs the two by `EVIOCGUNIQ`, so both get the same `uniq`
+through `UI_SET_UNIQ_STR` (Linux 5.5 and later; without it the DualShock 4 comes alone, with no
+motion). The `uniq` is a MAC address hashed from the DualShock 4's place among those plugged in, as
+hhd and InputPlumber make theirs, so the same place gets the same one on every start. The device
+rule gives the motion device to the user at the seat (`uaccess`), as systemd already does for
+gamepads. A uhid DualShock 4 would have to answer the kernel driver's whole start-up exchange, so
+it is not used. The touchpad click has no place: `hid-playstation` puts it on a touchpad device of
+its own, which is not made.
 
 ## Handhelds
 
@@ -461,10 +477,19 @@ Hiding on Linux has no HidHide: an exclusive grab (`EVIOCGRAB`) on the controlle
 takes them from every other reader, and OpenController keeps reading through `hidraw`, which SDL
 prefers when it may open it. That is why the udev rule grants `hidraw` access for known
 controllers, generated from the model table rather than by maker, so no keyboard's raw reports
-become readable. What a grab cannot do is stop another program from opening the same `hidraw`
-node; a root helper that moves device nodes away, as InputPlumber does, would, and is left out on
-purpose. The uinput request numbers are computed from the structures' sizes and checked against
-the kernel headers.
+become readable. A grab cannot stop another program from opening the same `hidraw` node, so the
+rule also makes those nodes belong to the user who wrote it (`OWNER`), and hiding a controller sets
+its node's mode to 000 once OpenController's own SDL has it open (`linux/grab.rs`). A root helper
+that moves device nodes away, as InputPlumber does, is left out on purpose. The uinput request
+numbers are computed from the structures' sizes and checked against the kernel headers.
+
+The rule carries a format number. One of this format for this user is current whatever controllers
+it lists, so an update that only adds controllers asks for no password; the window offers it again
+once a known controller is connected whose `hidraw` node this user does not own, which is one the
+old rule did not list. The .deb, .rpm and AUR packages install the same rule without an owner in
+`/usr/lib/udev/rules.d`, for whoever is at the seat, so everything works without a password except
+closing nodes while hiding. Once a known controller is connected the window offers the rule for its
+user, which goes to `/etc/udev/rules.d` under the same name and so replaces the packaged one.
 
 On macOS, creating a game controller needs `com.apple.developer.hid.virtual.device`, an
 entitlement Apple grants case by case, and the Game Controller framework already reads the common

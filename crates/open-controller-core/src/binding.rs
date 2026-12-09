@@ -230,6 +230,10 @@ pub enum Action {
     Off,
     /// Xbox buttons pressed again and again while this one is held (see [`repeat_on`]).
     Repeat(Buttons),
+    /// Switches the controller to its next profile, after the last one to the first, once per
+    /// press. A version before it leaves the button as it is (see `profile::lenient_bindings`).
+    NextProfile,
+    PreviousProfile,
 }
 
 impl Action {
@@ -258,6 +262,10 @@ impl Action {
             Action::Repeat(b) if b.is_empty() => None,
             a => Some(a),
         }
+    }
+
+    pub fn switches_profile(&self) -> bool {
+        matches!(self, Action::NextProfile | Action::PreviousProfile)
     }
 
     /// The Xbox buttons it presses over and over while its button is held, if that is what it does.
@@ -684,6 +692,33 @@ mod tests {
     fn store_keys() {
         assert_eq!(store_key(&Identity::Serial("e417d8bc366c".into()), 0x2DC8, 0x6012), "serial:e417d8bc366c");
         assert_eq!(store_key(&Identity::Path("x".into()), 0x2DC8, 0x6012), "model:2dc8:6012");
+    }
+
+    #[test]
+    fn profile_switches_round_trip_and_an_older_version_skips_them() {
+        let mut b = Bindings::new();
+        b.insert(extras::LEFT_PADDLE1, Action::NextProfile);
+        b.insert(extras::RIGHT_PADDLE1, Action::PreviousProfile);
+        b.insert(button::SOUTH as u8, Action::Xbox(XboxButton::B));
+        let text = serde_json::to_string(&b).unwrap();
+        assert!(text.contains(r#""NextProfile""#) && text.contains(r#""PreviousProfile""#), "{text}");
+        assert_eq!(serde_json::from_str::<Bindings>(&text).unwrap(), b);
+        assert_eq!(Action::NextProfile.sanitised(), Some(Action::NextProfile));
+        assert!(Action::PreviousProfile.switches_profile() && !Action::Off.switches_profile());
+        assert_eq!((Action::NextProfile.xbox(), Action::NextProfile.repeated()), (None, None), "it presses nothing in games");
+        assert_eq!(taken(&b) & 1 << extras::LEFT_PADDLE1, 1 << extras::LEFT_PADDLE1, "games do not see the button");
+
+        // What a version without them reads: the action it does not know is left out, the rest kept.
+        #[derive(Deserialize, Debug, PartialEq)]
+        enum Before {
+            Xbox(XboxButton),
+            Off,
+        }
+        let raw: BTreeMap<u8, serde_json::Value> = serde_json::from_str(&text).unwrap();
+        let kept: BTreeMap<u8, Before> = raw.into_iter().filter_map(|(k, v)| Some((k, Before::deserialize(v).ok()?))).collect();
+        assert_eq!(kept, [(button::SOUTH as u8, Before::Xbox(XboxButton::B))].into());
+        let p: crate::profile::Profiles = serde_json::from_str(&format!(r#"{{"list": [{{"bindings": {text}}}]}}"#)).unwrap();
+        assert_eq!(p.list[0].bindings, b, "and this version reads them back");
     }
 
     #[test]

@@ -4,10 +4,8 @@
 //! the controller can be added or fixed without having it in hand. Nothing in it tells one person
 //! or one unit from another: no serial numbers, no Bluetooth addresses, no device instance ids.
 
+use crate::net::{NetError, Request, Timing};
 use serde::{Deserialize, Serialize};
-#[cfg(windows)]
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
 
 /// Where reports go. `OPEN_CONTROLLER_REPORT_URL` replaces it, to try a local copy of the site.
 pub const ENDPOINT: &str = "https://opencontroller.com.br/api/report";
@@ -142,7 +140,12 @@ pub fn system() -> String {
     #[cfg(not(windows))]
     {
         let uname = |a: &str| {
-            Command::new("uname").arg(a).output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
+            crate::proc::hidden("uname")
+                .arg(a)
+                .output()
+                .ok()
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .unwrap_or_default()
         };
         format!("{} {}", uname("-s"), uname("-r")).trim().to_string()
     }
@@ -159,55 +162,59 @@ fn windows_name(ver: &str) -> String {
 }
 
 #[cfg(windows)]
-fn cmd() -> Command {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let exe = std::env::var_os("ComSpec").map(PathBuf::from).unwrap_or_else(|| "C:\\Windows\\System32\\cmd.exe".into());
-    let mut c = Command::new(exe);
-    c.creation_flags(CREATE_NO_WINDOW);
-    c
-}
-
-fn curl() -> Command {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let exe = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| "C:\\Windows".into()).join("System32\\curl.exe");
-        let mut c = Command::new(exe);
-        c.creation_flags(CREATE_NO_WINDOW);
-        c
-    }
-    #[cfg(not(windows))]
-    Command::new("curl")
+fn cmd() -> std::process::Command {
+    let exe = std::env::var_os("ComSpec").map(std::path::PathBuf::from).unwrap_or_else(|| crate::proc::system32("cmd.exe"));
+    crate::proc::hidden(exe)
 }
 
 /// Sends a report to the website. Blocks for up to 20 seconds; run it away from the interface.
 /// The body goes through curl's standard input, so no command line limit or quoting applies.
-pub fn send(s: &Submission) -> Result<(), String> {
-    use std::io::Write;
+pub fn send(s: &Submission) -> Result<(), NetError> {
     let url = std::env::var("OPEN_CONTROLLER_REPORT_URL").unwrap_or_else(|_| ENDPOINT.to_string());
-    let body = serde_json::to_vec(s).map_err(|e| e.to_string())?;
-    let mut child = curl()
-        .args(["--silent", "--show-error", "--fail-with-body", "--max-time", "20", "--request", "POST"])
-        .args(["--header", "Content-Type: application/json", "--user-agent", &format!("open-controller/{}", s.version)])
-        .args(["--data-binary", "@-"])
-        .arg(url)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("could not run curl: {e}"))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(&body).map_err(|e| e.to_string())?;
+    let body = serde_json::to_vec(s).map_err(|e| NetError::Other(e.to_string()))?;
+    Request::post_json(&url, body).timing(Timing::Quick).user_agent(&format!("open-controller/{}", s.version)).send().map(drop)
+}
+
+/// A line of the log as a report may carry it: without the Bluetooth addresses and serial
+/// numbers that would tell one controller from another.
+pub fn scrub(line: &str) -> String {
+    let line = without_address(line);
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line.as_str();
+    while let Some(i) = rest.find("serial:") {
+        let (before, after) = rest.split_at(i + "serial:".len());
+        out.push_str(before);
+        let len = after.bytes().take_while(u8::is_ascii_alphanumeric).count();
+        if len > 0 {
+            out.push_str("xxxx");
+        }
+        rest = &after[len..];
     }
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
-    if out.status.success() {
-        return Ok(());
+    out.push_str(rest);
+    mac_blanked(&out)
+}
+
+/// Blanks addresses written as `c8:3f:26:a1:b2:c3` (or with hyphens), as Linux and logs do.
+fn mac_blanked(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    while i < b.len() {
+        let is_mac = b.len() - i >= 17
+            && (0..6).all(|k| b[i + 3 * k].is_ascii_hexdigit() && b[i + 3 * k + 1].is_ascii_hexdigit())
+            && (0..5).all(|k| b[i + 3 * k + 2] == b':' || b[i + 3 * k + 2] == b'-')
+            && (i == 0 || !b[i - 1].is_ascii_hexdigit())
+            && b.get(i + 17).is_none_or(|c| !c.is_ascii_hexdigit());
+        if is_mac {
+            out.push_str("xx:xx:xx:xx:xx:xx");
+            i += 17;
+        } else {
+            let c = s[i..].chars().next().unwrap_or_default();
+            out.push(c);
+            i += c.len_utf8().max(1);
+        }
     }
-    let answer = String::from_utf8_lossy(&out.stdout);
-    let error = String::from_utf8_lossy(&out.stderr);
-    Err(if answer.contains("\"rate\"") { "rate".to_string() } else { format!("{} {}", error.trim(), answer.trim()).trim().to_string() })
+    out
 }
 
 #[cfg(test)]
@@ -238,6 +245,17 @@ mod tests {
         assert_eq!(
             without_address("USB\\VID_054C&PID_09CC&MI_03 \"Wireless Controller\""),
             "USB\\VID_054C&PID_09CC&MI_03 \"Wireless Controller\""
+        );
+    }
+
+    #[test]
+    fn log_lines_lose_what_tells_a_unit_apart() {
+        assert_eq!(scrub("slot 1 handed over to \"serial:e417d8bc366c\""), "slot 1 handed over to \"serial:xxxx\"");
+        assert_eq!(scrub("disconnect C8:3F:26:A1:B2:C3 now"), "disconnect xx:xx:xx:xx:xx:xx now");
+        assert_eq!(scrub(r"BTHLE\Dev_c83f26a1b2c3 and 2026-10-18 14:30:05Z"), r"BTHLE\Dev_xxxxxxxxxxxx and 2026-10-18 14:30:05Z");
+        assert_eq!(
+            scrub("joystick added 054c:09cc \"Wireless Controller\" ünïcode"),
+            "joystick added 054c:09cc \"Wireless Controller\" ünïcode"
         );
     }
 

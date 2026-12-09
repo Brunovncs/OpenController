@@ -125,7 +125,7 @@ pub fn set(on: bool) -> bool {
     }
     PENDING_OFF.store(false, Ordering::Relaxed);
     if translocated() {
-        eprintln!("open-controller: move OpenController to Applications before turning on starting at sign-in");
+        open_controller_core::oc_log!("move OpenController to Applications before turning on starting at sign-in");
         return false;
     }
     if status().is_none() {
@@ -142,7 +142,7 @@ pub fn set(on: bool) -> bool {
             false
         }
         Err(e) => {
-            eprintln!("open-controller: the login item was not registered ({e}); using a launch agent instead");
+            open_controller_core::oc_log!("the login item was not registered ({e}); using a launch agent instead");
             write_legacy()
         }
     }
@@ -171,7 +171,7 @@ pub fn refresh() {
             } else if registered != env!("CARGO_PKG_VERSION") {
                 let _ = with_agent(|a| unsafe { a.unregisterAndReturnError() });
                 if let Err(e) = register() {
-                    eprintln!("open-controller: the login item was not registered again ({e})");
+                    open_controller_core::oc_log!("the login item was not registered again ({e})");
                 }
             }
         }

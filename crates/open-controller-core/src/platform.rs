@@ -48,10 +48,9 @@ pub const PLAYER_SLOTS: bool = cfg!(windows);
 /// VIIPER). Elsewhere the system has one way and [`VirtualDriver`] is ignored.
 pub const DRIVER_CHOICE: bool = cfg!(windows);
 
-/// Whether a controller can be shown to games as a DualShock 4 (both Windows drivers make one).
-/// Linux's uinput cannot pair a motion node with a controller in a way SDL finds, so there every
-/// controller is an Xbox one.
-pub const DS4_OUTPUT: bool = cfg!(windows);
+/// Whether a controller can be shown to games as a DualShock 4: both Windows drivers make one, and
+/// Linux makes it with uinput beside a motion sensor node games find by its `uniq`.
+pub const DS4_OUTPUT: bool = cfg!(any(windows, target_os = "linux"));
 
 /// What a virtual controller is sent.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -76,7 +75,12 @@ pub fn plug(bus: &Bus, io: &mut Io, output: Output) -> Result<u32, BusError> {
     bus.plug(io, output)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+pub fn plug(bus: &Bus, io: &mut Io, output: Output) -> Result<u32, BusError> {
+    bus.plug(io, output)
+}
+
+#[cfg(target_os = "macos")]
 pub fn plug(bus: &Bus, io: &mut Io, _: Output) -> Result<u32, BusError> {
     bus.plug_x360(io)
 }
@@ -89,7 +93,15 @@ pub fn submit(bus: &Bus, io: &mut Io, serial: u32, report: &Report) -> Result<()
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+pub fn submit(bus: &Bus, io: &mut Io, serial: u32, report: &Report) -> Result<(), u32> {
+    match report {
+        Report::Xusb(r) => bus.submit(io, serial, r),
+        Report::Ds4(r) => bus.submit_ds4(serial, r),
+    }
+}
+
+#[cfg(target_os = "macos")]
 pub fn submit(bus: &Bus, io: &mut Io, serial: u32, report: &Report) -> Result<(), u32> {
     match report {
         Report::Xusb(r) => bus.submit(io, serial, r),

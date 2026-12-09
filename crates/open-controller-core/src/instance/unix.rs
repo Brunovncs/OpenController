@@ -21,7 +21,7 @@ pub fn runtime_dir() -> PathBuf {
         if let Some(d) = candidates.iter().find(|d| private_dir(d, uid)) {
             return d.clone();
         }
-        eprintln!("open-controller: no private folder for its sockets; tried {candidates:?}");
+        crate::oc_log!("no private folder for its sockets; tried {candidates:?}");
         PathBuf::from("/dev/null/open-controller")
     })
     .clone()

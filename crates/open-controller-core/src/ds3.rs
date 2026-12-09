@@ -11,6 +11,9 @@
 //! OpenController's own were not, so the feature is experimental and reports carry the raw words.
 
 use crate::ds4::STANDARD_GRAVITY;
+use crate::mapping::PadState;
+use crate::motion::TiltRate;
+use crate::side::{self, Ctx, Polled, Sensed, SideReader};
 use sdl3_sys::everything::*;
 use std::ffi::CString;
 use std::time::{Duration, Instant};
@@ -244,6 +247,59 @@ impl Sixaxis {
 
     pub fn bias(&self) -> f32 {
         self.bias.bias
+    }
+}
+
+/// A DualShock 3's motion as the engine reads it, while its gyro is wanted: the rotation its
+/// accelerometer shows is worked out here too, with when that was last done.
+pub(crate) struct Motion {
+    sx: Sixaxis,
+    tilt: TiltRate,
+    tilt_at: Option<Instant>,
+}
+
+impl Motion {
+    pub(crate) fn open(node: &str) -> Result<Motion, String> {
+        Ok(Motion { sx: Sixaxis::open(node)?, tilt: TiltRate::default(), tilt_at: None })
+    }
+}
+
+impl SideReader for Motion {
+    fn kind(&self) -> side::Kind {
+        side::Kind::Sixaxis
+    }
+
+    /// It is looked at as often as its driver has something new.
+    fn poll(&mut self, _: &Ctx, now: Instant) -> Polled {
+        Polled { input: self.sx.due(now), ..Polled::default() }
+    }
+
+    fn apply(&self, _: &Ctx, _: &mut PadState, _: Instant) {}
+
+    /// Its own report's motion, with the up and down and sideways tilt worked out from the
+    /// accelerometer when `tilt` is on.
+    fn motion(&mut self, cx: &Ctx, now: Instant) -> Option<Sensed> {
+        let Some(r) = self.sx.read(now) else { return Some(Sensed::default()) };
+        let dt = self.tilt_at.map_or(0., |t| now.duration_since(t).as_secs_f32());
+        self.tilt_at = Some(now);
+        let [pitch, _, roll] = if cx.tilt { self.tilt.update(r.accel, dt) } else { [0.; 3] };
+        Some(Sensed { rate: Some([pitch, r.yaw, roll]), accel: Some(r.accel) })
+    }
+
+    fn reset_motion(&mut self) {
+        self.tilt = TiltRate::default();
+        self.tilt_at = None;
+    }
+
+    fn describe(&self) -> Option<String> {
+        let sx = &self.sx;
+        Some(format!(
+            "order {:?}, words {:02x?}, yaw rest {:.2} °/s, failed reads {}",
+            sx.order(),
+            sx.words,
+            sx.bias().to_degrees(),
+            sx.failures
+        ))
     }
 }
 

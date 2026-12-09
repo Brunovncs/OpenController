@@ -1,7 +1,8 @@
-//! One controller: a header with its profiles, and a rail of what can be set for it. Buttons,
-//! with the drawing and its extra buttons and what each does; Motion (in `tuning.rs`) and Sticks
-//! (in `sticks.rs`); Light, for controllers with a light bar SDL can colour; Information, what it
-//! is and what games see.
+//! One controller: a header with its profiles, and a rail of what can be set for it, a section
+//! per control. Buttons, with the drawing and its extra buttons and what each does; Motion (in
+//! `tuning.rs`) and Sticks (in `sticks.rs`); Triggers and Touchpad (in `lab.rs`); Light, for
+//! controllers with a light bar SDL can colour; Information, what it is and what games see. The
+//! experimental tools sit in the section of the control they work with.
 
 use crate::art;
 use crate::home::{banner, links, power, status};
@@ -9,7 +10,8 @@ use crate::keys;
 use crate::report;
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme::{Theme, icon as glyph, radius};
-use crate::ui::{MainView, Section, Tab};
+use crate::ui::{MainView, Section, Tab, Undone};
+use crate::widgets::Reach;
 use crate::widgets::{
     Kind, body, button, caption, card, chip, display, group, icon, icon_button, keycap, labelled, row, segmented, stage, strong, switch,
     title, with_tip,
@@ -213,12 +215,6 @@ pub struct ColorInput {
     _events: Subscription,
 }
 
-impl ColorInput {
-    pub fn field(&self) -> &Entity<TextField> {
-        &self.field
-    }
-}
-
 fn parse_rgb(value: &str) -> Option<[u8; 3]> {
     let s = value.trim().strip_prefix('#').unwrap_or(value.trim());
     if s.len() != 6 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -236,8 +232,8 @@ fn profile_name(text: &Text, name: &str, i: usize) -> String {
     }
 }
 
-/// How long "Restore defaults" can be undone.
-const UNDO_FOR: std::time::Duration = std::time::Duration::from_secs(10);
+/// How long the chip offering Undo stays after "Restore defaults" or a profile deleted.
+pub(crate) const UNDO_FOR: std::time::Duration = std::time::Duration::from_secs(10);
 
 fn keycaps(c: Chord, t: &Theme) -> Div {
     div().flex().items_center().gap(px(4.)).children(keyboard::chord_names(c).into_iter().map(|n| keycap(n, t)))
@@ -255,6 +251,8 @@ fn summary(b: u8, action: Option<&Action>, text: &Text, t: &Theme) -> Div {
         }
         Some(Action::Off) => caption(text.tab_nothing, t.text2),
         Some(Action::Repeat(b)) => xbox_caps(*b, t).child(icon(glyph::MOTION, 12., t.text2)),
+        Some(Action::NextProfile) => caption(text.profiles.next, t.text2),
+        Some(Action::PreviousProfile) => caption(text.profiles.previous, t.text2),
     }
 }
 
@@ -286,6 +284,42 @@ impl MainView {
             self.edit_profiles(&pad, edit, cx);
         }
         cx.notify();
+    }
+
+    /// An edit that takes away what the page no longer shows, with a chip offering Undo for a
+    /// while after.
+    pub(crate) fn edit_with_undo(&mut self, key: PadKey, edit: Edit, what: Undone, cx: &mut Context<Self>) {
+        let Some(pad) = self.pad(key, cx) else { return };
+        if !self.edit_profiles(&pad, edit, cx) {
+            return cx.notify();
+        }
+        let at = std::time::Instant::now();
+        self.page.undo_chip = Some((what, at));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(UNDO_FOR).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.page.undo_chip.is_some_and(|u| u.1 == at) {
+                    this.page.undo_chip = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// What `what` took away and the way to bring it back, while its chip lasts.
+    fn undo_chip(&self, what: Undone, message: &'static str, t: &Theme, cx: &mut Context<Self>) -> Option<Div> {
+        self.page.undo_chip.filter(|u| u.0 == what && u.1.elapsed() < UNDO_FOR)?;
+        let text = self.model.read(cx).text();
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .child(caption(message, t.text2))
+                .child(button("undo", text.undo, Kind::Standard, t).on_click(cx.listener(|this, _, _, cx| this.undo(cx)))),
+        )
     }
 
     /// Opens a box in place of profile `i`'s name. Enter keeps what was typed, Escape does not.
@@ -390,8 +424,8 @@ impl MainView {
             let Some(path) = paths.into_iter().next() else { return };
             // A profile is a few kilobytes; anything far bigger is some other file.
             let read = match std::fs::metadata(&path) {
-                Ok(m) if m.len() > 1 << 20 => Err("it is not a profile file".to_string()),
-                _ => std::fs::read_to_string(&path).map_err(|e| e.to_string()),
+                Ok(m) if m.len() > 1 << 20 => Err(profile::ImportError::NotAProfile),
+                _ => std::fs::read_to_string(&path).map_err(|e| profile::ImportError::File(e.to_string())),
             };
             let profile = read.and_then(|s| profile::import(&s));
             let _ = this.update(cx, |this, cx| {
@@ -401,7 +435,7 @@ impl MainView {
                         this.edit_now(key, Edit::Import(Box::new(p)), cx);
                         (text.profile_imported.to_string(), false)
                     }
-                    Err(e) => (fill(text.profile_not_read, e), true),
+                    Err(e) => (fill(text.profile_not_read, e.message(text)), true),
                 };
                 if let Some(m) = this.page.profile_menu.as_mut() {
                     m.notice = Some(notice);
@@ -419,7 +453,7 @@ impl MainView {
         cx.notify();
     }
 
-    pub fn render_device(&mut self, pad: &PadView, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub fn render_device(&mut self, pad: &PadView, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
         let text = self.model.read(cx).text();
         let key = pad.key;
@@ -439,7 +473,7 @@ impl MainView {
                     .child(display(pad.name.clone(), t.text).truncate())
                     .when(assignable, |d| {
                         d.child(with_tip(
-                            icon_button("name-pad", glyph::EDIT, &t)
+                            icon_button("name-pad", glyph::EDIT, text.rename_controller, &t)
                                 .on_click(cx.listener(move |this, _, window, cx| this.start_naming(&shown, window, cx))),
                             text.rename_controller,
                             &t,
@@ -454,7 +488,7 @@ impl MainView {
             .items_center()
             .gap(px(12.))
             .pb(px(20.))
-            .child(icon_button("back", glyph::BACK, &t).on_click(cx.listener(|this, _, _, cx| this.home(cx))))
+            .child(icon_button("back", glyph::BACK, text.a11y.back, &t).on_click(cx.listener(|this, _, _, cx| this.home(cx))))
             .child(
                 div().flex().flex_col().flex_1().min_w(px(240.)).gap(px(6.)).child(title_row).child(
                     div()
@@ -493,20 +527,26 @@ impl MainView {
                 ))
             });
 
+        // A section per control, where the controller has it; the experimental tools sit in the
+        // section of the control they work with (see `lab::tools`).
+        let gyro = pad.features.motion && assignable && !native(pad);
         let mut sections = vec![(Section::Buttons, glyph::BUTTONS, text.nav_buttons)];
-        if pad.features.motion && assignable && !native(pad) {
+        if gyro || crate::lab::has(pad, crate::lab::Tool::Emulators) {
             sections.push((Section::Motion, glyph::MOTION, text.nav_motion));
         }
         if assignable && !native(pad) {
             sections.push((Section::Sticks, glyph::STICKS, text.nav_sticks));
         }
+        if crate::lab::has_triggers(pad) {
+            sections.push((Section::Triggers, glyph::TRIGGER, text.tuning.nav_triggers));
+        }
+        if crate::lab::has(pad, crate::lab::Tool::TouchpadMouse) {
+            sections.push((Section::Touchpad, glyph::TOUCHPAD, text.tuning.nav_touchpad));
+        }
         if pad.features.light_bar && pad.store.is_some() {
             sections.push((Section::Light, glyph::LIGHT, text.nav_light));
         }
         sections.push((Section::Info, glyph::INFO, text.nav_info));
-        if pad.store.is_some() && !crate::lab::tabs(pad).is_empty() {
-            sections.insert(sections.len() - 1, (Section::Lab, glyph::BOLT, text.lab.nav));
-        }
         let current = if sections.iter().any(|s| s.0 == self.page.section) { self.page.section } else { Section::Buttons };
         let mut rail = div().flex().flex_col().flex_none().w(px(196.)).gap(px(4.));
         for (i, (s, g, label)) in sections.into_iter().enumerate() {
@@ -523,6 +563,8 @@ impl MainView {
                     .cursor_pointer()
                     .when(on, |d| d.bg(t.layer).border_1().border_color(t.stroke))
                     .when(!on, |d| d.hover(move |st| st.bg(t.layer)))
+                    .reach(gpui::Role::Tab, label, &t)
+                    .aria_selected(on)
                     .child(div().w(px(3.)).h(px(16.)).rounded(px(2.)).when(on, |d| d.bg(t.accent)))
                     .child(icon(g, 16., if on { t.text } else { t.text2 }))
                     .child(body(label, if on { t.text } else { t.text2 }).when(on, |d| d.font_weight(gpui::FontWeight::SEMIBOLD)))
@@ -531,11 +573,12 @@ impl MainView {
         }
 
         let content = match current {
-            Section::Lab => self.lab_section(pad, text, cx),
-            Section::Buttons => self.buttons_section(pad, text, window, cx),
+            Section::Buttons => self.buttons_section(pad, text, cx),
             Section::Light => self.light_section(pad, text, cx),
             Section::Motion => self.motion_section(pad, text, cx),
             Section::Sticks => self.sticks_section(pad, text, cx),
+            Section::Triggers => self.triggers_section(pad, text, cx),
+            Section::Touchpad => self.touchpad_section(pad, text, cx),
             Section::Info => self.info_section(pad, text, cx),
         };
         let unknown = report::rating_of(pad) == Rating::Unknown;
@@ -654,6 +697,7 @@ impl MainView {
             .when(on, |d| d.border_color(t.accent))
             .hover(move |s| s.bg(t.layer_hover))
             .on_click(cx.listener(move |this, _, _, cx| this.edit_now(key, edit.clone(), cx)))
+            .reach_switch(text.keep_native, on, &t)
             .child(labelled(body(text.keep_native, t.text), notes.into_iter().flatten().collect::<Vec<_>>().join(" "), &t).flex_1())
             .child(crate::widgets::switch(on, text.on, text.off, &t))
             .into_any_element()
@@ -682,6 +726,8 @@ impl MainView {
                     this.page.profile_menu = None;
                 } else {
                     this.page.profile_menu = Some(ProfileMenu::default());
+                    // So Tab goes on into the menu and Escape closes it.
+                    this.scopes.profile_menu.focus(window, cx);
                 }
                 cx.notify();
             }))
@@ -723,23 +769,28 @@ impl MainView {
                     }))
                     .child(div().w(px(16.)).child(if on { icon(glyph::CHECK, 12., t.accent) } else { div() }))
                     .child(name)
-                    .child(icon_button(("rename", i), glyph::EDIT, &t).size(px(28.)).on_click(cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.start_renaming(key, i, window, cx);
-                    })))
+                    .child(icon_button(("rename", i), glyph::EDIT, text.a11y.rename_profile, &t).size(px(28.)).on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.start_renaming(key, i, window, cx);
+                        },
+                    )))
                     .when(count > 1, |d| {
-                        d.child(icon_button(("delete", i), glyph::DELETE, &t).size(px(28.)).on_click(cx.listener(
-                            move |this, _, window, cx| {
+                        d.child(icon_button(("delete", i), glyph::DELETE, text.a11y.delete_profile, &t).size(px(28.)).on_click(
+                            cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
                                 this.stop_renaming(window, cx);
                                 this.page.editor = None;
-                                this.edit_now(key, Edit::Delete(i), cx);
-                            },
-                        )))
+                                this.edit_with_undo(key, Edit::Delete(i), Undone::Delete, cx);
+                            }),
+                        ))
                     }),
             );
         }
         card(&t)
+            .key_context(crate::ui::PROFILE_MENU)
+            .track_focus(&self.scopes.profile_menu)
+            .on_action(cx.listener(|this, _: &crate::ui::Cancel, window, cx| this.cancel_profile_menu(window, cx)))
             .flex()
             .flex_col()
             .gap(px(8.))
@@ -747,6 +798,7 @@ impl MainView {
             .mb(px(20.))
             .max_w(px(560.))
             .child(list)
+            .children(self.undo_chip(Undone::Delete, text.profiles.deleted, &t, cx).map(|c| c.px(px(10.))))
             .child(
                 div()
                     .flex()
@@ -804,9 +856,11 @@ impl MainView {
                     .rounded(px(radius::CHIP))
                     .bg(t.control)
                     .child(caption(p.clone(), t.text))
-                    .child(icon_button(("unprogram", n), glyph::DELETE, &t).size(px(22.)).on_click(cx.listener(move |this, _, _, cx| {
-                        this.edit_now(key, Edit::RemoveProgram(i, name.clone()), cx);
-                    }))),
+                    .child(icon_button(("unprogram", n), glyph::DELETE, text.a11y.remove_program, &t).size(px(22.)).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.edit_now(key, Edit::RemoveProgram(i, name.clone()), cx);
+                        },
+                    ))),
             );
         }
         let picker = self.page.profile_menu.as_ref().and_then(|m| m.picker.clone()).map(|open| {
@@ -874,33 +928,20 @@ impl MainView {
             .into_any_element()
     }
 
-    fn buttons_section(&mut self, pad: &PadView, text: &'static Text, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn buttons_section(&mut self, pad: &PadView, text: &'static Text, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
-        // The button being assigned is outlined, so it can be found on the controller.
-        let selected = self.page.editor.as_ref().map(|e| e.button);
         // From behind while a button on the back is being assigned, or when turned over by hand.
         let has_back = art::back_view(pad).is_some();
         let back = has_back && self.page.back.unwrap_or_else(|| self.page.editor.as_ref().is_some_and(|e| art::on_back(pad, e.button)));
-        let controller = match self.learning_pose(pad) {
-            Some(input) => art::controller(&PadView { input, ..pad.clone() }, 1.1, &t),
-            None if !window.is_window_active() || cx.reduce_motion() => {
-                self.touch_animation = crate::touch_animation::Animation::default();
-                art::controller_side(pad, 1.1, &t, crate::touch_animation::Frame::immediate(pad.input.touches), back, selected)
-            }
-            None => {
-                let frame = self.touch_animation.frame(pad.key, pad.input.touches, std::time::Instant::now());
-                if frame.animating {
-                    window.request_animation_frame();
-                }
-                art::controller_side(pad, 1.1, &t, frame, back, selected)
-            }
-        };
+        let controller = self.drawing(pad, art::Place::Page, 1.1, cx);
         let turn = has_back.then(|| {
             with_tip(
-                icon_button("turn-over", glyph::MOTION, &t).on_click(cx.listener(move |this, _, _, cx| {
-                    this.page.back = Some(!back);
-                    cx.notify();
-                })),
+                icon_button("turn-over", glyph::MOTION, if back { text.show_front } else { text.show_back }, &t).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.page.back = Some(!back);
+                        cx.notify();
+                    },
+                )),
                 if back { text.show_front } else { text.show_back },
                 &t,
             )
@@ -927,9 +968,15 @@ impl MainView {
                         })
                         .when(remappable(pad), |d| d.child(self.all_buttons_column(pad, text, &t, cx)))
                         .when(pad.features.pressure && remappable(pad), |d| d.child(self.pressure_card(pad, text, cx)))
-                        .when(pad.store.is_some() && !kept_native(pad) && !pad.profiles.active().bindings.is_empty(), |d| {
-                            d.child(self.restore_button(pad.key, text, &t, cx))
-                        }),
+                        .children(self.button_filter_card(pad, text, cx))
+                        // Its Undo stays once there is nothing left to restore.
+                        .when(
+                            pad.store.is_some()
+                                && !kept_native(pad)
+                                && (!pad.profiles.active().bindings.is_empty()
+                                    || self.page.undo_chip.is_some_and(|u| u.0 == Undone::Reset)),
+                            |d| d.child(self.restore_button(pad.key, text, &t, cx)),
+                        ),
                 ),
             )
             .into_any_element()
@@ -1052,33 +1099,13 @@ impl MainView {
 
     /// Clears every assignment of the profile in use, with Undo for a while after.
     fn restore_button(&self, key: PadKey, text: &'static Text, t: &Theme, cx: &mut Context<Self>) -> Div {
-        if self.page.reset_undo.as_ref().is_some_and(|u| u.0 == key && u.2.elapsed() < UNDO_FOR) {
-            return div().flex().items_center().gap(px(12.)).pt(px(16.)).child(caption(text.reset_done, t.text2)).child(
-                button("undo-reset", text.undo, Kind::Standard, t).on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some((_, all, _)) = this.page.reset_undo.take() {
-                        this.edit_now(key, Edit::SetBindings(all), cx);
-                    }
-                })),
-            );
+        if let Some(chip) = self.undo_chip(Undone::Reset, text.reset_done, t, cx) {
+            return chip.pt(px(16.));
         }
         div().flex().pt(px(16.)).child(button("reset", text.restore_defaults, Kind::Subtle, t).on_click(cx.listener(
             move |this, _, _, cx| {
-                let Some(pad) = this.pad(key, cx) else { return };
-                let at = std::time::Instant::now();
-                this.page.reset_undo = Some((key, pad.profiles.active().bindings.clone(), at));
                 this.page.editor = None;
-                this.edit_now(key, Edit::ClearBindings, cx);
-                // Undo goes away on its own after a while.
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(UNDO_FOR).await;
-                    let _ = this.update(cx, |this, cx| {
-                        if this.page.reset_undo.as_ref().is_some_and(|u| u.2 == at) {
-                            this.page.reset_undo = None;
-                            cx.notify();
-                        }
-                    });
-                })
-                .detach();
+                this.edit_with_undo(key, Edit::ClearBindings, Undone::Reset, cx);
             },
         )))
     }
@@ -1233,7 +1260,7 @@ impl MainView {
         }
         let dims = matches!(p.light, Light::Color(_) | Light::Battery);
 
-        div()
+        let light = div()
             .flex()
             .flex_wrap()
             .items_start()
@@ -1314,11 +1341,13 @@ impl MainView {
                             .cursor_pointer()
                             .hover(move |s| s.bg(t.layer_hover))
                             .on_click(cx.listener(move |this, _, _, cx| this.edit_now(key, Edit::LowBatteryFlash(!on), cx)))
+                            .reach_switch(text.low_battery_flash, on, &t)
                             .child(labelled(body(text.low_battery_flash, t.text), text.low_battery_flash_desc, &t).flex_1())
                             .child(crate::widgets::switch(on, text.on, text.off, &t))
                     }),
-            )
-            .into_any_element()
+            );
+        let effects = self.light_effects_card(pad, text, cx);
+        div().flex().flex_col().gap(px(20.)).child(light).children(effects).into_any_element()
     }
 
     fn info_section(&self, pad: &PadView, text: &'static Text, cx: &mut Context<Self>) -> AnyElement {
@@ -1525,6 +1554,7 @@ impl MainView {
             .when(!keys_only, |d| d.child(tab("tab-xbox", text.tab_xbox, Tab::Xbox, cx)))
             .child(tab("tab-key", text.tab_key, Tab::Key, cx))
             .child(tab("tab-macro", text.tab_macro, Tab::Macro, cx))
+            .child(tab("tab-profile", text.profiles.tab, Tab::Profile, cx))
             .when(normal && !keys_only, |d| d.child(tab("tab-off", text.tab_nothing, Tab::Off, cx)))
             .child(tab("tab-nothing", if normal { text.tab_default } else { text.tab_nothing }, Tab::Nothing, cx));
 
@@ -1582,6 +1612,7 @@ impl MainView {
                     .id("xbox-several")
                     .cursor_pointer()
                     .hover(move |s| s.bg(t.layer_hover))
+                    .reach_switch(text.xbox_several, several, t)
                     .child(labelled(body(text.xbox_several, t.text), text.xbox_several_desc, t).flex_1())
                     .child(switch(several, text.on, text.off, t))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1601,6 +1632,7 @@ impl MainView {
                     .id("xbox-repeat")
                     .cursor_pointer()
                     .hover(move |s| s.bg(t.layer_hover))
+                    .reach_switch(text.xbox_repeat, repeat, t)
                     .child(labelled(body(text.xbox_repeat, t.text), text.xbox_repeat_desc, t).flex_1())
                     .child(switch(repeat, text.on, text.off, t))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1658,11 +1690,46 @@ impl MainView {
                 div().flex().flex_col().gap(px(10.)).child(field).child(self.other_keys(key, b, pick, text, t, cx)).into_any_element()
             }
             Tab::Macro => self.macro_editor(key, b, remappable(pad), text, t, cx),
+            Tab::Profile => {
+                let mut choices = div().flex().flex_wrap().gap(px(6.));
+                for (i, (label, action)) in
+                    [(text.profiles.next, Action::NextProfile), (text.profiles.previous, Action::PreviousProfile)].into_iter().enumerate()
+                {
+                    let on = current.as_ref() == Some(&action);
+                    choices = choices.child(
+                        div()
+                            .id(("profile-step", i))
+                            .flex()
+                            .items_center()
+                            .h(px(34.))
+                            .px(px(12.))
+                            .rounded(px(radius::CONTROL))
+                            .border_1()
+                            .text_size(px(13.))
+                            .cursor_pointer()
+                            .when(on, |d| d.bg(t.accent).border_color(t.accent).text_color(t.on_accent))
+                            .when(!on, |d| d.bg(t.control).border_color(t.stroke).text_color(t.text).hover(move |s| s.bg(t.control_hover)))
+                            .child(label)
+                            .on_click(cx.listener(move |this, _, _, cx| this.bind_now(key, b, Some(action.clone()), cx))),
+                    );
+                }
+                div().flex().flex_col().gap(px(10.)).child(choices).child(caption(text.profiles.switch_desc, t.text3)).into_any_element()
+            }
             Tab::Off => caption(text.off_desc, t.text3).into_any_element(),
             Tab::Nothing => div().into_any_element(),
         };
 
-        card(t).flex().flex_col().gap(px(14.)).p(px(16.)).child(div().flex().child(tabs)).child(content).into_any_element()
+        card(t)
+            .key_context(crate::ui::EDITOR)
+            .track_focus(&self.scopes.editor)
+            .on_action(cx.listener(|this, _: &crate::ui::Cancel, window, cx| this.cancel_editor(window, cx)))
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .p(px(16.))
+            .child(div().flex().child(tabs))
+            .child(content)
+            .into_any_element()
     }
 
     /// The link to the keys that cannot be pressed to be picked, Esc among them since it stops a

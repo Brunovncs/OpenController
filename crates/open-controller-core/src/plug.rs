@@ -3,9 +3,10 @@
 //! Windows installs the Xbox 360 driver), and the input thread must keep forwarding the other
 //! players meanwhile.
 
-use crate::platform::{self, Bus, Io};
+use crate::platform::Io;
 use crate::profile::Output;
 use crate::roster::SlotId;
+use crate::vbus::VBus;
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -20,7 +21,7 @@ const STOP_WAIT: Duration = Duration::from_millis(250);
 pub type Plugged = (SlotId, Output, Result<u32, String>);
 
 pub struct Plugger {
-    bus: Arc<Bus>,
+    bus: Arc<VBus>,
     tx: Option<Sender<(SlotId, Output)>>,
     rx: Receiver<Plugged>,
     thread: Option<JoinHandle<()>>,
@@ -32,7 +33,7 @@ pub struct Plugger {
 }
 
 impl Plugger {
-    pub fn start(bus: Arc<Bus>) -> Plugger {
+    pub fn start(bus: Arc<VBus>) -> Plugger {
         let (tx, requests) = unbounded::<(SlotId, Output)>();
         let (done, rx) = unbounded();
         let worker = bus.clone();
@@ -46,7 +47,7 @@ impl Plugger {
                     if stop.lock().map_or(true, |s| *s) {
                         return;
                     }
-                    let r = platform::plug(&worker, &mut io, output).map_err(|e| e.to_string());
+                    let r = worker.plug(&mut io, output).map_err(|e| e.to_string());
                     let unwanted = match stop.lock() {
                         Ok(s) if !*s => match done.send((slot, output, r)) {
                             Err(crossbeam_channel::SendError((_, _, Ok(serial)))) => Some(serial),
@@ -77,6 +78,12 @@ impl Plugger {
 
     pub fn is_pending(&self, slot: SlotId) -> bool {
         self.pending.contains(&slot)
+    }
+
+    /// Whether any virtual controller is being plugged in.
+    #[cfg(test)]
+    pub fn busy(&self) -> bool {
+        !self.pending.is_empty()
     }
 
     /// The virtual controllers plugged in or refused since the last call.
@@ -132,7 +139,8 @@ mod tests {
     #[test]
     #[ignore]
     fn plug_on_the_bus_without_blocking() {
-        let bus = Arc::new(Bus::connect(crate::platform::VirtualDriver::ViGEmBus).expect("ViGEmBus"));
+        let bus = crate::platform::Bus::connect(crate::platform::VirtualDriver::ViGEmBus).expect("ViGEmBus");
+        let bus = Arc::new(VBus::Real(Arc::new(bus)));
         let mut plugger = Plugger::start(bus.clone());
         let asked = Instant::now();
         plugger.request(SlotId(1), Output::Xbox360);

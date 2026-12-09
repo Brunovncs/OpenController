@@ -23,7 +23,10 @@ pub fn installed() -> Vec<(Component, Option<String>)> {
     vec![(Component::Accessibility, accessibility::granted().then(String::new))]
 }
 
-pub fn install(_: Component, _: &Path, _: bool) -> Result<Outcome, String> {
+/// Opening System Settings does not fail.
+pub type Error = String;
+
+pub fn install(_: Component, _: &Path, _: bool) -> Result<Outcome, Error> {
     accessibility::open_settings();
     Ok(Outcome::Opened)
 }

@@ -1,7 +1,6 @@
 //! Which program is in front, for profiles that switch with it.
 
 use crate::CONTROL;
-use open_controller_core::Command;
 
 #[cfg_attr(windows, path = "foreground/windows.rs")]
 #[cfg_attr(target_os = "linux", path = "foreground/linux.rs")]
@@ -27,6 +26,6 @@ fn report(program: String) {
         return;
     }
     if let Some(c) = CONTROL.get() {
-        c.engine.send(Command::Foreground(program));
+        c.foreground(program);
     }
 }

@@ -275,7 +275,7 @@ impl Server {
 /// front of anything else and stops at the second one (`cmd/viiper/startup_windows.go`).
 fn command(exe: &Path, api: u16, usb: u16) -> Command {
     let dir = exe.parent().unwrap_or(Path::new("."));
-    let mut cmd = Command::new(exe);
+    let mut cmd = crate::proc::hidden(exe);
     // Settings from the environment (VIIPER_API_ADDR...) would override nothing set below,
     // but could turn on what is left at its default.
     for (k, _) in std::env::vars_os() {

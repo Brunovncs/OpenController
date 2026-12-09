@@ -174,8 +174,7 @@ pub mod accessibility {
 
     /// Opens System Settings at Privacy & Security, Accessibility.
     pub fn open_settings() {
-        let _ =
-            std::process::Command::new("open").arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility").spawn();
+        let _ = crate::proc::hidden("open").arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility").spawn();
     }
 }
 
