@@ -48,7 +48,7 @@ impl MainView {
 
     pub fn render_requirements(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
-        let text = self.model.read(cx).text;
+        let text = self.model.read(cx).text();
         // Asked again on every look: the user grants it in System Settings, outside this window.
         let works = accessibility::granted();
         let action = (!works).then(|| {
