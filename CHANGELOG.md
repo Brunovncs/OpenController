@@ -3,7 +3,9 @@
 Each release's section here is its release notes on GitHub. It says what changed for someone who
 plays with OpenController, and whether settings carry over.
 
-## Unreleased
+## 1.0.0
+
+OpenController is out of beta.
 
 - Flydigi Vader 5 Pro and Apex 5: no longer listed twice when Flydigi Space Station lets third-party apps in, and games no longer read buttons stuck down through the second listing.
 - Flydigi Vader 5 Pro: no longer freezes for a few seconds in games that change rumble all the time.
@@ -30,7 +32,7 @@ plays with OpenController, and whether settings carry over.
 - macOS: Report a problem includes the real IDs and raw input of controllers that macOS reads through its own game controller support.
 - Flydigi Apex 3, 4 and 5: setting the force triggers no longer holds up the other controllers.
 - Linux: a controller can be shown to games as a DualShock 4, gyro included.
-- Linux: .deb, .rpm and AUR packages.
+- Linux: .deb and .rpm packages.
 - Linux: updates no longer ask for your password again unless a newly supported controller is connected.
 - Linux: a hidden controller no longer shows up in games such as TowerFall as a second controller that does nothing. OpenController asks for your password once to update its device rule.
 

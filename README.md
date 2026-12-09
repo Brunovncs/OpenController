@@ -66,8 +66,8 @@ files of libudev, xkbcommon, Wayland, fontconfig and Vulkan. How it works is in
 
 ## Reporting a problem
 
-OpenController is in beta. Report a problem, on a controller's Information page, sends what it
-takes to fix it or add the controller. You can also open an
+Report a problem, on a controller's Information page, sends what it takes to fix it or add the
+controller. You can also open an
 [issue](https://github.com/Brunovncs/OpenController/issues) or use the
 [contact form](https://opencontroller.com.br/#contact).
 
