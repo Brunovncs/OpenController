@@ -11,6 +11,7 @@ plays with OpenController, and whether settings carry over.
 - DualShock 4 look-alikes that ignored the light bar colour now take it.
 - Flydigi Vader 2 and Apex 2 over Bluetooth are now known. They share an ID, so pick yours on the controller's page to see the right name and drawing.
 - GameSir Super Nova on its receiver is now called by its name, not "GameSir dongle".
+- Logitech Driving Force GT: now known, with a drawing of its own and the same Xbox layout as the G29 on Linux and macOS. Before, it showed up as not mapped.
 - Controller fixes from SDL 3.4.22, for 8BitDo Ultimate 2C and Ultimate 2 Bluetooth controllers. Joy-Cons joined in the charging grip are no longer taken for Switch 2 ones, and the Flydigi Apex 4 gets its gyro.
 - Triggers: the rumble a game sends can also shake the triggers, always or only while you press them. Works on the DualSense, the Flydigi Vader 4 Pro and 5 Pro, and other controllers with motors in the triggers.
 - Typing a value no longer waits for the settings to be written, and a button pressed on the controller meanwhile no longer switches the page.

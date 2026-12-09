@@ -956,6 +956,8 @@ const TABLE: &[Model] = &[
     m(0x046d, 0xc24f, Family::Other, "Logitech G29 Driving Force").drawing("logitechG29"),
     // A wheel base newer than SDL's list of wheels, added to it in `sdl::WHEELS`.
     m(0x046d, 0xc276, Family::Other, "Logitech RS50 Base for PlayStation/PC").drawing("logitechG29"),
+    // A racing wheel, read through OpenController's own mapping in `gamecontrollerdb.txt`.
+    m(0x046d, 0xc29a, Family::Other, "Logitech Driving Force GT").drawing("logitechDrivingForceGt"),
     m(0x046d, 0xca84, Family::Xbox, "Logitech Cordless Controller for Xbox"),
     m(0x046d, 0xca88, Family::Xbox, "Logitech Compact Controller for Xbox"),
     m(0x047d, 0x4005, Family::Other, "Gravis Eliminator GamePad Pro").layout(Art::Symmetric),

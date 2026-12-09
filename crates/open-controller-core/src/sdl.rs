@@ -1021,6 +1021,9 @@ mod tests {
     const G29: &str = "030000006d0400004fc2000000006800";
     /// The Logitech G29 through the kernel's driver on Linux, any firmware.
     const G29_EVDEV: &str = "030000006d0400004fc2000000000000";
+    /// The Logitech Driving Force GT as SDL's Logitech wheel driver reads it, and through the
+    /// kernel's driver on Linux, any firmware.
+    const DFGT: [&str; 2] = ["030000006d0400009ac2000000006800", "030000006d0400009ac2000000000000"];
 
     #[test]
     fn wheels_added_to_sdls_list_are_known_models() {
@@ -1062,6 +1065,27 @@ mod tests {
     }
 
     #[test]
+    fn the_driving_force_gt_is_mapped_alike_by_both_drivers() {
+        let lines: Vec<&str> = MAPPINGS.lines().filter(|l| DFGT.iter().any(|g| l.starts_with(g))).collect();
+        assert_eq!(lines.len(), 3);
+        let platforms: Vec<&str> = lines.iter().filter_map(|l| l.rsplit_once("platform:").map(|(_, p)| p)).collect();
+        assert_eq!(platforms, ["Linux,", "Mac OS X,", "Linux,"]);
+        let body = |l: &str| l.split_once(',').and_then(|(_, b)| b.rsplit_once("platform:").map(|(b, _)| b.to_string()));
+        assert!(lines.iter().all(|l| body(l) == body(lines[0])));
+        let b = body(lines[0]).unwrap();
+        // The wheel, the throttle and the brake full when pressed, the paddles, the PS button.
+        for part in
+            ["leftx:a0,", "righttrigger:a1~,", "lefttrigger:a2~,", "rightshoulder:b4,", "leftshoulder:b5,", "guide:b20,", "dpup:h0.1,"]
+        {
+            assert!(b.contains(part), "{part} in {b}");
+        }
+        // The shifter, the dial's turn and the horn are left out.
+        for left_out in [":b12,", ":b13,", ":b16,", ":b17,", ":b19,"] {
+            assert!(!b.contains(left_out), "{left_out} in {b}");
+        }
+    }
+
+    #[test]
     fn the_extreme_3d_is_mapped_alike_on_both_systems() {
         let lines: Vec<&str> = MAPPINGS.lines().filter(|l| EXTREME_3D.iter().any(|g| l.starts_with(g))).collect();
         assert_eq!(lines.len(), 2);
@@ -1080,10 +1104,13 @@ mod tests {
         assert!(lines.len() > 500);
         let guid = |l: &str| l.split(',').next().map(|g| g.len() == 32 || g == "xinput").unwrap_or(false);
         assert!(lines.iter().all(|l| guid(l)), "{:?}", lines.iter().find(|l| !guid(l)));
-        let linux: Vec<&str> = lines.iter().filter(|l| !l.ends_with("platform:Windows,") && !l.starts_with(G29)).copied().collect();
-        assert!(linux.iter().all(|l| l.ends_with("platform:Linux,")), "{linux:?}");
         let linux: Vec<&str> =
-            linux.into_iter().filter(|l| !EXTREME_3D.iter().any(|g| l.starts_with(g)) && !l.starts_with(G29_EVDEV)).collect();
+            lines.iter().filter(|l| !l.ends_with("platform:Windows,") && !l.starts_with(G29) && !l.starts_with(DFGT[0])).copied().collect();
+        assert!(linux.iter().all(|l| l.ends_with("platform:Linux,")), "{linux:?}");
+        let linux: Vec<&str> = linux
+            .into_iter()
+            .filter(|l| !EXTREME_3D.iter().any(|g| l.starts_with(g)) && !l.starts_with(G29_EVDEV) && !l.starts_with(DFGT[1]))
+            .collect();
         let ids: Vec<&str> = linux.iter().filter_map(|l| l.split(',').next()).collect();
         assert_eq!(ids, LINUX_LINES);
         // The Xbox layout hid-playstation's buttons and axes come in.
@@ -1116,5 +1143,26 @@ mod tests {
         assert!(mapping("030000008f0e00000300000000000000").is_some_and(|m| m.contains("righty:a5,")));
         // The 2563:0555 Twin USB Joystick as a Windows report saw it, its name's crc in the GUID.
         assert!(mapping("0300aa28632500005505000000000000").is_some_and(|m| m.contains("a:b2,b:b1,")));
+    }
+
+    /// Wheels read through the kernel's driver, as reports from Linux saw them: the name's CRC and
+    /// the firmware in the GUID, which the lines leave as zeros. One test, as above.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn wheels_through_the_kernel_get_their_lines() {
+        let mapping = |guid: &str| unsafe {
+            let io = SDL_IOFromConstMem(MAPPINGS.as_ptr().cast(), MAPPINGS.len());
+            SDL_AddGamepadMappingsFromIO(io, true);
+            let guid = std::ffi::CString::new(guid).unwrap();
+            let m = SDL_GetGamepadMappingForGUID(SDL_StringToGUID(guid.as_ptr()));
+            let s = (!m.is_null()).then(|| std::ffi::CStr::from_ptr(m).to_string_lossy().into_owned());
+            SDL_free(m.cast());
+            s
+        };
+        assert!(mapping("0300f04c6d0400004fc2000011010000").is_some_and(|m| m.contains("Logitech G29,") && m.contains("guide:b24,")));
+        assert!(
+            mapping("03009b966d0400009ac2000011010000")
+                .is_some_and(|m| m.contains("Logitech Driving Force GT,") && m.contains("righttrigger:a1~,"))
+        );
     }
 }

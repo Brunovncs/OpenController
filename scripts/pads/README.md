@@ -43,6 +43,7 @@ ones; nothing of the source picture is kept, only the shapes.
 | `psClassic` | "PlayStation Controller transparent.png" on Wikimedia Commons, CC BY-SA 3.0 (Sony publishes no straight front view) |
 | `logitechExtreme3d` | Logitech's top view of the Extreme 3D Pro on logitechg.com (`3dpro-gallery-3.png`), measured and drawn by hand from above (`derive_flightstick.py`); every flight stick without a drawing of its own gets it |
 | `logitechG29` | Logitech's front view of the G29 on logitechg.com (`g29-playstation-front-angle-gallery-8.png`), measured and drawn by hand (`derive_wheel.py`); every wheel without a drawing of its own gets it |
+| `logitechDrivingForceGt` | "LDFGT.JPG" on Wikimedia Commons, CC BY-SA 3.0, measured and drawn by hand and made symmetric (`derive_dfgt.py`) |
 | `ds4`, `dualsense`, `dualsenseEdge` triggers | The same traces, with `trigger_rise` and `trigger_scale` set so L2/R2 tuck behind L1/R1; `retrigger.py` rebuilds them from the bumpers in `pads.json` when the source is not at hand |
 | `ultimate2Back`, `ultimate2cBack`, `sn30proBack` (Pro 2 only) | The rear views in the same 8BitDo manuals |
 | `dualsenseEdgeBack` | The rear view in Sony's DualSense Edge manual (CFI-ZCP1), its left lever the right one mirrored |

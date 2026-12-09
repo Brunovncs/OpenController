@@ -908,3 +908,13 @@ xinput,XInput Controller,a:b0,b:b1,back:b6,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,
 # throttle, the brake and the clutch on X, Z, Rz and Y, so evdev counts them a0, a2, a3, a1, the
 # order SDL's driver copies. Version 0 so any firmware gets it.
 030000006d0400004fc2000000000000,Logitech G29,a:b0,b:b2,x:b1,y:b3,rightshoulder:b4,leftshoulder:b5,back:b8,start:b9,rightstick:b10,leftstick:b11,guide:b24,misc2:b6,misc3:b7,misc4:b19,misc5:b20,misc6:b23,dpup:h0.1,dpright:h0.2,dpdown:h0.4,dpleft:h0.8,leftx:a0,righttrigger:a2~,lefttrigger:a3~,platform:Linux,
+# Logitech Driving Force GT, a racing wheel SDL leaves without a mapping on purpose, laid out as the
+# G29 above. Its report has the hat, then 21 buttons in this order: cross, square, circle,
+# triangle, the right and left paddles, R2, L2, Select, Start, R3, L3, the shifter back and
+# forward, the dial's press, plus, the dial's two turns, minus, the horn and PS. Then the wheel and
+# the throttle and the brake, full when pressed, on X, Y and Z, so SDL's driver ('h') and the
+# kernel's (version 0, any firmware) count them alike. R2, L2, plus, minus and the dial's press
+# become extra buttons; the shifter, the dial's turn and the horn stay out.
+030000006d0400009ac2000000006800,Logitech Driving Force GT,a:b0,b:b2,x:b1,y:b3,rightshoulder:b4,leftshoulder:b5,back:b8,start:b9,rightstick:b10,leftstick:b11,guide:b20,misc2:b6,misc3:b7,misc4:b15,misc5:b18,misc6:b14,dpup:h0.1,dpright:h0.2,dpdown:h0.4,dpleft:h0.8,leftx:a0,righttrigger:a1~,lefttrigger:a2~,platform:Linux,
+030000006d0400009ac2000000006800,Logitech Driving Force GT,a:b0,b:b2,x:b1,y:b3,rightshoulder:b4,leftshoulder:b5,back:b8,start:b9,rightstick:b10,leftstick:b11,guide:b20,misc2:b6,misc3:b7,misc4:b15,misc5:b18,misc6:b14,dpup:h0.1,dpright:h0.2,dpdown:h0.4,dpleft:h0.8,leftx:a0,righttrigger:a1~,lefttrigger:a2~,platform:Mac OS X,
+030000006d0400009ac2000000000000,Logitech Driving Force GT,a:b0,b:b2,x:b1,y:b3,rightshoulder:b4,leftshoulder:b5,back:b8,start:b9,rightstick:b10,leftstick:b11,guide:b20,misc2:b6,misc3:b7,misc4:b15,misc5:b18,misc6:b14,dpup:h0.1,dpright:h0.2,dpdown:h0.4,dpleft:h0.8,leftx:a0,righttrigger:a1~,lefttrigger:a2~,platform:Linux,
