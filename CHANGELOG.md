@@ -6,6 +6,7 @@ plays with OpenController, and whether settings carry over.
 ## Unreleased
 
 - Reinstalling HidHide or BthPS3 now uninstalls it first and asks you to restart Windows before installing it again, as their maker advises. Installing over the old one before a restart could leave some devices unable to start.
+- A controller you only renamed, with nothing else changed, now keeps its name.
 
 Settings carry over.
 

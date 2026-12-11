@@ -304,15 +304,7 @@ impl Control {
             ToTray::RawInput(key) => return self.engine.send(Command::RawInput(key)),
             ToTray::SwapPlayers(a, b) => return self.engine.send(Command::SwapPlayers(a, b)),
             ToTray::Edit { store, edit } => {
-                let Some(profiles) = self.update(|s| {
-                    let p = s.controllers.entry(store.clone()).or_default();
-                    p.apply(edit);
-                    let out = p.clone();
-                    if out.is_default() {
-                        s.controllers.remove(&store);
-                    }
-                    out
-                }) else {
+                let Some(profiles) = self.update(|s| s.edit(&store, edit)) else {
                     return;
                 };
                 return self.engine.send(Command::SetProfiles(store, profiles));

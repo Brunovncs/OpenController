@@ -2,7 +2,7 @@
 
 use open_controller_core::i18n::{Lang, locale};
 use open_controller_core::ipc::Prefs;
-use open_controller_core::profile::{Profiles, readable_fields};
+use open_controller_core::profile::{Edit, Profiles, readable_fields};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -73,6 +73,18 @@ impl Settings {
 
     /// Written to a temporary file first and flushed to the disk before it replaces the old
     /// one, so neither a crash nor a power cut mid-write can lose the assignments.
+    /// Applies the window's `edit` to the controller kept under `store` and returns its profiles.
+    /// One left as a controller is before anything changes is not kept.
+    pub fn edit(&mut self, store: &str, edit: Edit) -> Profiles {
+        let p = self.controllers.entry(store.to_string()).or_default();
+        p.apply(edit);
+        let out = p.clone();
+        if out.is_default() {
+            self.controllers.remove(store);
+        }
+        out
+    }
+
     pub fn save(&self, dir: &Path) {
         let path = dir.join(FILE_NAME);
         if UNREAD.load(Ordering::Relaxed) {
@@ -290,6 +302,24 @@ mod tests {
         assert_eq!((p.list[1].brightness, p.list[1].programs.as_slice()), (100, ["game.exe".to_string()].as_slice()));
         assert_eq!(p.active().name, "Shooter", "the same profile stays in use");
         assert_eq!(p.output, open_controller_core::profile::Output::DualShock4);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_controller_only_renamed_keeps_its_name() {
+        let dir = std::env::temp_dir().join(format!("oc-settings-renamed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut s = Settings::default();
+        let p = s.edit("serial:a", Edit::Name(Some("Couch pad".into())));
+        assert_eq!(p.name.as_deref(), Some("Couch pad"));
+        s.save(&dir);
+        let back = Settings::load(&dir);
+        assert_eq!(back.controllers.get("serial:a").and_then(|p| p.name.as_deref()), Some("Couch pad"));
+        // Clearing the name leaves nothing to keep.
+        let mut s = back;
+        assert!(s.edit("serial:a", Edit::Name(None)).is_default());
+        assert!(!s.controllers.contains_key("serial:a"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

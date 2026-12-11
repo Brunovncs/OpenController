@@ -687,6 +687,7 @@ impl Profiles {
             && !self.mic_control
             && !self.xbox
             && self.model.is_none()
+            && self.name.is_none()
             && self.output == Output::Xbox360
             && self.extra.is_empty()
             && self.list.len() == 1
@@ -1096,6 +1097,7 @@ mod tests {
         let mut p = Profiles::new("Default".into());
         p.apply(Edit::Name(Some("  Bruno's pad  ".into())));
         assert_eq!(p.name.as_deref(), Some("Bruno's pad"));
+        assert!(!p.is_default(), "a name alone is worth keeping");
         p.apply(Edit::Name(Some("x".repeat(100))));
         assert_eq!(p.name.as_ref().map(|n| n.chars().count()), Some(MAX_NAME));
         p.apply(Edit::Name(Some("   ".into())));
