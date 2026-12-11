@@ -10,6 +10,7 @@ plays with OpenController, and whether settings carry over.
 - Controllers in XInput mode can now be renamed on their page. Only the name is kept: games still read them as they are. Two of the same model share the name, since XInput tells them apart by nothing else.
 - A controller in XInput mode now says so on its tile and its page, with what another mode would give, how to switch on models the app knows, and a link to help.
 - Each controller's tile now shows player numbers 1 to 4: click one to swap players with the controller that has it, as dragging does. On controllers Windows numbers itself, the number only shows.
+- A controller connecting no longer nudges the sticks for a moment in games with little or no deadzone.
 
 Settings carry over.
 

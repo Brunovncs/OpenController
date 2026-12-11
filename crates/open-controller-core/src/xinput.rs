@@ -19,10 +19,11 @@ fn sticks(slot: u8) -> Option<[i16; 4]> {
 }
 
 /// A report no person produces, different for every bus serial: four exact stick positions,
-/// all well inside the deadzone every game applies, so nothing moves while it is shown.
+/// under 2 % of the stick's travel: far inside any game's usual deadzone, and at most a nudge in one
+/// set to none. XInput hands the values on exactly, so small ones are found as well.
 pub fn marker(serial: u32) -> XusbReport {
-    let a = 1000 + (serial % 64) as i16 * 61;
-    let b = 1500 + (serial % 64) as i16 * 47;
+    let a = 200 + (serial % 64) as i16 * 5;
+    let b = 300 + (serial % 64) as i16 * 3;
     XusbReport { thumb_lx: a, thumb_ly: -b, thumb_rx: -a, thumb_ry: b, ..XusbReport::default() }
 }
 
@@ -52,9 +53,11 @@ mod tests {
 
     #[test]
     fn markers_are_distinct_and_inside_the_deadzone() {
-        let all: Vec<XusbReport> = (1..=16).map(marker).collect();
+        let all: Vec<XusbReport> = (0..64).map(marker).collect();
         for (i, m) in all.iter().enumerate() {
             assert!([m.thumb_lx, m.thumb_ly, m.thumb_rx, m.thumb_ry].iter().all(|v| v.abs() < DEADZONE && *v != 0));
+            // Under 2 % of full travel on each axis.
+            assert!([m.thumb_lx, m.thumb_ly, m.thumb_rx, m.thumb_ry].iter().all(|v| v.unsigned_abs() < 655), "{m:?}");
             assert_eq!((m.buttons, m.left_trigger, m.right_trigger), (0, 0, 0));
             assert!(all[i + 1..].iter().all(|o| o != m));
             assert!(at_rest(m));
