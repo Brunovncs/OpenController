@@ -8,6 +8,7 @@ use crate::widgets::{Kind, body, button, card, group, icon, labelled, title};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px};
 pub use open_controller_core::drivers::{Component, InstallError as Error, Outcome};
 use open_controller_core::i18n::{Text, fill};
+use open_controller_core::ipc::{Pref, Reinstalls, ToTray};
 use open_controller_core::platform::VirtualDriver;
 use open_controller_core::{Driver, Snapshot};
 use open_controller_core::{devnode, drivers};
@@ -64,7 +65,41 @@ fn state(c: Component, snap: &Snapshot, installed: Option<&String>) -> (bool, Op
     }
 }
 
+/// When filter `c` was uninstalled for a reinstall that is still to finish.
+fn pending(c: Component, r: &Reinstalls) -> Option<u64> {
+    match c {
+        Component::HidHide => r.hidhide,
+        Component::BthPs3 => r.bthps3,
+        _ => None,
+    }
+}
+
+/// `r` with `c`'s pending reinstall set to `at`.
+fn with_pending(c: Component, mut r: Reinstalls, at: Option<u64>) -> Reinstalls {
+    match c {
+        Component::HidHide => r.hidhide = at,
+        Component::BthPs3 => r.bthps3 = at,
+        _ => {}
+    }
+    r
+}
+
 impl MainView {
+    /// After a setup ends: a filter uninstalled for a reinstall is remembered in the settings
+    /// until it is installed again, which the card allows only after Windows has restarted.
+    pub fn settled(&mut self, c: Component, result: &Result<Outcome, Error>, cx: &mut Context<Self>) {
+        let at = match result {
+            Ok(Outcome::Removed) => Some(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())),
+            Ok(Outcome::Installed | Outcome::RestartNeeded) => None,
+            _ => return,
+        };
+        let now = self.model.read(cx).prefs.reinstalls;
+        let next = with_pending(c, now, at);
+        if next != now {
+            self.send(ToTray::SetPref(Pref::Reinstalls(next)), cx);
+        }
+    }
+
     /// For the home screen: a DualShock 3 by cable that nothing reads yet, with DsHidMini's
     /// install right there.
     pub fn ds3_banner(&self, cx: &mut Context<Self>) -> Option<(String, Option<AnyElement>)> {
@@ -92,6 +127,12 @@ impl MainView {
         let text = model.text();
         let pkg = drivers::package(c);
         let (works, version) = state(c, &model.snapshot, self.installed.get(&c).and_then(|v| v.as_ref()));
+        let progress = self.installs.get(&c).cloned().filter(|_| !unavailable(c));
+        // A filter uninstalled for a reinstall is still loaded until Windows restarts: until then
+        // nothing installs over it, even though Programs and Features no longer lists it.
+        let pending = pending(c, &model.prefs.reinstalls);
+        let waiting = matches!(progress, Some(Install::Done(Outcome::Removed))) || pending.is_some_and(|at| !drivers::restarted_since(at));
+        let to_finish = !waiting && pending.is_some() && version.is_none();
         let outdated = version.as_deref().is_some_and(|v| drivers::outdated(c, v));
         let status = match (&version, works) {
             (Some(v), _) if !v.is_empty() => fill(text.installed_version, v),
@@ -99,7 +140,6 @@ impl MainView {
             _ if unavailable(c) => text.hidhide_no_arm64.to_string(),
             _ => text.not_installed.to_string(),
         };
-        let progress = self.installs.get(&c).cloned().filter(|_| !unavailable(c));
         let note = match &progress {
             Some(Install::Done(Outcome::RestartNeeded)) => Some((text.restart_needed.to_string(), t.caution)),
             // HidHide's driver starts only after a restart, whatever its installer says.
@@ -108,6 +148,8 @@ impl MainView {
             }
             Some(Install::Done(Outcome::Cancelled)) => Some((text.install_cancelled.to_string(), t.text2)),
             Some(Install::Failed(e)) => Some((fill(text.install_failed, e.message(text)), t.critical)),
+            _ if waiting => Some((text.drivers.reinstall_restart.to_string(), t.caution)),
+            _ if to_finish => Some((text.drivers.reinstall_finish.to_string(), t.caution)),
             _ if outdated => {
                 let available = if c == Component::HidHide { text.hidhide_update_available } else { text.update_available };
                 Some((fill(available, pkg.version), t.text2))
@@ -124,7 +166,7 @@ impl MainView {
                     .child(body(text.installing, t.text2))
                     .into_any_element(),
             ),
-            _ if unavailable(c) => None,
+            _ if unavailable(c) || waiting => None,
             _ if !works || version.is_none() => Some(
                 button(("install", c as usize), text.install, Kind::Primary, &t)
                     .on_click(cx.listener(move |this, _, _, cx| this.install(c, true, cx)))

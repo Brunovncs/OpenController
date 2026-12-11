@@ -160,6 +160,29 @@ pub struct Prefs {
     /// Each Joy-Con a controller of its own, held sideways, rather than a left and a right one
     /// joined into one.
     pub split_joycons: bool,
+    /// Filter drivers uninstalled for a reinstall that waits for Windows to restart. Left out of
+    /// the file while there is none, so a version without the field writes the same file.
+    #[serde(skip_serializing_if = "Reinstalls::is_empty")]
+    pub reinstalls: Reinstalls,
+}
+
+/// When each filter driver was uninstalled for a reinstall (seconds since 1970), until it is
+/// installed again. A filter stays loaded in other devices' stacks until Windows restarts, and
+/// installing over it before then is what HidHide's own notes warn against, so the window keeps
+/// the second half until the next boot. Windows only.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Reinstalls {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hidhide: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bthps3: Option<u64>,
+}
+
+impl Reinstalls {
+    pub fn is_empty(&self) -> bool {
+        *self == Reinstalls::default()
+    }
 }
 
 impl Default for Prefs {
@@ -170,6 +193,7 @@ impl Default for Prefs {
             language: Lang::En,
             virtual_driver: VirtualDriver::ViGEmBus,
             split_joycons: false,
+            reinstalls: Reinstalls::default(),
         }
     }
 }
@@ -182,6 +206,8 @@ pub enum Pref {
     Language(Lang),
     VirtualDriver(VirtualDriver),
     SplitJoyCons(bool),
+    /// The reinstalls waiting for a restart, as they now stand.
+    Reinstalls(Reinstalls),
 }
 
 impl Pref {
@@ -192,6 +218,7 @@ impl Pref {
             Pref::Language(lang) => prefs.language = lang,
             Pref::VirtualDriver(driver) => prefs.virtual_driver = driver,
             Pref::SplitJoyCons(on) => prefs.split_joycons = on,
+            Pref::Reinstalls(r) => prefs.reinstalls = r,
         }
     }
 
@@ -201,7 +228,7 @@ impl Pref {
             Pref::HideOriginals(on) => Some(Command::SetHiding(on)),
             Pref::VirtualDriver(driver) => Some(Command::SetVirtualDriver(driver)),
             Pref::SplitJoyCons(on) => Some(Command::SplitJoyCons(on)),
-            Pref::CheckUpdates(_) | Pref::Language(_) => None,
+            Pref::CheckUpdates(_) | Pref::Language(_) | Pref::Reinstalls(_) => None,
         }
     }
 }
@@ -218,6 +245,7 @@ mod tests {
             language: Lang::Pt,
             virtual_driver: VirtualDriver::Viiper,
             split_joycons: true,
+            reinstalls: Reinstalls::default(),
         };
         ToWindow::Prefs { prefs, autostart: true }
     }

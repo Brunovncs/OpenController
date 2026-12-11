@@ -228,6 +228,7 @@ fn samples() -> Vec<String> {
         language: Lang::Pt,
         virtual_driver: VirtualDriver::Viiper,
         split_joycons: true,
+        reinstalls: Default::default(),
     };
     let diagnosis = Diagnosis {
         facts: Facts { vendor: 0x054c, product: 0x0ce6, ..Facts::default() },

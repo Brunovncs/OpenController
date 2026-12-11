@@ -47,6 +47,9 @@ pub fn ds3_unread(_: bool) -> bool {
 }
 
 impl MainView {
+    /// Nothing to remember after a setup here: only Windows' filter drivers wait for a restart.
+    pub fn settled(&mut self, _: Component, _: &Result<Outcome, Error>, _: &mut Context<Self>) {}
+
     /// A DualShock 3 needs a driver only on Windows.
     pub fn ds3_banner(&self, _: &mut Context<Self>) -> Option<(String, Option<AnyElement>)> {
         None

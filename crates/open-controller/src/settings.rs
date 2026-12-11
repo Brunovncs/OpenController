@@ -217,6 +217,7 @@ mod tests {
             language: Lang::ZhCn,
             virtual_driver: VirtualDriver::Viiper,
             split_joycons: true,
+            reinstalls: Default::default(),
         };
         assert_eq!(s.prefs, prefs);
         assert!(s.extra.is_empty(), "{:?}", s.extra);

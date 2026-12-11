@@ -5,6 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 pub mod a11y;
+pub mod drivers;
 pub mod errors;
 pub mod lab;
 pub mod locale;
@@ -41,6 +42,7 @@ impl Lang {
 pub struct Text {
     pub lab: &'static lab::Text,
     pub errors: &'static errors::Text,
+    pub drivers: &'static drivers::Text,
     pub profiles: &'static profiles::Text,
     pub tuning: &'static tuning::Text,
     pub wheel: &'static wheel::Text,
@@ -507,6 +509,7 @@ pub struct Text {
 pub const EN: Text = Text {
     lab: &lab::EN,
     errors: &errors::EN,
+    drivers: &drivers::EN,
     profiles: &profiles::EN,
     tuning: &tuning::EN,
     wheel: &wheel::EN,
@@ -994,6 +997,7 @@ pub const EN: Text = Text {
 pub const PT: Text = Text {
     lab: &lab::PT,
     errors: &errors::PT,
+    drivers: &drivers::PT,
     profiles: &profiles::PT,
     tuning: &tuning::PT,
     wheel: &wheel::PT,

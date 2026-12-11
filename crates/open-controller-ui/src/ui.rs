@@ -613,6 +613,7 @@ impl MainView {
                 if result.is_ok() && driver == VirtualDriver::Viiper && !working {
                     this.send(ToTray::SetPref(open_controller_core::ipc::Pref::VirtualDriver(driver)), cx);
                 }
+                this.settled(c, &result, cx);
                 this.installs.insert(
                     c,
                     match result {

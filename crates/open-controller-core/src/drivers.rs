@@ -15,7 +15,7 @@ use windows_sys::Win32::System::Registry::{
     HKEY, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW, RegGetValueW,
     RegOpenKeyExW,
 };
-use windows_sys::Win32::System::SystemInformation::IMAGE_FILE_MACHINE_ARM64;
+use windows_sys::Win32::System::SystemInformation::{GetTickCount64, IMAGE_FILE_MACHINE_ARM64};
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetExitCodeProcess, INFINITE, IsWow64Process2, WaitForSingleObject};
 use windows_sys::Win32::UI::Shell::{SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
 
@@ -265,6 +265,8 @@ pub enum Outcome {
     RestartNeeded,
     /// The user turned down the administrator prompt or cancelled the installer.
     Cancelled,
+    /// Uninstalled for a reinstall, which finishes once Windows has restarted: see [`reinstall`].
+    Removed,
 }
 
 /// Why a driver did not install.
@@ -330,17 +332,72 @@ fn logged(c: Component, r: Result<Outcome, InstallError>) -> Result<Outcome, Ins
     r
 }
 
-/// Uninstalls `c` and installs it again, for a driver that is installed but does not work. Both
-/// run under one administrator prompt. A package Windows Installer does not know is installed
-/// over, which its own setup takes as a repair.
+/// Whether `c` is a filter: loaded into other devices' stacks, so it cannot be stopped, and an
+/// uninstalled one stays in memory until Windows restarts.
+pub fn is_filter(c: Component) -> bool {
+    matches!(c, Component::HidHide | Component::BthPs3)
+}
+
+/// Uninstalls `c` and installs it again, for a driver that is installed but does not work.
+///
+/// ViGEmBus and DsHidMini are uninstalled and installed under one administrator prompt: the bus
+/// is made again at once, and DsHidMini's controllers start again on the new driver. A filter
+/// ([`is_filter`]) only goes halfway, to [`Outcome::Removed`]: its uninstall marks the service for
+/// deletion and schedules its files' removal for the next boot, while the old driver stays loaded.
+/// Installing over that, as this did up to 1.0.1, is what HidHide's release notes say not to do
+/// ("uninstall the existing version, reboot, then install"): the restart can take away the files
+/// or the service the new install just wrote, and HidHide's class filter then names a driver that
+/// is not there, which stops every HID device from starting. The window keeps the pending half in
+/// the settings and offers the install after Windows has restarted ([`restarted_since`]).
+///
+/// A package Windows Installer does not know is installed over, which its own setup takes as a
+/// repair, restarting when it needs to.
 pub fn reinstall(c: Component, dir: &Path) -> Result<Outcome, InstallError> {
-    // HidHide and BthPS3 are filters that cannot be stopped: the driver running stays until
-    // Windows restarts, and replacing it is what a reinstall is for. ViGEmBus makes its bus again
-    // at once, and DsHidMini's controllers start again on the new one.
-    Ok(match logged(c, run_setup(c, dir, true, product_code(c).as_deref()))? {
-        Outcome::Installed if matches!(c, Component::HidHide | Component::BthPs3) => Outcome::RestartNeeded,
+    let code = product_code(c);
+    if is_filter(c)
+        && let Some(code) = &code
+    {
+        return logged(c, uninstall(code));
+    }
+    Ok(match logged(c, run_setup(c, dir, true, code.as_deref()))? {
+        Outcome::Installed if is_filter(c) => Outcome::RestartNeeded,
         o => o,
     })
+}
+
+/// Uninstalls product `code` as administrator, without restarting.
+fn uninstall(code: &str) -> Result<Outcome, InstallError> {
+    let args = uninstall_args(code).map_err(InstallError::NotStarted)?;
+    match run_elevated(&system32("msiexec.exe").display().to_string(), &args)? {
+        0 | RESTART_NEEDED => Ok(Outcome::Removed),
+        USER_EXIT => Ok(Outcome::Cancelled),
+        n => Err(InstallError::InstallerExit(n)),
+    }
+}
+
+/// msiexec's arguments for uninstalling product `code` quietly, leaving the restart to the user.
+fn uninstall_args(code: &str) -> Result<String, String> {
+    if !is_guid(code) {
+        return Err(format!("{code} is not a product code"));
+    }
+    Ok(format!("/x {code} /qn /norestart"))
+}
+
+/// When Windows last started, in seconds since 1970.
+pub fn boot_time() -> u64 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    now.saturating_sub(unsafe { GetTickCount64() } / 1000)
+}
+
+/// Whether Windows has restarted since `at`, when a filter was uninstalled (seconds since 1970).
+pub fn restarted_since(at: u64) -> bool {
+    restarted(at, boot_time())
+}
+
+/// The boot after an uninstall started after it; the boot it happened in started before it, by
+/// however long Windows had been running, which outweighs the second the two clocks round to.
+fn restarted(at: u64, boot: u64) -> bool {
+    boot > at
 }
 
 /// [`install`], after uninstalling the product `remove` when given.
@@ -380,14 +437,13 @@ fn run_setup(c: Component, dir: &Path, silent: bool, remove: Option<&str>) -> Re
     }
 }
 
-/// cmd.exe's arguments for uninstalling product `code` and then running `exe` with `args`. The
-/// exit code is the setup's: an uninstall that finds nothing to remove still lets it run.
+/// cmd.exe's arguments for uninstalling product `code` and then running `exe` with `args`, for a
+/// driver that is not a filter. The exit code is the setup's: an uninstall that finds nothing to
+/// remove still lets it run.
 fn uninstall_first(code: &str, exe: &str, args: &str) -> Result<String, String> {
-    if !is_guid(code) {
-        return Err(format!("{code} is not a product code"));
-    }
+    let uninstall = uninstall_args(code)?;
     let msiexec = system32("msiexec.exe");
-    Ok(format!("/d /s /c \"\"{}\" /x {code} /qn /norestart & \"{exe}\" {args}\"", msiexec.display()))
+    Ok(format!("/d /s /c \"\"{}\" {uninstall} & \"{exe}\" {args}\"", msiexec.display()))
 }
 
 /// Unpacks VIIPER's zip (the server and its licenses) into `dir` with the `tar` that comes with
@@ -631,6 +687,33 @@ mod tests {
             args.ends_with(r#"" /x {966606F3-2745-49E9-BF15-5C3EAA4E9077} /qn /norestart & "C:\Temp\setup.exe" /exenoui /qn /norestart""#),
             "{args}"
         );
+        // A filter's first half runs msiexec alone, with nothing after it.
+        assert_eq!(
+            uninstall_args("{966606F3-2745-49E9-BF15-5C3EAA4E9077}").unwrap(),
+            "/x {966606F3-2745-49E9-BF15-5C3EAA4E9077} /qn /norestart"
+        );
+        assert!(uninstall_args("{966606F3-2745-49E9-BF15-5C3EAA4E9077} & calc").is_err());
+    }
+
+    #[test]
+    fn only_the_filters_wait_for_a_restart() {
+        assert!(is_filter(Component::HidHide) && is_filter(Component::BthPs3));
+        for c in [Component::ViGEmBus, Component::DsHidMini, Component::UsbipWin2, Component::Viiper] {
+            assert!(!is_filter(c), "{c:?}");
+        }
+    }
+
+    #[test]
+    fn a_restart_is_a_boot_after_the_uninstall() {
+        let at = 1_765_400_000;
+        // Uninstalled an hour after Windows started: not yet.
+        assert!(!restarted(at, at - 3600));
+        assert!(!restarted(at, at));
+        assert!(restarted(at, at + 40));
+        // This machine started before now, so nothing uninstalled from now on counts as done.
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        assert!(boot_time() <= now && !restarted_since(now));
+        assert!(restarted_since(boot_time().saturating_sub(60)));
     }
 
     #[test]
