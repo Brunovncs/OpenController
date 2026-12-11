@@ -573,6 +573,9 @@ mod tests {
         let mut ds = pad(PadKey::Slot(4), "DualSense", Brand::PlayStation, Family::DualSense, (0x054C, 0x0CE6));
         ds.role = Role::Virtual { player: Some(2) };
         ds.profiles.output = Output::DualShock4;
-        assert!(seat(&ds).is_none(), "games see a DualShock 4, which XInput does not number");
+        // macOS makes no virtual controllers, so there is no DualShock 4 to pick.
+        if open_controller_core::platform::DS4_OUTPUT {
+            assert!(seat(&ds).is_none(), "games see a DualShock 4, which XInput does not number");
+        }
     }
 }
