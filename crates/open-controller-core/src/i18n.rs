@@ -9,6 +9,7 @@ pub mod drivers;
 pub mod errors;
 pub mod lab;
 pub mod locale;
+pub mod players;
 pub mod profiles;
 pub mod tuning;
 pub mod wheel;
@@ -45,6 +46,7 @@ pub struct Text {
     pub errors: &'static errors::Text,
     pub drivers: &'static drivers::Text,
     pub xinput: &'static xinput::Text,
+    pub players: &'static players::Text,
     pub profiles: &'static profiles::Text,
     pub tuning: &'static tuning::Text,
     pub wheel: &'static wheel::Text,
@@ -513,6 +515,7 @@ pub const EN: Text = Text {
     errors: &errors::EN,
     drivers: &drivers::EN,
     xinput: &xinput::EN,
+    players: &players::EN,
     profiles: &profiles::EN,
     tuning: &tuning::EN,
     wheel: &wheel::EN,
@@ -890,7 +893,7 @@ pub const EN: Text = Text {
     add_program: "Add an open program",
     no_open_programs: "No other program has a window open.",
     in_use_auto: "In use now: {}, because of the program in front",
-    swap_hint: "Drag a controller onto another to swap players.",
+    swap_hint: "Click a player number on a controller, or drag it onto another, to swap players.",
     touch_left: "Touchpad, left half click",
     touch_right: "Touchpad, right half click",
     touch_two: "Touchpad, two fingers",
@@ -1002,6 +1005,7 @@ pub const PT: Text = Text {
     errors: &errors::PT,
     drivers: &drivers::PT,
     xinput: &xinput::PT,
+    players: &players::PT,
     profiles: &profiles::PT,
     tuning: &tuning::PT,
     wheel: &wheel::PT,
@@ -1379,7 +1383,7 @@ pub const PT: Text = Text {
     add_program: "Adicionar programa aberto",
     no_open_programs: "Nenhum outro programa tem janela aberta.",
     in_use_auto: "Em uso agora: {}, por causa do programa em primeiro plano",
-    swap_hint: "Arraste um controle sobre outro para trocar os jogadores.",
+    swap_hint: "Clique num número de jogador do controle, ou arraste um controle sobre outro, para trocar os jogadores.",
     touch_left: "Touchpad, clique na metade esquerda",
     touch_right: "Touchpad, clique na metade direita",
     touch_two: "Touchpad, dois dedos",
