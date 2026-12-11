@@ -4,10 +4,11 @@ name: Release
 # installers, the Linux tarballs, .deb and .rpm packages (x64 and ARM64 each) and the macOS app
 # (universal), and publish them as a release whose notes are that version's section of
 # CHANGELOG.md. The release also carries the website's data, models.json (the models_json
-# example's output) and pads.json, and the AUR's PKGBUILD for open-controller-bin. Nothing is
-# signed by a vendor: SmartScreen warns on first launch, and macOS blocks the first start until
-# the user allows it in System Settings, Privacy & Security. Run by hand, it is a rehearsal: every
-# package is built and kept with the run, and nothing is published.
+# example's output) and pads.json, and the AUR's PKGBUILD for open-controller-bin. The Windows
+# programs and installers are signed through SignPath once its secrets are set (docs/signing.md);
+# without them they ship unsigned and SmartScreen warns on first launch. macOS blocks the first
+# start until the user allows it in System Settings, Privacy & Security. Run by hand, it is a
+# rehearsal: every package is built and kept with the run, and nothing is published.
 on:
   push:
     tags: ["v*"]
@@ -46,7 +47,19 @@ jobs:
           - runner: windows-11-arm
             arch: arm64
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
+    # Longer than the other builds: each SignPath request waits for someone to approve it.
+    timeout-minutes: 150
+    # SignPath downloads the unsigned files from the run's artifacts.
+    permissions:
+      actions: read
+      contents: read
+    # Secrets cannot be read in a step's condition, so whether to sign is worked out here. Without
+    # both SignPath secrets nothing is signed and the release goes out as before. A tag uses the
+    # release policy; a rehearsal the test one, whose certificate Windows does not trust.
+    env:
+      SIGN: ${{ secrets.SIGNPATH_API_TOKEN != '' && secrets.SIGNPATH_ORGANIZATION_ID != '' }}
+      SIGNPATH_PROJECT: ${{ vars.SIGNPATH_PROJECT_SLUG || 'OpenController' }}
+      SIGNPATH_POLICY: ${{ github.ref_type == 'tag' && (vars.SIGNPATH_POLICY_SLUG || 'release-signing') || 'test-signing' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -71,6 +84,41 @@ jobs:
           if ($p.ExitCode -ne 0) { exit $p.ExitCode }
           $p = Start-Process target\release\open-controller-ui.exe -ArgumentList '--smoke' -PassThru -Wait -NoNewWindow
           exit $p.ExitCode
+      # The two programs are signed before they go into the zip and the installer, so both carry
+      # the signed copies. SignPath's "programs" artifact configuration names them.
+      - name: Upload the programs for signing
+        id: unsigned-programs
+        if: env.SIGN == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-programs-${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 1
+          path: |
+            target/release/open-controller.exe
+            target/release/open-controller-ui.exe
+      - name: Sign the programs
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ env.SIGNPATH_PROJECT }}
+          signing-policy-slug: ${{ env.SIGNPATH_POLICY }}
+          artifact-configuration-slug: programs
+          github-artifact-id: ${{ steps.unsigned-programs.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 1800
+          output-artifact-directory: signed/programs
+      - name: Use the signed programs
+        if: env.SIGN == 'true'
+        shell: pwsh
+        run: |
+          foreach ($exe in 'open-controller.exe', 'open-controller-ui.exe') {
+            $s = Get-AuthenticodeSignature "signed\programs\$exe"
+            if (-not $s.SignerCertificate) { throw "$exe came back unsigned" }
+            Copy-Item "signed\programs\$exe" target\release\$exe -Force
+          }
       - name: Package
         shell: pwsh
         run: |
@@ -86,6 +134,42 @@ jobs:
           if (-not (Test-Path $iscc)) { choco install innosetup --no-progress -y | Out-Null }
           & $iscc /Qp /DVersion=${{ needs.version.outputs.version }} /DBuild=target\release /DArch=${{ matrix.arch }} packaging\windows\open-controller.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # The installer is signed as a whole, after it is built; the uninstaller Inno Setup writes
+      # inside it stays unsigned (docs/signing.md).
+      - name: Upload the installer for signing
+        id: unsigned-installer
+        if: env.SIGN == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-installer-${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 1
+          path: dist/*-setup.exe
+      - name: Sign the installer
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ env.SIGNPATH_PROJECT }}
+          signing-policy-slug: ${{ env.SIGNPATH_POLICY }}
+          artifact-configuration-slug: installer
+          github-artifact-id: ${{ steps.unsigned-installer.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 1800
+          output-artifact-directory: signed/installer
+      - name: Use the signed installer
+        if: env.SIGN == 'true'
+        shell: pwsh
+        run: |
+          $setup = "open-controller-${{ needs.version.outputs.version }}-windows-${{ matrix.arch }}-setup.exe"
+          $s = Get-AuthenticodeSignature "signed\installer\$setup"
+          if (-not $s.SignerCertificate) { throw "$setup came back unsigned" }
+          Copy-Item "signed\installer\$setup" "dist\$setup" -Force
+      # After signing: the checksum is of the file people download, and the app's updater checks it.
+      - name: Installer checksum
+        shell: pwsh
+        run: |
           $setup = "open-controller-${{ needs.version.outputs.version }}-windows-${{ matrix.arch }}-setup.exe"
           (Get-FileHash "dist\$setup" -Algorithm SHA256).Hash.ToLower() + "  $setup" | Out-File -Encoding ascii "dist\$setup.sha256"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
