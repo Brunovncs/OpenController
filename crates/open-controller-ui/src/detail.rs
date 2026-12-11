@@ -463,6 +463,8 @@ impl MainView {
         let key = pad.key;
         let kept = kept_native(pad);
         let assignable = pad.store.is_some() && !kept;
+        // Any controller with a place for its name, an XInput one too (`name_store`).
+        let renamable = pad.store.is_some() || pad.name_store.is_some();
 
         // The name, with a pencil to give it another while it has a place to keep it.
         let title_row: AnyElement = match &self.page.naming {
@@ -475,7 +477,7 @@ impl MainView {
                     .gap(px(6.))
                     .min_w(px(0.))
                     .child(display(pad.name.clone(), t.text).truncate())
-                    .when(assignable, |d| {
+                    .when(renamable, |d| {
                         d.child(with_tip(
                             icon_button("name-pad", glyph::EDIT, text.rename_controller, &t)
                                 .on_click(cx.listener(move |this, _, window, cx| this.start_naming(&shown, window, cx))),

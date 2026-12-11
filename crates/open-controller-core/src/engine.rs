@@ -3139,10 +3139,12 @@ impl Core {
     /// A view of a controller with what its model says filled in; the caller sets the rest.
     fn view(&self, key: PadKey, model: Option<&Model>, assignable: bool) -> PadView {
         let store = model.filter(|_| assignable).map(|m| m.store.clone());
+        // One games read directly keeps only a name, under the key its profiles would have.
+        let name_store = model.filter(|_| !assignable).map(|m| m.store.clone());
         let chosen = store.as_ref().and_then(|p| self.profiles.get(p)).and_then(|p| p.model.as_deref());
         // A controller that copies another's ids goes by the name of the model its owner chose.
         let alias = model.and_then(|m| models::alias(m.vendor, m.product, chosen));
-        let named = store.as_ref().and_then(|p| self.profiles.get(p)).and_then(|p| p.name.clone());
+        let named = store.as_ref().or(name_store.as_ref()).and_then(|p| self.profiles.get(p)).and_then(|p| p.name.clone());
         PadView {
             lab_status: Default::default(),
             microphone_muted: model.filter(|m| m.family.is_dualsense()).and(self.microphone_seen),
@@ -3172,6 +3174,7 @@ impl Core {
             profiles: store.as_ref().and_then(|p| self.profiles.get(p)).cloned().unwrap_or_default(),
             in_use: store.as_ref().and_then(|p| self.profiles.get(p)).map_or(0, |p| p.in_use(&self.foreground)),
             store,
+            name_store,
             guid: model.map(|m| m.guid.clone()).unwrap_or_default(),
             own_mapping: model.is_some_and(|m| self.mappings.contains_key(&m.guid)),
             listed_mapping: model.is_some_and(|m| !self.mappings.contains_key(&m.guid) && listed_layout(&m.guid)),

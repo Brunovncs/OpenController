@@ -631,7 +631,9 @@ impl MainView {
     /// Changes the open controller's profiles, kept as they were for Undo. Whether it is a step
     /// of its own, which Undo takes back.
     pub fn edit_profiles(&mut self, pad: &PadView, edit: Edit, cx: &mut Context<Self>) -> bool {
-        let Some(store) = pad.store.clone() else { return false };
+        // A controller games read directly keeps a name and nothing else.
+        let name_only = matches!(edit, Edit::Name(_)).then(|| pad.name_store.clone()).flatten();
+        let Some(store) = pad.store.clone().or(name_only) else { return false };
         if self.page.history.as_ref().is_none_or(|(s, _)| *s != store) {
             self.page.history = Some((store.clone(), History::default()));
         }

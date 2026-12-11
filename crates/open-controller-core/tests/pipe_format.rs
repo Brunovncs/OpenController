@@ -183,6 +183,7 @@ fn samples() -> Vec<String> {
         features: Features { touchpad: true, motion: true, rumble: true, light_bar: true, ..Features::default() },
         hint: Some(Hint::EightBitDoDInput),
         store: Some("serial:aa:bb:cc".into()),
+        name_store: None,
         guid: "050000004c050000e60c000000810000".into(),
         listed_mapping: false,
         own_mapping: true,

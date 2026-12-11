@@ -515,3 +515,29 @@ fn an_empty_adapter_port_does_not_take_player_one() {
     r.play(r#"[{"Hold": {"id": 2, "buttons": 0}}, {"Hold": {"id": 2, "buttons": 1}}]"#);
     assert_eq!(r.shows(serial), Some(holding(A)));
 }
+
+#[cfg(windows)]
+#[test]
+fn an_xinput_controller_keeps_a_name_and_nothing_else() {
+    // Issue 23: an 8BitDo on its receiver in XInput mode, which games read directly.
+    let mut r = Replay::new();
+    r.play(
+        r#"[
+            {"Connect": {"id": 1, "pad": {"name": "Controller", "vendor": 11720, "product": 12555, "path": "XInput#0", "xbox": true}}},
+            {"Wait": 50}
+        ]"#,
+    );
+    let pad = r.snapshot().pads.into_iter().next().expect("listed");
+    assert!(matches!(pad.role, Role::Native { .. }), "{:?}", pad.role);
+    assert_eq!(pad.store, None, "nothing to assign");
+    let store = pad.name_store.expect("a place for its name");
+    assert_eq!(store, "model:2dc8:310b");
+    let mut named = Profiles::default();
+    named.apply(crate::profile::Edit::Name(Some("Couch pad".into())));
+    r.core.command(Command::SetProfiles(store, named), r.now);
+    r.play(r#"[{"Wait": 50}, {"Hold": {"id": 1, "buttons": 1}}, {"Wait": 50}]"#);
+    let pad = r.snapshot().pads.into_iter().next().expect("listed");
+    assert_eq!(pad.name, "Couch pad");
+    assert!(matches!(pad.role, Role::Native { .. }), "still left to games as it is: {:?}", pad.role);
+    assert!(r.plugged().is_empty(), "no virtual controller for it");
+}

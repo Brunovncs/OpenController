@@ -86,6 +86,11 @@ pub struct PadView {
     /// Where its settings are kept; `None` for a controller whose buttons cannot be assigned
     /// (an XInput controller, which games read directly).
     pub store: Option<String>,
+    /// Where only its name is kept, for a controller without `store` that games read directly:
+    /// it can be renamed and nothing else, and naming it neither makes a virtual controller for
+    /// it nor hides it. Left out of the pipe when `None`, which older windows read the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_store: Option<String>,
     /// The GUID SDL keys its mappings by; empty when unknown.
     #[serde(default)]
     pub guid: String,

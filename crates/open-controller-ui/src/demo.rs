@@ -42,6 +42,7 @@ pub(crate) fn pad(key: PadKey, name: &str, brand: Brand, family: Family, (vendor
         features: Features::default(),
         hint: None,
         store: Some(format!("demo:{vendor:04x}:{product:04x}")),
+        name_store: None,
         profiles: Profiles::default(),
         in_use: 0,
         guid: format!("03000000{:02x}{:02x}0000{:02x}{:02x}000000000000", vendor & 0xff, vendor >> 8, product & 0xff, product >> 8),
@@ -133,6 +134,7 @@ pub fn snapshot(real: &Snapshot, edits: &HashMap<String, Profiles>, swaps: &[(Pa
     xbox.power = Power::Battery(Some(12));
     xbox.role = Role::Native { player: Some(3) };
     xbox.store = None;
+    xbox.name_store = Some("model:045e:0b13".into());
     xbox.hidden = false;
     xbox.features = Features { rumble: true, ..Features::default() };
 
@@ -187,6 +189,10 @@ pub fn snapshot(real: &Snapshot, edits: &HashMap<String, Profiles>, swaps: &[(Pa
     for p in &mut pads {
         if let Some(edited) = p.store.as_ref().and_then(|k| edits.get(k)) {
             p.profiles = edited.clone();
+        }
+        // As the engine does: a name given in the window, kept with or without profiles.
+        if let Some(name) = p.store.as_ref().or(p.name_store.as_ref()).and_then(|k| edits.get(k)).and_then(|e| e.name.clone()) {
+            p.name = name;
         }
         p.in_use = p.profiles.active;
         // As the engine does: no virtual controller while it is kept native, one again after.
@@ -272,6 +278,7 @@ fn xinput_pads() -> [PadView; 2] {
     eightbitdo.role = Role::Native { player: None };
     eightbitdo.hidden = false;
     eightbitdo.store = None;
+    eightbitdo.name_store = Some("model:2dc8:3106".into());
     eightbitdo.hint = extras::hint(0x2DC8, 0x3106, Family::Xbox);
 
     let mut flydigi = pad(PadKey::Device(14), "Controller (Flydigi 2.4G x360)", Brand::Other, Family::Xbox, (0x045E, 0x028E));
@@ -279,6 +286,7 @@ fn xinput_pads() -> [PadView; 2] {
     flydigi.role = Role::Native { player: None };
     flydigi.hidden = false;
     flydigi.store = None;
+    flydigi.name_store = Some("model:045e:028e".into());
     flydigi.features = Features { rumble: true, ..Features::default() };
     flydigi.hint = extras::name_hint(&flydigi.name, true);
     [eightbitdo, flydigi]
