@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.12.0.schema.json
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
 
 PackageIdentifier: Brunovncs.OpenController
 PackageVersion: 1.0.2
@@ -23,4 +23,4 @@ Installers:
   InstallerUrl: https://github.com/Brunovncs/OpenController/releases/download/v1.0.2/open-controller-1.0.2-windows-arm64-setup.exe
   InstallerSha256: C99E520BBDAE8FB5A4F256A6BCB1C83F58EF92D62E929603D31C8B8F37B84701
 ManifestType: installer
-ManifestVersion: 1.12.0
+ManifestVersion: 1.28.0

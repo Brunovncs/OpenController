@@ -8,7 +8,7 @@ set -eu
 version=$1 x64=$2 arm64=$3 date=$4 out=$5
 id=Brunovncs.OpenController
 url=https://github.com/Brunovncs/OpenController/releases/download/v$version
-schema=1.12.0
+schema=1.28.0
 mkdir -p "$out"
 upper() { printf '%s' "$1" | tr 'a-f' 'A-F'; }
 for sum in "$x64" "$arm64"; do
