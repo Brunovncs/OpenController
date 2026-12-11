@@ -6,6 +6,7 @@ pub const ZH: Text = Text {
     lab: &super::lab::ZH,
     errors: &super::errors::ZH,
     drivers: &super::drivers::ZH,
+    xinput: &super::xinput::ZH,
     profiles: &super::profiles::ZH,
     tuning: &super::tuning::ZH,
     wheel: &super::wheel::ZH,

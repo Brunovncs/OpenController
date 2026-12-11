@@ -12,6 +12,7 @@ pub mod locale;
 pub mod profiles;
 pub mod tuning;
 pub mod wheel;
+pub mod xinput;
 mod zh;
 pub use zh::ZH;
 
@@ -43,6 +44,7 @@ pub struct Text {
     pub lab: &'static lab::Text,
     pub errors: &'static errors::Text,
     pub drivers: &'static drivers::Text,
+    pub xinput: &'static xinput::Text,
     pub profiles: &'static profiles::Text,
     pub tuning: &'static tuning::Text,
     pub wheel: &'static wheel::Text,
@@ -510,6 +512,7 @@ pub const EN: Text = Text {
     lab: &lab::EN,
     errors: &errors::EN,
     drivers: &drivers::EN,
+    xinput: &xinput::EN,
     profiles: &profiles::EN,
     tuning: &tuning::EN,
     wheel: &wheel::EN,
@@ -998,6 +1001,7 @@ pub const PT: Text = Text {
     lab: &lab::PT,
     errors: &errors::PT,
     drivers: &drivers::PT,
+    xinput: &xinput::PT,
     profiles: &profiles::PT,
     tuning: &tuning::PT,
     wheel: &wheel::PT,

@@ -13,8 +13,8 @@ use crate::theme::{Theme, icon as glyph, radius};
 use crate::ui::{MainView, Section, Tab, Undone};
 use crate::widgets::Reach;
 use crate::widgets::{
-    Kind, body, button, caption, card, chip, display, group, icon, icon_button, keycap, labelled, row, segmented, stage, strong, switch,
-    title, with_tip,
+    Kind, body, button, caption, card, chip, display, group, icon, icon_button, icon_label_button, keycap, labelled, row, segmented, stage,
+    strong, switch, title, with_tip,
 };
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -22,7 +22,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Subscription, Window, div, px, rgb,
 };
 use open_controller_core::binding::{self, Action, Buttons, Chord, Step, XboxButton};
-use open_controller_core::device::{Form, Power};
+use open_controller_core::device::{Brand, Form, Power};
 use open_controller_core::extras::{self, Art, Family, HANDHELD, Hint};
 use open_controller_core::handheld;
 use open_controller_core::i18n::{Text, fill};
@@ -99,6 +99,50 @@ pub fn printed_name(pad: &PadView, b: u8) -> Option<&'static str> {
 /// Whether games read this controller directly, so its buttons can only become keys and macros.
 pub fn native(pad: &PadView) -> bool {
     matches!(pad.role, Role::Native { .. })
+}
+
+/// Whether it is a pad in XInput mode, which Windows hands to games as it is and another of its
+/// modes would let this app read in full. A Microsoft controller has no other mode, and a
+/// handheld's own pad is read where it is.
+pub fn xinput_mode(pad: &PadView) -> bool {
+    cfg!(windows) && native(pad) && pad.family != Family::Handheld && pad.brand != Brand::Xbox
+}
+
+/// How this model leaves XInput mode, when the models table knows it.
+fn mode_hint(text: &Text, pad: &PadView) -> Option<&'static str> {
+    let mode =
+        |h: &Hint| matches!(h, Hint::EightBitDoDInput | Hint::EightBitDoSwitchD | Hint::FlydigiXInputMode | Hint::PlayStationInXboxMode);
+    pad.hint.filter(mode).map(|h| hint_text(text, h))
+}
+
+/// At the top of an XInput pad's page: what it cannot get here, its model's way out of XInput
+/// mode, and the website's page about it.
+fn xinput_notice(pad: &PadView, text: &'static Text, t: &Theme) -> Div {
+    let url = text.xinput.help_url;
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(12.))
+        .mb(px(16.))
+        .px(px(14.))
+        .py(px(10.))
+        .rounded(px(radius::CARD))
+        .bg(t.accent_soft)
+        .child(icon(glyph::INFO, 14., t.accent))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .flex_1()
+                .min_w(px(240.))
+                .child(body(text.xinput.notice, t.text))
+                .children(mode_hint(text, pad).map(|h| caption(h, t.text2))),
+        )
+        .child(
+            icon_label_button("xinput-help", glyph::OPEN, text.xinput.help, Kind::Standard, t).on_click(move |_, _, cx| cx.open_url(url)),
+        )
 }
 
 /// Whether it was chosen to stay native, so games read it and nothing of its profiles applies.
@@ -622,6 +666,7 @@ impl MainView {
             .flex_col()
             .child(header)
             .children(blocked)
+            .when(xinput_mode(pad), |d| d.child(xinput_notice(pad, text, &t)))
             .when(matches!(key, PadKey::Slot(_)) && pad.store.is_some(), |d| d.child(self.native_row(pad, text, cx)))
             .when(mappable, |d| d.child(self.learn_block(pad, text, cx)))
             .when((unknown || needs_layout) && !mappable, |d| {
@@ -1961,5 +2006,25 @@ mod trouble_tests {
         assert_eq!(trouble(text, &p), Some((text.extras_missing, text.hint_flydigi_xinput)));
         p.hint = Some(Hint::FlydigiAppOpen);
         assert_eq!(trouble(text, &p), Some((text.extras_missing, text.hint_flydigi_app)));
+    }
+    #[cfg(windows)]
+    #[test]
+    fn only_a_pad_with_another_mode_hears_about_xinput_mode() {
+        use super::{mode_hint, xinput_mode};
+        let text = i18n::text(Lang::Pt);
+        let mut p = pad(PadKey::Device(1), "8BitDo Ultimate 2.4G", Brand::EightBitDo, Family::Xbox, (0x2DC8, 0x3106));
+        assert!(!xinput_mode(&p), "a virtual controller");
+        p.role = Role::Native { player: Some(0) };
+        assert!(xinput_mode(&p));
+        assert_eq!(mode_hint(text, &p), None, "no hint, no way out to tell");
+        p.hint = Some(Hint::EightBitDoSwitchD);
+        assert_eq!(mode_hint(text, &p), Some(text.hint_8bitdo_switch));
+        p.hint = Some(Hint::SteamInput);
+        assert_eq!(mode_hint(text, &p), None, "not about its mode");
+        p.brand = Brand::Xbox;
+        assert!(!xinput_mode(&p), "an Xbox controller has no other mode");
+        p.brand = Brand::Other;
+        p.family = Family::Handheld;
+        assert!(!xinput_mode(&p), "a handheld's own pad");
     }
 }

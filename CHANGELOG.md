@@ -8,6 +8,7 @@ plays with OpenController, and whether settings carry over.
 - Reinstalling HidHide or BthPS3 now uninstalls it first and asks you to restart Windows before installing it again, as their maker advises. Installing over the old one before a restart could leave some devices unable to start.
 - A controller you only renamed, with nothing else changed, now keeps its name.
 - Controllers in XInput mode can now be renamed on their page. Only the name is kept: games still read them as they are. Two of the same model share the name, since XInput tells them apart by nothing else.
+- A controller in XInput mode now says so on its tile and its page, with what another mode would give, how to switch on models the app knows, and a link to help.
 
 Settings carry over.
 

@@ -189,6 +189,30 @@ impl MainView {
         let shown_status = status(pad, text);
         // So a button that does something else is not taken for a broken one.
         let remapped = crate::detail::remappable(pad) && binding::remaps_normal(pad.bindings());
+        // A pad in XInput mode says so, and why, in place of its status: games read it directly.
+        let xinput = crate::detail::xinput_mode(pad);
+        let xinput_chip = xinput.then(|| {
+            with_tip(
+                div()
+                    .id(("xinput", i))
+                    .absolute()
+                    .top(px(12.))
+                    .left(px(12.))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .px(px(8.))
+                    .h(px(24.))
+                    .rounded(px(radius::CHIP))
+                    .bg(t.layer.opacity(0.85))
+                    .border_1()
+                    .border_color(t.stroke)
+                    .child(icon(glyph::INFO, 12., t.text2))
+                    .child(caption(text.xinput.chip, t.text2)),
+                text.xinput.notice,
+                &t,
+            )
+        });
         let remapped_chip = remapped.then(|| {
             with_tip(
                 div()
@@ -222,7 +246,7 @@ impl MainView {
             .rounded_t(px(radius::TILE))
             .relative()
             .child(div().when(away, |d| d.opacity(0.45)).child(self.drawing(pad, art::Place::Tile, ART_SCALE, cx)))
-            .when(!shown_status.is_empty(), |d| {
+            .when(!shown_status.is_empty() && !xinput, |d| {
                 d.child(
                     div()
                         .absolute()
@@ -243,7 +267,8 @@ impl MainView {
                         .child(caption(shown_status, if away { t.text3 } else { t.text2 }).min_w(px(0.)).truncate()),
                 )
             })
-            .children(remapped_chip);
+            .children(remapped_chip)
+            .children(xinput_chip);
         // Controllers with a virtual controller can trade players by dragging one onto another.
         let swappable = matches!(key, PadKey::Slot(_)) && pad.role != Role::KeptNative;
         let ds4 = pad.profiles.output == Output::DualShock4 && crate::tuning::can_choose_output(pad);
