@@ -1,0 +1,66 @@
+name: Winget manifests
+
+# Run by hand after a release: writes the three winget manifests for its installers
+# (packaging/winget.sh), checks them with winget validate when the runner has winget, and keeps
+# them with the run. Nothing is sent anywhere: the pull request to microsoft/winget-pkgs is opened
+# by hand from the run's artifact, under manifests/b/Brunovncs/OpenController/<version>/.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, like v1.0.1. Empty for the latest release.
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  manifests:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The checksums come from the release's .sha256 files and must match GitHub's own digest of
+      # each installer, so a manifest never names a file other than the one people download.
+      - name: Write the manifests
+        id: write
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -eu
+          repo=$GITHUB_REPOSITORY
+          tag=${TAG:-$(gh release view --repo "$repo" --json tagName --jq .tagName)}
+          printf '%s' "$tag" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+' || { echo "Not a release tag: $tag"; exit 1; }
+          version=${tag#v}
+          date=$(gh release view "$tag" --repo "$repo" --json publishedAt --jq '.publishedAt[:10]')
+          gh release download "$tag" --repo "$repo" -p '*-windows-*-setup.exe.sha256' -D "$RUNNER_TEMP/sums"
+          sum() {
+            file=open-controller-$version-windows-$1-setup.exe
+            listed=$(cut -d' ' -f1 "$RUNNER_TEMP/sums/$file.sha256")
+            digest=$(gh release view "$tag" --repo "$repo" --json assets --jq ".assets[] | select(.name == \"$file\") | .digest")
+            [ "sha256:$listed" = "$digest" ] || { echo "$file: .sha256 says $listed, GitHub says $digest" >&2; exit 1; }
+            printf '%s' "$listed"
+          }
+          x64=$(sum x64)
+          arm64=$(sum arm64)
+          sh packaging/winget.sh "$version" "$x64" "$arm64" "$date" "winget/$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Validate
+        shell: pwsh
+        run: |
+          if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+            Write-Output "::warning::winget is not on this runner; run 'winget validate --manifest <folder>' before the pull request"
+            exit 0
+          }
+          winget validate --manifest "winget\${{ steps.write.outputs.version }}"
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: winget-${{ steps.write.outputs.version }}
+          if-no-files-found: error
+          path: winget/${{ steps.write.outputs.version }}
