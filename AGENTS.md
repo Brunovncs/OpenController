@@ -11,7 +11,7 @@ A Rust workspace with three crates:
   originals), the models table, profiles, the interface text and the protocol between the two
   programs. Most logic and most tests live here.
 - `crates/open-controller`: the resident process. It runs the engine, keeps `settings.json`
-  and on Windows owns the notification-area icon.
+  and on Windows and Linux owns the tray icon.
 - `crates/open-controller-ui`: the window (GPUI), a separate process that exists only while it
   is open and talks to the resident over a pipe.
 

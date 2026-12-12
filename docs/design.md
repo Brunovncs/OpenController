@@ -348,7 +348,9 @@ out. `assets/icon.svg` is drawn on a 1024 grid for 40 px and up; `icon-small.svg
 16 grid for 16 to 32 px, with the front pad larger, since the large drawing turns to mush there.
 The notification area gets its own pair without the tile, white for a dark taskbar and near-black
 for a light one (`tray-dark.svg`, `tray-light.svg`), and the resident process swaps them when the
-taskbar changes theme, which Windows sets apart from the apps' own. `scripts/icon_small.py` writes
+taskbar changes theme, which Windows sets apart from the apps' own. On Linux the tray shows the
+app's own icon, which every way of installing puts in the icon theme under the app id, and the
+panel picks its size. `scripts/icon_small.py` writes
 the small drawings and `scripts/render_icon.py` rasterises everything with headless Edge into the
 `.ico` files.
 
@@ -521,3 +523,11 @@ demand. They talk over a named pipe whose security descriptor admits only the us
 per Windows session. The resident process listens for the session-end broadcast on a hidden
 top-level window (a message-only window would not receive it) so signing out still unplugs the
 virtual controllers and shows the hidden ones.
+
+On Linux the resident process publishes its tray icon as a StatusNotifierItem over D-Bus, which
+Plasma and most other panels show (GNOME with the AppIndicator extension). `ksni` serves it on a
+thread of its own, over zbus, which the window links already, with no GTK. What the menu holds
+and what its clicks do are shared with Windows (`tray.rs`); a click hands its action to another
+thread, since the menu waits for its callbacks and an action may run systemctl. The main thread
+hands the item a new view only when what it shows changes, and the snapshots and preference
+changes that wake it, dozens a second while the window is open, wait as one message each.

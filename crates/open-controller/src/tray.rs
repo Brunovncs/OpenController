@@ -1,50 +1,73 @@
-//! The notification-area icon and its menu. OpenController lives here; the window is opened
-//! from it and closed without stopping anything.
+//! The tray icon and its menu. OpenController lives there; the window is opened from it and
+//! closed without stopping anything. What the menu holds and what its clicks do are the same on
+//! every system and kept here; how it is shown is each system's: `windows` puts it in the
+//! notification area, `linux` publishes it over D-Bus as a StatusNotifierItem, which Plasma and
+//! most other desktops show in their panel. macOS has none: the window opens from the Dock.
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(windows)]
+mod windows;
+
+#[cfg(target_os = "linux")]
+pub use linux::Tray;
+#[cfg(windows)]
+pub use windows::Tray;
 
 use crate::{Control, Msg, autostart};
-use open_controller_core::i18n::{self, Lang, Text, fill};
-use open_controller_core::ipc::{Pref, Prefs, ToTray};
+use open_controller_core::i18n::{Text, fill};
+use open_controller_core::ipc::{Pref, ToTray};
 use open_controller_core::profile::Edit;
 use open_controller_core::{Role, Snapshot};
-use std::sync::Arc;
-use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
-use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
-/// How a profile's item is told apart in the menu: this, its number, a colon and where its
-/// controller's settings are kept.
-const PROFILE_ID: &str = "profile:";
-
-pub struct Tray {
-    icon: TrayIcon,
-    /// Whether the icon drawn is the one for a light taskbar.
-    light: bool,
-    menu: Menu,
-    open: MenuItem,
-    hide: CheckMenuItem,
-    autostart: CheckMenuItem,
-    quit: MenuItem,
-    /// The language the menu is in, as the preferences last had it.
-    lang: Lang,
-    /// A submenu for each controller with its profiles, after Open, and the line under them.
-    pad_menus: Vec<(Submenu, Vec<CheckMenuItem>)>,
-    pad_line: Option<PredefinedMenuItem>,
-    /// What the menu and the tooltip show of the controllers, and the language it is written in.
-    shown: Option<(usize, Vec<Pad>, Lang)>,
+/// What a click in the menu asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    Open,
+    ToggleHideOriginals,
+    ToggleAutostart,
+    Quit,
+    /// Puts the profile at `index` in use on the controllers kept under `store`.
+    SelectProfile {
+        store: String,
+        index: usize,
+    },
 }
 
-/// A controller as the tray shows it.
-#[derive(Clone, PartialEq)]
-struct Pad {
-    store: String,
+impl Action {
+    /// Does what was clicked, as the window does when the same is asked there.
+    pub fn perform(self, c: &Control) {
+        match self {
+            Action::Open => c.post(Msg::Open),
+            Action::ToggleHideOriginals => {
+                let on = !c.prefs().hide_originals;
+                c.apply(ToTray::SetPref(Pref::HideOriginals(on)));
+            }
+            Action::ToggleAutostart => c.apply(ToTray::SetAutostart(!autostart::enabled())),
+            Action::Quit => c.apply(ToTray::Quit),
+            Action::SelectProfile { store, index } => {
+                c.apply(ToTray::Edit { store, edit: Edit::Select(index) });
+                // The menu checked what was clicked on its own: it is made again from what is in use.
+                c.post(Msg::Prefs);
+            }
+        }
+    }
+}
+
+/// A controller as the tray shows it: one with profiles, in a submenu of its own.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pad {
+    /// Where its settings are kept.
+    pub store: String,
     /// Its player and name, or its name alone.
-    label: String,
-    player: Option<String>,
-    profiles: Vec<String>,
-    in_use: usize,
+    pub label: String,
+    pub player: Option<String>,
+    pub profiles: Vec<String>,
+    pub in_use: usize,
 }
 
 impl Pad {
-    fn of(s: &Snapshot, text: &Text) -> Vec<Pad> {
+    pub fn of(s: &Snapshot, text: &Text) -> Vec<Pad> {
         s.pads
             .iter()
             .filter_map(|p| {
@@ -73,200 +96,63 @@ fn profile_name(text: &Text, name: &str, i: usize) -> String {
     }
 }
 
-/// Menu text shows `&` as itself rather than as the mark of a shortcut key.
-fn menu_text(s: &str) -> String {
-    s.replace('&', "&&")
-}
-
-impl Tray {
-    pub fn install(prefs: Prefs, control: Arc<Control>) -> Option<Tray> {
-        let text = i18n::text(prefs.language);
-        let open = MenuItem::new(text.open, true, None);
-        let hide = CheckMenuItem::new(text.hide_originals, true, prefs.hide_originals, None);
-        let autostart = CheckMenuItem::new(text.start_with_windows, true, autostart::enabled(), None);
-        let quit = MenuItem::new(text.quit, true, None);
-        let menu = Menu::new();
-        menu.append_items(&[&open, &PredefinedMenuItem::separator(), &hide, &autostart, &PredefinedMenuItem::separator(), &quit]).ok()?;
-
-        let ids = (open.id().clone(), hide.id().clone(), autostart.id().clone(), quit.id().clone());
-        let c = control.clone();
-        // Both handlers run on the main thread, inside the icon's window procedure.
-        MenuEvent::set_event_handler(Some(move |e: MenuEvent| {
-            if e.id == ids.0 {
-                c.post(Msg::Open);
-            } else if e.id == ids.1 {
-                let on = !c.prefs().hide_originals;
-                c.apply(ToTray::SetPref(Pref::HideOriginals(on)));
-            } else if e.id == ids.2 {
-                c.apply(ToTray::SetAutostart(!autostart::enabled()));
-            } else if e.id == ids.3 {
-                c.apply(ToTray::Quit);
-            } else if let Some((i, store)) = e.id.0.strip_prefix(PROFILE_ID).and_then(|r| r.split_once(':')) {
-                // The same edit the window makes when a profile is picked in it.
-                if let Ok(i) = i.parse() {
-                    c.apply(ToTray::Edit { store: store.to_string(), edit: Edit::Select(i) });
-                }
-                // The menu checked what was clicked on its own: it is made again from what is in use.
-                c.post(Msg::Prefs);
-            }
-        }));
-        TrayIconEvent::set_event_handler(Some(move |e: TrayIconEvent| {
-            if matches!(e, TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. }) {
-                control.post(Msg::Open);
-            }
-        }));
-
-        let light = light_taskbar();
-        let icon = TrayIconBuilder::new()
-            .with_icon(tray_icon(light)?)
-            .with_tooltip("OpenController")
-            .with_menu(Box::new(menu.clone()))
-            .with_menu_on_left_click(false)
-            .build()
-            .ok()?;
-        Some(Tray {
-            icon,
-            light,
-            menu,
-            open,
-            hide,
-            autostart,
-            quit,
-            lang: prefs.language,
-            pad_menus: Vec::new(),
-            pad_line: None,
-            shown: None,
+/// What the tooltip says under the app's name: "Player 1: Shooter", a line for each controller
+/// with profiles, or how many controllers there are when none has.
+fn status_lines(controllers: usize, pads: &[Pad], text: &Text) -> Vec<String> {
+    if pads.is_empty() {
+        let n = controllers;
+        return vec![if n == 1 { text.controllers_one.to_string() } else { format!("{n} {}", text.controllers_many) }];
+    }
+    pads.iter()
+        .map(|p| {
+            let who = p.player.as_deref().unwrap_or(&p.label);
+            format!("{who}: {}", p.profiles.get(p.in_use).map_or("", String::as_str))
         })
-    }
-
-    /// Follows the taskbar between light and dark: a white icon disappears on a light one.
-    pub fn follow_theme(&mut self) {
-        let light = light_taskbar();
-        if light != self.light
-            && let Some(icon) = tray_icon(light)
-        {
-            let _ = self.icon.set_icon(Some(icon));
-            self.light = light;
-        }
-    }
-
-    /// The menu as the preferences have it, in their language.
-    pub fn sync(&mut self, prefs: Prefs) {
-        self.lang = prefs.language;
-        let text = i18n::text(prefs.language);
-        self.open.set_text(text.open);
-        self.hide.set_text(text.hide_originals);
-        self.autostart.set_text(text.start_with_windows);
-        self.quit.set_text(text.quit);
-        self.hide.set_checked(prefs.hide_originals);
-        self.autostart.set_checked(autostart::enabled());
-        // Made again in the language, and with the checks as they are.
-        self.shown = None;
-    }
-
-    /// The controllers in the menu, each with its profiles and the one in use checked, and in
-    /// the tooltip. Made again only when what they show changes.
-    pub fn set_pads(&mut self, s: &Snapshot) {
-        let lang = self.lang;
-        let text = i18n::text(lang);
-        let pads = Pad::of(s, text);
-        let n = s.pads.len();
-        if self.shown.as_ref().is_some_and(|(c, p, l)| *c == n && *p == pads && *l == lang) {
-            return;
-        }
-        let _ = self.icon.set_tooltip(Some(tooltip(n, &pads, text)));
-        let same_menus = self.shown.as_ref().is_some_and(|(_, p, l)| *l == lang && p.len() == pads.len());
-        self.shown = Some((n, pads.clone(), lang));
-        if same_menus {
-            // Only checks and names changed: the submenus stay, so one open is not closed.
-            for ((menu, items), pad) in self.pad_menus.iter_mut().zip(&pads) {
-                menu.set_text(menu_text(&pad.label));
-                for item in items.drain(..) {
-                    let _ = menu.remove(&item);
-                }
-                *items = profile_items(pad);
-                for item in items.iter() {
-                    let _ = menu.append(item);
-                }
-            }
-            return;
-        }
-        for (m, _) in self.pad_menus.drain(..) {
-            let _ = self.menu.remove(&m);
-        }
-        if let Some(line) = self.pad_line.take() {
-            let _ = self.menu.remove(&line);
-        }
-        if pads.is_empty() {
-            return;
-        }
-        // After Open and the line under it.
-        let mut at = 2;
-        for pad in &pads {
-            let menu = Submenu::new(menu_text(&pad.label), true);
-            let items = profile_items(pad);
-            for item in &items {
-                let _ = menu.append(item);
-            }
-            if self.menu.insert(&menu, at).is_ok() {
-                at += 1;
-                self.pad_menus.push((menu, items));
-            }
-        }
-        let line = PredefinedMenuItem::separator();
-        if self.menu.insert(&line, at).is_ok() {
-            self.pad_line = Some(line);
-        }
-    }
-}
-
-fn profile_items(pad: &Pad) -> Vec<CheckMenuItem> {
-    let store = &pad.store;
-    pad.profiles
-        .iter()
-        .enumerate()
-        .map(|(i, name)| CheckMenuItem::with_id(format!("{PROFILE_ID}{i}:{store}"), menu_text(name), true, i == pad.in_use, None))
         .collect()
 }
 
-/// "Player 1: Shooter", a line for each controller, or how many there are when none has
-/// profiles. Windows shows at most 127 characters.
-fn tooltip(n: usize, pads: &[Pad], text: &Text) -> String {
-    let mut tip = String::from("OpenController");
-    if pads.is_empty() {
-        let what = if n == 1 { text.controllers_one.to_string() } else { format!("{n} {}", text.controllers_many) };
-        tip.push_str(&format!(" · {what}"));
-    }
-    for p in pads {
-        let who = p.player.as_deref().unwrap_or(&p.label);
-        tip.push_str(&format!("\n{who}: {}", p.profiles.get(p.in_use).map_or("", String::as_str)));
-    }
-    tip.chars().take(127).collect()
+/// The menu item that starts OpenController when the user signs in, named as the system's own
+/// settings name it.
+fn autostart_label(text: &Text) -> &'static str {
+    if cfg!(windows) { text.start_with_windows } else { text.start_with_system }
 }
 
-/// The notification-area icon: resource 2 for a dark taskbar, 3 for a light one, at the size
-/// Windows uses there.
-fn tray_icon(light: bool) -> Option<Icon> {
-    Icon::from_resource(if light { 3 } else { 2 }, None).ok()
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use open_controller_core::i18n::{self, Lang};
 
-/// Whether the taskbar is light, which Windows keeps apart from the apps' own light or dark mode.
-fn light_taskbar() -> bool {
-    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
-    let key = crate::win::wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
-    let value = crate::win::wide("SystemUsesLightTheme");
-    let mut data = 0u32;
-    let mut len = size_of::<u32>() as u32;
-    let ok = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            key.as_ptr(),
-            value.as_ptr(),
-            RRF_RT_REG_DWORD,
-            std::ptr::null_mut(),
-            (&mut data as *mut u32).cast(),
-            &mut len,
-        )
-    };
-    ok == 0 && data != 0
+    fn pad(label: &str, player: Option<&str>, profiles: &[&str], in_use: usize) -> Pad {
+        Pad {
+            store: format!("model:{label}"),
+            label: label.to_string(),
+            player: player.map(str::to_string),
+            profiles: profiles.iter().map(|p| p.to_string()).collect(),
+            in_use,
+        }
+    }
+
+    #[test]
+    fn a_profile_without_a_name_goes_by_what_the_window_calls_it() {
+        let text = i18n::text(Lang::En);
+        assert_eq!(profile_name(text, "Shooter", 3), "Shooter");
+        assert_eq!(profile_name(text, "", 0), text.default_profile);
+        assert_eq!(profile_name(text, "", 2), fill(text.profile_n, 3));
+    }
+
+    #[test]
+    fn the_tooltip_has_a_line_for_each_controller_with_its_profile_in_use() {
+        let text = i18n::text(Lang::En);
+        let pads = [pad("DualSense", Some("Player 1"), &["Default", "Shooter"], 1), pad("Switch Pro", None, &["Default"], 0)];
+        assert_eq!(status_lines(3, &pads, text), ["Player 1: Shooter", "Switch Pro: Default"]);
+        assert_eq!(status_lines(1, &[], text), [text.controllers_one]);
+        assert_eq!(status_lines(2, &[], text), [format!("2 {}", text.controllers_many)]);
+    }
+
+    #[test]
+    fn signing_in_is_named_as_the_system_names_it() {
+        let text = i18n::text(Lang::En);
+        let label = autostart_label(text);
+        assert_eq!(label, if cfg!(windows) { text.start_with_windows } else { text.start_with_system });
+    }
 }

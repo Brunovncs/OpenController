@@ -1,6 +1,6 @@
 [package]
 name = "open-controller"
-description = "OpenController's resident process: the engine, and on Windows the notification-area icon"
+description = "OpenController's resident process: the engine, and on Windows and Linux the tray icon"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -24,6 +24,11 @@ serde_json.workspace = true
 # Where the autostart entry and the login agent go.
 dirs = "6"
 libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# The tray icon, as a StatusNotifierItem over D-Bus: zbus, which the window already links, and no
+# GTK. async-io rather than Tokio, as zbus runs on it by default.
+ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # The login item, registered with the system from inside the app bundle.

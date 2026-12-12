@@ -2,17 +2,17 @@
 // Printing reaches no one in a release build on Windows: `oc_log!` writes to the log instead.
 #![cfg_attr(not(test), deny(clippy::print_stdout, clippy::print_stderr))]
 
-//! The resident process: the engine, and on Windows the notification-area icon, a few megabytes.
+//! The resident process: the engine, and on Windows and Linux the tray icon, a few megabytes.
 //! The window is a separate program (`open-controller-ui`), started on demand and connected over
-//! a pipe, so the GPU-backed interface takes no memory while you play. On Linux and macOS this
-//! process runs in the background with no icon of its own; the window is opened from the
-//! applications menu or the Dock.
+//! a pipe, so the GPU-backed interface takes no memory while you play. The window is opened from
+//! the tray icon, and on Linux from the applications menu too, where the desktop shows no tray;
+//! on macOS this process has no icon of its own and the window is opened from the Dock.
 
 mod autostart;
 mod foreground;
 mod server;
 mod settings;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod tray;
 #[cfg(unix)]
 mod unix;
@@ -41,7 +41,7 @@ use unix as sys;
 #[cfg(windows)]
 use windows as sys;
 
-/// Messages to the main thread, which owns the tray icon on Windows.
+/// Messages to the main thread, which owns the tray icon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Msg {
     Snapshot = 1,
