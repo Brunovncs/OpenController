@@ -308,6 +308,8 @@ pub struct MainView {
     pub report: Option<crate::report::Report>,
     /// A controller whose page opens once it comes back under another key, mapped or unmapped.
     pub follow: Option<crate::learn::Follow>,
+    /// The box the minutes to turn unused controllers off after are typed into, in the settings.
+    pub turn_off_field: Option<(Entity<crate::text_field::TextField>, Subscription)>,
     /// The app's icon, in its version drawn for small sizes, for the bar on top, made for the
     /// window's scale.
     brand: (f32, Arc<Image>),
@@ -378,6 +380,7 @@ impl MainView {
             update: Default::default(),
             report: None,
             follow: None,
+            turn_off_field: None,
             brand: brand(window.scale_factor()),
             moving: false,
             touch_animation: crate::touch_animation::Animation::default(),
@@ -524,6 +527,7 @@ impl MainView {
         self.screen = screen;
         self.page = DevicePage::default();
         self.follow = None;
+        self.turn_off_field = None;
         self.shown.0 += 1;
     }
 

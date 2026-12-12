@@ -68,7 +68,12 @@ impl Form {
 /// Bluetooth (0x1124) or over Bluetooth LE (HOGP, 0x1812).
 fn is_bluetooth_path(path: &str) -> bool {
     let p = path.to_ascii_lowercase();
-    p.contains("00001124-0000-1000-8000-00805f9b34fb") || p.contains("00001812-0000-1000-8000-00805f9b34fb")
+    p.contains("00001124-0000-1000-8000-00805f9b34fb") || is_bluetooth_le_path(path)
+}
+
+/// A Windows device path of HID over Bluetooth LE (HOGP). Linux paths never name it.
+pub fn is_bluetooth_le_path(path: &str) -> bool {
+    path.to_ascii_lowercase().contains("00001812-0000-1000-8000-00805f9b34fb")
 }
 
 pub fn link(vendor: u16, product: u16, path: &str, sdl: SdlConnection) -> Link {
@@ -220,10 +225,14 @@ mod tests {
     const BT_DS4: &str =
         r"\\?\HID#{00001124-0000-1000-8000-00805f9b34fb}_VID&0002054c_PID&09cc#9&1b0a8b5c&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}";
     const USB_DS4: &str = r"\\?\HID#VID_054C&PID_09CC&MI_03#7&2b5c3c1a&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}";
+    /// An 8BitDo Ultimate 2 over Bluetooth LE, as Windows names it.
+    const LE_8BITDO: &str = r"\\?\HID#{00001812-0000-1000-8000-00805f9b34fb}_Dev_VID&022dc8_PID&6012_REV&0001_e417d8bc366c#a&34f69baa&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}";
 
     #[test]
     fn links() {
         assert_eq!(link(0x054C, 0x09CC, BT_DS4, SdlConnection::Wireless), Link::Bluetooth);
+        assert_eq!(link(0x2DC8, 0x6012, LE_8BITDO, SdlConnection::Wireless), Link::Bluetooth);
+        assert!(is_bluetooth_le_path(LE_8BITDO) && !is_bluetooth_le_path(BT_DS4) && !is_bluetooth_le_path(USB_DS4));
         assert_eq!(link(0x054C, 0x09CC, USB_DS4, SdlConnection::Wired), Link::Usb);
         assert_eq!(link(0x054C, 0x0BA0, USB_DS4, SdlConnection::Wireless), Link::Dongle);
         assert_eq!(link(0x045E, 0x0B13, "XInput#0", SdlConnection::Wireless), Link::Wireless);

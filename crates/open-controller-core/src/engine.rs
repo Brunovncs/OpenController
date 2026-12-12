@@ -17,8 +17,8 @@ use crate::mapping::{self, PadState, RawInput, XusbReport};
 use crate::models;
 use crate::motion::{self, GyroAim};
 use crate::platform::{
-    self, BusError, DRIVER_CHOICE, DS4_OUTPUT, Feedback, Io, JOURNAL_FILE, PLAYER_SLOTS, Report, VIRTUAL_PADS, VirtualDriver, bluetooth,
-    devnode,
+    self, BusError, DRIVER_CHOICE, DS4_OUTPUT, Feedback, Io, JOURNAL_FILE, PLAYER_SLOTS, POWER_OFF, Report, VIRTUAL_PADS, VirtualDriver,
+    bluetooth, devnode,
 };
 use crate::plug::Plugger;
 use crate::profile::{self, GyroMode, Output, Profile, Profiles};
@@ -135,6 +135,9 @@ pub struct Config {
     pub split_joycons: bool,
     /// Gamepad mappings their owners made for joysticks SDL has no layout for, by GUID.
     pub mappings: BTreeMap<String, String>,
+    /// How long a Bluetooth controller may go without a button pressed or a stick moved before
+    /// it is turned off; never when none.
+    pub turn_off_idle: Option<Duration>,
 }
 
 pub enum Command {
@@ -144,6 +147,9 @@ pub enum Command {
     Identify(PadKey),
     /// Turn a Bluetooth controller off.
     PowerOff(PadKey),
+    /// How long a Bluetooth controller may go unused before it is turned off, or never. Counted
+    /// again from now for every controller, so picking a shorter time turns none off at once.
+    TurnOffIdle(Option<Duration>),
     /// Whether someone is looking: live input in snapshots is only kept up to date then.
     Watch(bool),
     /// Whether the window looking is the one in front; behind, live input comes less often.
@@ -389,6 +395,10 @@ struct Phys {
     /// It has shown it is there. False for a PlayStation 2 adapter's port until a button or stick
     /// moves (see [`Role::Idle`]).
     woke: bool,
+    /// When a person last pressed a button, touched its pad or moved a stick past its noise,
+    /// whether a game plays with it or not. Motion does not count: a controller left on a sofa
+    /// still feels it.
+    touched: Instant,
 }
 
 /// A controller's gyro and accelerometer.
@@ -435,6 +445,13 @@ impl MotionState {
     fn reading(&self) -> Motion {
         Motion { gyro: self.rate.unwrap_or(Motion::REST.gyro), accel: self.accel.unwrap_or(Motion::REST.accel) }
     }
+}
+
+/// Whether the controller can be turned off from here: connected over Bluetooth, with its address
+/// known, on a system that drops a link. Windows drops only classic links: for one over Bluetooth
+/// LE its radios answer that the device is not connected, so an LE controller stays on there.
+fn can_power_off(p: &Phys) -> bool {
+    POWER_OFF && p.link == Link::Bluetooth && !device::is_bluetooth_le_path(&p.path) && device::bluetooth_address(&p.identity).is_some()
 }
 
 /// Whether OpenController drives this pad's triggers itself: a Flydigi Apex 3, 4 or 5 it has a
@@ -679,6 +696,11 @@ struct Core {
     /// Devices turned off from here: when one leaves and its slot is empty, the virtual
     /// controller is unplugged at once, without the grace period.
     turning_off: Vec<(DeviceId, Instant)>,
+    /// How long a Bluetooth controller may go unused before it is turned off (see
+    /// [`Phys::touched`]).
+    turn_off_idle: Option<Duration>,
+    /// Drops a Bluetooth link by the device's address, away from this thread.
+    disconnect: Box<dyn Fn(u64) + Send>,
     /// Joy-Cons that just left: SDL takes away the two it joins just before the pair comes.
     /// Whether each is a right one, its device path, and when it left.
     gone_halves: Vec<(bool, String, Instant)>,
@@ -873,6 +895,15 @@ impl Core {
             feedback_rx,
             identify: Vec::new(),
             turning_off: Vec::new(),
+            turn_off_idle: config.turn_off_idle,
+            // A blocking request to each radio, or a program to wait for.
+            disconnect: Box::new(|a| {
+                std::thread::spawn(move || {
+                    if !bluetooth::disconnect(a) {
+                        crate::oc_log!("Bluetooth: no radio dropped the link to {a:012X}");
+                    }
+                });
+            }),
             gone_halves: Vec::new(),
             dsu_enabled: dsu_enabled(&config.profiles, ""),
             profiles: config.profiles,
@@ -1043,12 +1074,14 @@ impl Core {
                 }
             }
             Command::PowerOff(key) => {
-                let dev = self.device_for(key);
-                let addr = dev.and_then(|d| self.phys.get(&d)).and_then(|p| device::bluetooth_address(&p.identity));
-                if let (Some(dev), Some(a)) = (dev, addr) {
-                    self.turning_off.push((dev, now));
-                    // A blocking request to each radio: kept off the input thread.
-                    std::thread::spawn(move || bluetooth::disconnect(a));
+                if let Some(dev) = self.device_for(key) {
+                    self.power_off(dev, now);
+                }
+            }
+            Command::TurnOffIdle(after) => {
+                self.turn_off_idle = after;
+                for p in self.phys.values_mut() {
+                    p.touched = now;
                 }
             }
             Command::Watch(_) | Command::Focused(_) => {}
@@ -1869,6 +1902,7 @@ impl Core {
             // A handheld's own buttons go to its built-in controller.
             side: port.or_else(|| built_in.map(|_| Box::new(handheld::Buttons::new(self.handheld_held.clone())) as _)),
             woke: starts_awake(family),
+            touched: Instant::now(),
             pad,
         };
         p.read_pad(Instant::now());
@@ -2415,6 +2449,9 @@ impl Core {
             let aim_before = p.motion.aim_out;
             let (rate_before, accel_before) = (p.motion.rate, p.motion.accel);
             p.read_pad(now);
+            if mapping::significant(&before, &p.state) {
+                p.touched = now;
+            }
             if !p.woke && mapping::significant(&PadState::default(), &p.state) {
                 p.woke = true;
                 self.changed = true;
@@ -2760,6 +2797,7 @@ impl Core {
         }
         self.follow_hider();
         flydigi::let_go();
+        self.turn_off_unused(now);
         self.plug_missing(now);
         self.watch_flydigi_app();
         self.find_player_slots(now);
@@ -2785,6 +2823,40 @@ impl Core {
         for (dev, _) in done {
             if let Some(s) = self.roster.slot_of(dev) {
                 self.apply_rumble(s);
+            }
+        }
+    }
+
+    /// Turns a Bluetooth controller off by dropping its link. Returns false for one that cannot
+    /// be: connected another way, or without an address to ask for.
+    fn power_off(&mut self, dev: DeviceId, now: Instant) -> bool {
+        let Some(address) = self.phys.get(&dev).filter(|p| can_power_off(p)).and_then(|p| device::bluetooth_address(&p.identity)) else {
+            return false;
+        };
+        self.turning_off.push((dev, now));
+        (self.disconnect)(address);
+        true
+    }
+
+    /// Turns off the Bluetooth controllers nobody touched for the time picked in the settings.
+    fn turn_off_unused(&mut self, now: Instant) {
+        // Past the wait, one still there was not turned off: it is taken as any other again.
+        self.turning_off.retain(|&(_, at)| now.duration_since(at) < TURN_OFF_WAIT);
+        let Some(after) = self.turn_off_idle else { return };
+        let leaving = |id: &DeviceId| self.turning_off.iter().any(|(d, _)| d == id);
+        let unused: Vec<DeviceId> = self
+            .phys
+            .iter()
+            .filter(|(id, p)| can_power_off(p) && now.duration_since(p.touched) >= after && !leaving(id))
+            .map(|(&id, _)| id)
+            .collect();
+        for id in unused {
+            let p = self.phys.get_mut(&id).unwrap();
+            // One that stays (a radio that refused) is tried again after as long again.
+            p.touched = now;
+            let name = p.model.name.clone();
+            if self.power_off(id, now) {
+                self.note(format!("turned \"{name}\" off after {} min without use", after.as_secs() / 60));
             }
         }
     }
@@ -3009,7 +3081,7 @@ impl Core {
             view.hidden = slot.devices.iter().any(|d| self.is_hidden(*d));
             view.lab_status = source.map(|p| self.lab_status(p)).unwrap_or_default();
             view.set_live(&self.slot_live(view.key, source));
-            view.can_power_off = source.is_some_and(|p| p.link == Link::Bluetooth && device::bluetooth_address(&p.identity).is_some());
+            view.can_power_off = source.is_some_and(can_power_off);
             pads.push(view);
         }
         let mut native: Vec<(&DeviceId, &Phys)> = self.phys.iter().filter(|(_, p)| p.kind == Kind::Native).collect();

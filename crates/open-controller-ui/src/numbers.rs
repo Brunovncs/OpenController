@@ -73,7 +73,7 @@ pub fn experimental_chip(id: &'static str, text: &'static Text, t: &Theme) -> St
 }
 
 /// A choice styled as the others in a row, for the value typed in.
-fn other_choice(id: &'static str, label: impl Into<SharedString>, on: bool, t: &Theme) -> Stateful<Div> {
+pub fn other_choice(id: &'static str, label: impl Into<SharedString>, on: bool, t: &Theme) -> Stateful<Div> {
     let label: SharedString = label.into();
     div()
         .id((id, 99usize))

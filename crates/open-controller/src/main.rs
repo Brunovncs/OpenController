@@ -443,6 +443,7 @@ fn config(data_dir: &Path, settings: &Settings) -> Config {
         driver: settings.prefs.virtual_driver,
         split_joycons: settings.prefs.split_joycons,
         mappings: settings.mappings.clone(),
+        turn_off_idle: open_controller_core::ipc::idle_time(settings.prefs.turn_off_idle),
     }
 }
 

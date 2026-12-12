@@ -48,6 +48,10 @@ pub const PLAYER_SLOTS: bool = cfg!(windows);
 /// VIIPER). Elsewhere the system has one way and [`VirtualDriver`] is ignored.
 pub const DRIVER_CHOICE: bool = cfg!(windows);
 
+/// Whether a Bluetooth controller can be turned off from here, by dropping its link: Windows asks
+/// its radios, Linux asks BlueZ.
+pub const POWER_OFF: bool = cfg!(any(windows, target_os = "linux"));
+
 /// Whether a controller can be shown to games as a DualShock 4: both Windows drivers make one, and
 /// Linux makes it with uinput beside a motion sensor node games find by its `uniq`.
 pub const DS4_OUTPUT: bool = cfg!(any(windows, target_os = "linux"));

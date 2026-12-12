@@ -382,9 +382,13 @@ DS4Windows assigns slots by arrival and can keep a virtual controller plugged wi
 ("permanent" slots). PadForge debounces disconnects for 2 s and destroys a virtual controller after
 60 s. OpenController keeps a slot for 15 s after its controller leaves, sending a neutral report,
 and gives it back to the same controller on any transport. A controller turned off from the window
-skips the wait. When one controller is connected two ways, the slot follows the connection where
-something happened: a button, or a stick moved further than noise, so an idle link's jitter does
-not pull it back and forth.
+skips the wait, and so does one turned off for going unused: DS4Windows' idle disconnect, here one
+setting for every Bluetooth controller, off by default. Only a press, a touch or a stick moved
+further than noise counts as use; motion does not, since a controller left on a sofa still feels
+it, and neither does a game's rumble. Windows drops only classic Bluetooth links, so there a
+controller on Bluetooth LE is neither turned off nor offered the button. When one controller is
+connected two ways, the slot follows the connection where something happened: a button, or a
+stick moved further than noise, so an idle link's jitter does not pull it back and forth.
 
 ## Hiding the originals: HidHide
 

@@ -82,6 +82,7 @@ fn config(mappings: BTreeMap<String, String>) -> Config {
         driver: Default::default(),
         split_joycons: false,
         mappings,
+        turn_off_idle: None,
     }
 }
 

@@ -76,6 +76,7 @@ fn main() {
             driver: Default::default(),
             split_joycons: false,
             mappings: BTreeMap::new(),
+            turn_off_idle: None,
         },
         || {},
     );

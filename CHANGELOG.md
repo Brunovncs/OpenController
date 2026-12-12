@@ -6,12 +6,8 @@ plays with OpenController, and whether settings carry over.
 ## Unreleased
 
 - Linux: OpenController now has a tray icon, in Plasma and the other desktops that show one. A click opens the window, and its menu switches each controller's profile, hides the originals, starts it when you sign in and quits. On GNOME it needs the AppIndicator extension.
-
-Settings carry over.
-
-## Unreleased
-
-- Linux: OpenController now has a tray icon, in Plasma and the other desktops that show one. A click opens the window, and its menu switches each controller's profile, hides the originals, starts it when you sign in and quits. On GNOME it needs the AppIndicator extension.
+- Settings: Turn off unused controllers turns a Bluetooth controller off after a time without a button pressed or a stick moved, on Windows and Linux. Pick 5 to 30 minutes, or type any time from 1 minute to 4 hours. It is off until you pick one. It works on the controllers with the Turn off button on their page.
+- Windows: Turn off no longer shows for controllers on Bluetooth LE, like the 8BitDo Ultimate 2, which Windows does not let OpenController turn off.
 - Light effects: With rumble now turns the light the colour you pick as the game's rumble grows. It stays red until you pick another, and follows the brightness above.
 
 Settings carry over.

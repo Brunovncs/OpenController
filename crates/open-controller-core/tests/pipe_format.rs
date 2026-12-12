@@ -229,6 +229,7 @@ fn samples() -> Vec<String> {
         language: Lang::Pt,
         virtual_driver: VirtualDriver::Viiper,
         split_joycons: true,
+        turn_off_idle: 15,
         reinstalls: Default::default(),
     };
     let diagnosis = Diagnosis {

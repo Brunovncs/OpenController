@@ -1,16 +1,29 @@
 //! The settings: the options there are, what OpenController needs from the system (see
 //! [`crate::requirements`]), and what is running.
 
+use crate::numbers::other_choice;
+use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme::icon as glyph;
 use crate::ui::MainView;
 use crate::widgets::Reach;
-use crate::widgets::{Kind, body, button, caption, chip, display, group, icon_button, info_tip, labelled, row, section, segmented, switch};
+use crate::widgets::{
+    Kind, body, button, caption, card, chip, display, group, icon_button, info_tip, labelled, row, section, segmented, segmented_track,
+    switch,
+};
 use gpui::prelude::FluentBuilder;
-use gpui::{AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px};
+use gpui::{
+    AnyElement, AppContext, Context, Div, Focusable, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
+    Window, div, px,
+};
 use open_controller_core::i18n::{Lang, Text, fill};
-use open_controller_core::ipc::{Pref, ToTray};
-use open_controller_core::platform::{DRIVER_CHOICE, VIRTUAL_PADS, VirtualDriver};
+use open_controller_core::ipc::{Pref, TURN_OFF_MINUTES, ToTray, turn_off_minutes, typed_minutes};
+use open_controller_core::platform::{DRIVER_CHOICE, POWER_OFF, VIRTUAL_PADS, VirtualDriver};
 use open_controller_core::{Driver, Snapshot};
+
+/// The minutes a controller may go unused before it is turned off, as offered; 0 is never.
+const TURN_OFF_CHOICES: [u16; 5] = [0, 5, 10, 15, 30];
+/// Picked in that row when the minutes are none of the choices, or are being typed.
+const CUSTOM: u16 = u16::MAX;
 
 fn drivers_line(snap: &Snapshot) -> String {
     let mut parts = vec![format!("OpenController {}", env!("CARGO_PKG_VERSION"))];
@@ -28,6 +41,92 @@ impl MainView {
             cx.notify();
         });
         self.send(ToTray::SetPref(Pref::Language(lang)), cx);
+    }
+
+    fn set_turn_off_idle(&mut self, minutes: u16, cx: &mut Context<Self>) {
+        let minutes = turn_off_minutes(u64::from(minutes));
+        self.model.update(cx, |m, cx| {
+            m.prefs.turn_off_idle = minutes;
+            cx.notify();
+        });
+        self.send(ToTray::SetPref(Pref::TurnOffIdle(minutes)), cx);
+    }
+
+    /// Opens the box for minutes of one's own, holding the ones picked when they are some.
+    fn open_turn_off_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = self.model.read(cx).prefs.turn_off_idle;
+        let field = cx.new(|cx| TextField::new(cx, false, 8));
+        field.update(cx, |f, cx| f.set_text_selected(&if now > 0 { now.to_string() } else { String::new() }, cx));
+        let events = cx.subscribe_in(&field, window, |this, field, ev, window, cx| {
+            let typed = typed_minutes(&field.read(cx).text());
+            match ev {
+                // Minutes in range apply as they are typed; others wait for Enter.
+                TextFieldEvent::Changed => {
+                    if let Some(m) = typed.and_then(|m| u16::try_from(m).ok()).filter(|m| TURN_OFF_MINUTES.contains(m)) {
+                        this.set_turn_off_idle(m, cx);
+                    }
+                }
+                // Too many is the most there can be. Nothing, 0 or what is not a number changes
+                // nothing: taken as the fewest, it would turn controllers off a minute later.
+                TextFieldEvent::Submit => {
+                    if let Some(m) = typed.filter(|&m| m > 0) {
+                        this.set_turn_off_idle(turn_off_minutes(m), cx);
+                    }
+                    this.close_turn_off_field(window, cx);
+                }
+            }
+        });
+        field.focus_handle(cx).focus(window, cx);
+        self.turn_off_field = Some((field, events));
+        cx.notify();
+    }
+
+    fn close_turn_off_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.turn_off_field = None;
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Turning unused Bluetooth controllers off: never, a few choices of minutes, or minutes of
+    /// one's own typed in a box under them.
+    fn turn_off_row(&self, minutes: u16, text: &'static Text, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
+        let field = self.turn_off_field.as_ref().map(|(f, _)| f.clone());
+        let other = !TURN_OFF_CHOICES.contains(&minutes);
+        let picked = if other || field.is_some() { CUSTOM } else { minutes };
+        let choices =
+            TURN_OFF_CHOICES.iter().map(|&m| (m, if m == 0 { text.never.into() } else { fill(text.minutes, m).into() })).collect();
+        let label = if other { fill(text.custom_value_is, fill(text.minutes, minutes)) } else { text.custom_value.to_string() };
+        let track = segmented_track("turn-off-idle", choices, picked, &t, cx, |this, m, cx| {
+            this.turn_off_field = None;
+            this.set_turn_off_idle(m, cx);
+        })
+        .child(
+            other_choice("turn-off-idle", label, picked == CUSTOM, &t)
+                .on_click(cx.listener(|this, _, window, cx| this.open_turn_off_field(window, cx))),
+        );
+        let (lo, hi) = (*TURN_OFF_MINUTES.start(), *TURN_OFF_MINUTES.end());
+        let range = fill(&fill(text.custom_range, fill(text.minutes, lo)), fill(text.minutes, hi));
+        card(&t)
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .px(px(16.))
+            .py(px(12.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(16.))
+                    .min_h(px(32.))
+                    .child(labelled(body(text.turn_off_idle, t.text), text.turn_off_idle_hint, &t).flex_1())
+                    .child(div().flex().min_w(px(0.)).child(track)),
+            )
+            .when_some(field, |d, f| {
+                d.child(
+                    div().flex().items_center().justify_end().gap(px(12.)).child(caption(range, t.text2)).child(div().w(px(96.)).child(f)),
+                )
+            })
     }
 
     fn set_virtual_driver(&mut self, driver: VirtualDriver, cx: &mut Context<Self>) {
@@ -94,6 +193,7 @@ impl MainView {
                     .child(labelled(body(label, t.text), hint, &t).flex_1())
                     .child(switch(on, text.on, text.off, &t))
             };
+        let turn_off = POWER_OFF.then(|| self.turn_off_row(prefs.turn_off_idle, text, cx));
         let (hide_hint, start_label) = if cfg!(windows) {
             (text.hide_originals_hint, text.start_with_windows)
         } else {
@@ -120,6 +220,7 @@ impl MainView {
                 |on| ToTray::SetPref(Pref::CheckUpdates(on)),
                 cx,
             ))
+            .children(turn_off)
             .child(row(&t).child(div().flex_1().child(body(text.language, t.text))).child(segmented(
                 "language",
                 Lang::ALL.iter().map(|&l| (l, l.name().into())).collect(),

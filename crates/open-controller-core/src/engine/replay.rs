@@ -207,6 +207,8 @@ struct Replay {
     world: Rc<RefCell<World>>,
     bus: Arc<Recorder>,
     now: Instant,
+    /// The Bluetooth addresses asked to disconnect, in order.
+    disconnected: Arc<Mutex<Vec<u64>>>,
 }
 
 /// How long a pass of the replay takes on its clock while time goes by.
@@ -227,12 +229,16 @@ impl Replay {
             driver: VirtualDriver::ViGEmBus,
             split_joycons: false,
             mappings: BTreeMap::new(),
+            turn_off_idle: None,
         };
         let (_, rx) = unbounded();
         let handheld = Handheld { machine: None, rx, reader: None };
         let mut core = Core::new(config, Box::new(FakeInput(world.clone())), Hider::inert(), Box::new(connect), handheld);
         core.connect_bus();
-        Replay { core, world, bus, now: Instant::now() }
+        let disconnected = Arc::new(Mutex::new(Vec::new()));
+        let theirs = disconnected.clone();
+        core.disconnect = Box::new(move |a| theirs.lock().unwrap().push(a));
+        Replay { core, world, bus, now: Instant::now(), disconnected }
     }
 
     /// Plays a timeline written as JSON, a list of [`Step`]s.
@@ -312,6 +318,15 @@ impl Replay {
 
     fn snapshot(&self) -> Snapshot {
         self.core.snapshot(self.now)
+    }
+
+    /// Picks in the settings how long a controller may go unused before it is turned off.
+    fn turn_off_after(&mut self, after: Option<Duration>) {
+        self.core.command(Command::TurnOffIdle(after), self.now);
+    }
+
+    fn disconnected(&self) -> Vec<u64> {
+        self.disconnected.lock().unwrap().clone()
     }
 
     fn slot_of(&self, id: u32) -> Option<SlotId> {
@@ -540,4 +555,74 @@ fn an_xinput_controller_keeps_a_name_and_nothing_else() {
     assert_eq!(pad.name, "Couch pad");
     assert!(matches!(pad.role, Role::Native { .. }), "still left to games as it is: {:?}", pad.role);
     assert!(r.plugged().is_empty(), "no virtual controller for it");
+}
+
+/// A DualSense over Bluetooth: its path names the HID service, its serial is its address.
+const BLUETOOTH_PAD: &str = r#"{"Connect": {"id": 1, "pad": {"serial": "a05a5c123456",
+    "path": "\\\\?\\hid#{00001124-0000-1000-8000-00805f9b34fb}_vid&0002054c_pid&0ce6#1"}}}"#;
+const ADDRESS: u64 = 0xA05A_5C12_3456;
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_bluetooth_controller_nobody_touches_is_turned_off_after_the_time_picked() {
+    let mut r = Replay::new();
+    r.turn_off_after(Some(Duration::from_secs(2)));
+    r.play(&format!("[{BLUETOOTH_PAD}]"));
+    r.play(r#"[{"Wait": 1500}, {"Hold": {"id": 1, "buttons": 1}}, {"Hold": {"id": 1, "buttons": 0}}, {"Wait": 1500}]"#);
+    assert!(r.disconnected().is_empty(), "a press counts the time again");
+    // Stick noise is nobody touching it.
+    r.play(r#"[{"Input": {"id": 1, "state": {"buttons": 0, "axes": [900, -700, 0, 0, 0, 0], "touches": [{"down": false, "x": 0, "y": 0}, {"down": false, "x": 0, "y": 0}]}}}, {"Wait": 600}]"#);
+    assert_eq!(r.disconnected(), [ADDRESS]);
+    r.play(r#"[{"Wait": 1000}]"#);
+    assert_eq!(r.disconnected(), [ADDRESS], "asked once while it leaves");
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_controller_still_there_after_being_turned_off_is_asked_again_later() {
+    let mut r = Replay::new();
+    r.turn_off_after(Some(Duration::from_secs(2)));
+    r.play(&format!(r#"[{BLUETOOTH_PAD}, {{"Wait": 2100}}]"#));
+    assert_eq!(r.disconnected(), [ADDRESS]);
+    // The radio refused: it is not asked in a loop, but after as long again past the wait.
+    r.play(r#"[{"Wait": 9000}]"#);
+    assert_eq!(r.disconnected(), [ADDRESS]);
+    r.play(r#"[{"Wait": 2000}]"#);
+    assert_eq!(r.disconnected(), [ADDRESS, ADDRESS]);
+}
+
+#[test]
+fn a_bluetooth_le_controller_is_not_turned_off_on_windows() {
+    // Windows' radios cannot drop an LE link: asking every minute would only fill the log.
+    let mut r = Replay::new();
+    r.turn_off_after(Some(Duration::from_secs(2)));
+    r.play(
+        r#"[{"Connect": {"id": 1, "pad": {"serial": "e417d8bc366c",
+            "path": "\\\\?\\HID#{00001812-0000-1000-8000-00805f9b34fb}_Dev_VID&022dc8_PID&6012#1"}}}, {"Wait": 5000}]"#,
+    );
+    assert!(r.disconnected().is_empty());
+    assert!(!r.snapshot().pads.iter().any(|p| p.can_power_off), "nor offered to be turned off by hand");
+}
+
+#[test]
+fn a_wired_controller_is_never_turned_off() {
+    let mut r = Replay::new();
+    r.turn_off_after(Some(Duration::from_secs(2)));
+    r.play(r#"[{"Connect": {"id": 1, "pad": {"serial": "a05a5c123456"}}}, {"Wait": 5000}]"#);
+    assert!(r.disconnected().is_empty());
+}
+
+#[test]
+fn controllers_stay_on_until_a_time_is_picked() {
+    let mut r = Replay::new();
+    r.play(&format!(r#"[{BLUETOOTH_PAD}, {{"Wait": 5000}}]"#));
+    assert!(r.disconnected().is_empty());
+    // Picked later, the time counts from then: none is turned off at once.
+    r.turn_off_after(Some(Duration::from_secs(2)));
+    r.play(r#"[{"Wait": 1500}]"#);
+    assert!(r.disconnected().is_empty());
+    if POWER_OFF {
+        r.play(r#"[{"Wait": 600}]"#);
+        assert_eq!(r.disconnected(), [ADDRESS]);
+    }
 }

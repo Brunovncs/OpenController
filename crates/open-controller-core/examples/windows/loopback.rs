@@ -238,6 +238,7 @@ fn main() {
         driver: Default::default(),
         split_joycons: false,
         mappings: Default::default(),
+    turn_off_idle: None,
     };
     let engine = Engine::start(config, || {});
     wait_for("the engine", Duration::from_secs(10), || engine.snapshot().running.then_some(()));

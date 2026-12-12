@@ -10,9 +10,11 @@ use crate::profile::Edit;
 use crate::report::Diagnosis;
 use crate::wire::{Live, PadKey, Snapshot};
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::io;
+use std::ops::RangeInclusive;
 use std::sync::Arc;
+use std::time::Duration;
 
 #[cfg_attr(windows, path = "ipc/windows.rs")]
 #[cfg_attr(unix, path = "ipc/unix.rs")]
@@ -160,6 +162,11 @@ pub struct Prefs {
     /// Each Joy-Con a controller of its own, held sideways, rather than a left and a right one
     /// joined into one.
     pub split_joycons: bool,
+    /// Minutes without a button pressed or a stick moved before a Bluetooth controller is turned
+    /// off; 0, the default, never; otherwise within [`TURN_OFF_MINUTES`]. Left out of the file
+    /// while 0, so a version without the field writes the same file.
+    #[serde(skip_serializing_if = "is_zero", deserialize_with = "minutes_leniently")]
+    pub turn_off_idle: u16,
     /// Filter drivers uninstalled for a reinstall that waits for Windows to restart. Left out of
     /// the file while there is none, so a version without the field writes the same file.
     #[serde(skip_serializing_if = "Reinstalls::is_empty")]
@@ -193,9 +200,53 @@ impl Default for Prefs {
             language: Lang::En,
             virtual_driver: VirtualDriver::ViGEmBus,
             split_joycons: false,
+            turn_off_idle: 0,
             reinstalls: Reinstalls::default(),
         }
     }
+}
+
+fn is_zero(n: &u16) -> bool {
+    *n == 0
+}
+
+/// The minutes a controller may be left unused before it is turned off, when it is. Past a few
+/// hours its battery is out anyway, so a longer time would be the same as never.
+pub const TURN_OFF_MINUTES: RangeInclusive<u16> = 1..=240;
+
+/// Minutes to turn controllers off after, held to [`TURN_OFF_MINUTES`]; 0 stays never.
+pub fn turn_off_minutes(minutes: u64) -> u16 {
+    match minutes {
+        0 => 0,
+        m => m.clamp(u64::from(*TURN_OFF_MINUTES.start()), u64::from(*TURN_OFF_MINUTES.end())) as u16,
+    }
+}
+
+/// How long a controller may go unused before it is turned off, from
+/// [`Prefs::turn_off_idle`]: none for 0.
+pub fn idle_time(minutes: u16) -> Option<Duration> {
+    let minutes = turn_off_minutes(u64::from(minutes));
+    (minutes > 0).then(|| Duration::from_secs(u64::from(minutes) * 60))
+}
+
+/// Minutes as a person types them: a number, rounded, with a unit after it or not ("45",
+/// "45 min", "1,5", "30 分钟"). None for what is not a number, or is below 0; a number too big
+/// for the type reads as the biggest, for [`turn_off_minutes`] to bring down.
+pub fn typed_minutes(s: &str) -> Option<u64> {
+    let s = s.trim().trim_end_matches(|c: char| c.is_alphabetic() || c.is_whitespace() || c == '.').trim_start_matches('+');
+    let n: f64 = s.replace(',', ".").parse().ok().filter(|n: &f64| n.is_finite() && *n >= 0.)?;
+    // `as` saturates: 1e30 is u64::MAX.
+    Some(n.round() as u64)
+}
+
+/// [`Prefs::turn_off_idle`] as the file has it, edited by hand included: a number out of range is
+/// brought into it and anything else is never, rather than the whole file not reading.
+fn minutes_leniently<'de, D: Deserializer<'de>>(d: D) -> Result<u16, D::Error> {
+    let minutes = match serde_json::Value::deserialize(d)? {
+        serde_json::Value::Number(n) => n.as_u64().or_else(|| n.as_f64().filter(|f| f.is_finite() && *f > 0.).map(|f| f.round() as u64)),
+        _ => None,
+    };
+    Ok(turn_off_minutes(minutes.unwrap_or(0)))
 }
 
 /// One preference, picked.
@@ -206,6 +257,8 @@ pub enum Pref {
     Language(Lang),
     VirtualDriver(VirtualDriver),
     SplitJoyCons(bool),
+    /// Minutes before an unused Bluetooth controller is turned off; 0: never.
+    TurnOffIdle(u16),
     /// The reinstalls waiting for a restart, as they now stand.
     Reinstalls(Reinstalls),
 }
@@ -218,6 +271,7 @@ impl Pref {
             Pref::Language(lang) => prefs.language = lang,
             Pref::VirtualDriver(driver) => prefs.virtual_driver = driver,
             Pref::SplitJoyCons(on) => prefs.split_joycons = on,
+            Pref::TurnOffIdle(minutes) => prefs.turn_off_idle = turn_off_minutes(u64::from(minutes)),
             Pref::Reinstalls(r) => prefs.reinstalls = r,
         }
     }
@@ -228,6 +282,7 @@ impl Pref {
             Pref::HideOriginals(on) => Some(Command::SetHiding(on)),
             Pref::VirtualDriver(driver) => Some(Command::SetVirtualDriver(driver)),
             Pref::SplitJoyCons(on) => Some(Command::SplitJoyCons(on)),
+            Pref::TurnOffIdle(minutes) => Some(Command::TurnOffIdle(idle_time(minutes))),
             Pref::CheckUpdates(_) | Pref::Language(_) | Pref::Reinstalls(_) => None,
         }
     }
@@ -245,6 +300,7 @@ mod tests {
             language: Lang::Pt,
             virtual_driver: VirtualDriver::Viiper,
             split_joycons: true,
+            turn_off_idle: 15,
             reinstalls: Reinstalls::default(),
         };
         ToWindow::Prefs { prefs, autostart: true }
@@ -350,5 +406,75 @@ mod tests {
         assert_eq!(p, Prefs { language: Lang::Pt, hide_originals: false, ..Prefs::default() });
         assert!(Pref::CheckUpdates(false).command().is_none());
         assert!(matches!(Pref::SplitJoyCons(true).command(), Some(Command::SplitJoyCons(true))));
+    }
+
+    #[test]
+    fn controllers_are_turned_off_only_after_the_minutes_picked() {
+        assert_eq!(Prefs::default().turn_off_idle, 0, "off until picked");
+        assert_eq!(idle_time(0), None);
+        assert_eq!(idle_time(15), Some(Duration::from_secs(900)));
+        assert!(matches!(Pref::TurnOffIdle(0).command(), Some(Command::TurnOffIdle(None))));
+        assert!(matches!(Pref::TurnOffIdle(5).command(), Some(Command::TurnOffIdle(Some(d))) if d == Duration::from_secs(300)));
+        let old: Prefs = serde_json::from_str(r#"{"hide_originals": true}"#).unwrap();
+        assert_eq!(old.turn_off_idle, 0, "a file from before keeps them on");
+        assert!(!serde_json::to_string(&Prefs::default()).unwrap().contains("turn_off_idle"), "and is written as before");
+        let picked = Prefs { turn_off_idle: 10, ..Prefs::default() };
+        assert_eq!(serde_json::from_str::<Prefs>(&serde_json::to_string(&picked).unwrap()).unwrap(), picked);
+    }
+
+    #[test]
+    fn the_minutes_stay_within_reason_however_they_come() {
+        // Picked in the window, or sent by one that did not check.
+        for (sent, kept) in [(0, 0), (1, 1), (45, 45), (240, 240), (241, 240), (u16::MAX, 240)] {
+            let mut p = Prefs::default();
+            Pref::TurnOffIdle(sent).apply(&mut p);
+            assert_eq!(p.turn_off_idle, kept, "{sent}");
+        }
+        assert_eq!(idle_time(u16::MAX), Some(Duration::from_secs(240 * 60)));
+        // Edited by hand: read, not set aside with the rest of the file.
+        for (file, kept) in [
+            ("45", 45),
+            ("100000", 240),
+            ("18446744073709551615", 240),
+            ("1e300", 240),
+            ("2.6", 3),
+            ("0.2", 0),
+            ("-5", 0),
+            ("-1e300", 0),
+            ("\"30\"", 0),
+            ("null", 0),
+            ("[5]", 0),
+            ("true", 0),
+        ] {
+            let p: Prefs = serde_json::from_str(&format!(r#"{{"turn_off_idle": {file}}}"#)).unwrap_or_else(|e| panic!("{file}: {e}"));
+            assert_eq!(p.turn_off_idle, kept, "{file}");
+        }
+    }
+
+    #[test]
+    fn minutes_read_as_people_type_them() {
+        for (typed, read) in [
+            ("45", Some(45)),
+            (" 45 min ", Some(45)),
+            ("30 分钟", Some(30)),
+            ("+7", Some(7)),
+            ("1,5", Some(2)),
+            ("2.4", Some(2)),
+            ("0", Some(0)),
+            ("99999999", Some(99_999_999)),
+            ("1e30", Some(u64::MAX)),
+            ("", None),
+            ("min", None),
+            ("-3", None),
+            ("abc", None),
+            ("inf", None),
+            ("NaN", None),
+            ("4 5", None),
+            ("--5", None),
+        ] {
+            assert_eq!(typed_minutes(typed), read, "{typed:?}");
+        }
+        assert_eq!(turn_off_minutes(typed_minutes("99999999").unwrap()), 240);
+        assert_eq!(turn_off_minutes(0), 0, "never stays never");
     }
 }

@@ -4,6 +4,7 @@
   "language": "zh-cn",
   "virtual_driver": "Viiper",
   "split_joycons": true,
+  "turn_off_idle": 15,
   "reinstalls": {
     "hidhide": 1765400000,
     "bthps3": 1765400100

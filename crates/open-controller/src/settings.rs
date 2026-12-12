@@ -229,6 +229,7 @@ mod tests {
             language: Lang::ZhCn,
             virtual_driver: VirtualDriver::Viiper,
             split_joycons: true,
+            turn_off_idle: 0,
             reinstalls: Default::default(),
         };
         assert_eq!(s.prefs, prefs);
