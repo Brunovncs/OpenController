@@ -72,6 +72,47 @@ fn seat(pad: &PadView) -> Option<Seat> {
     }
 }
 
+/// What the top left corner of a tile says about the controller's player.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Corner {
+    /// Numbers 1 to 4 to trade players with another controller, this one's lit.
+    Picker(u8),
+    /// The number Windows gave an Xbox controller it hands to games itself, which only it sets.
+    Fixed(u8),
+    /// A pad in XInput mode, which says so and why, with the number Windows gave it.
+    XInput(Option<u8>),
+    /// What the controller is to games, as [`status`] words it.
+    Status,
+}
+
+/// The corner for this controller, with `seats` controllers able to trade players.
+fn corner(pad: &PadView, seats: usize) -> Corner {
+    if crate::detail::xinput_mode(pad) {
+        return Corner::XInput(player(&pad.role));
+    }
+    if let Some(s) = seat(pad).filter(|_| seats >= 2) {
+        return Corner::Picker(s.player);
+    }
+    match player(&pad.role) {
+        Some(n) if cfg!(windows) && crate::detail::native(pad) => Corner::Fixed(n),
+        _ => Corner::Status,
+    }
+}
+
+/// A chip over the top of a tile's drawing; the caller puts it on a side.
+fn badge(t: &Theme) -> Div {
+    div()
+        .absolute()
+        .top(px(12.))
+        .flex()
+        .items_center()
+        .h(px(24.))
+        .rounded(px(radius::CHIP))
+        .bg(t.layer.opacity(0.85))
+        .border_1()
+        .border_color(t.stroke)
+}
+
 /// Player numbers 1 to 4, this controller's lit. With `seats`, a number another controller holds
 /// trades players with it, as dragging one tile onto the other does; without, they only show.
 fn numbers(i: usize, me: PadKey, player: u8, seats: Option<&[Seat]>, text: &'static Text, t: &Theme, cx: &mut Context<MainView>) -> Div {
@@ -245,93 +286,70 @@ impl MainView {
         let shown_status = status(pad, text);
         // So a button that does something else is not taken for a broken one.
         let remapped = crate::detail::remappable(pad) && binding::remaps_normal(pad.bindings());
-        // With another controller to trade with, the player is picked right on the tile.
-        let mine = seat(pad);
-        let picks = mine.is_some() && seats.len() >= 2;
-        // An Xbox controller Windows hands to games itself shows its number, which only Windows sets.
-        let fixed = (cfg!(windows) && crate::detail::native(pad) && !crate::detail::xinput_mode(pad)).then_some(n).flatten();
-        let picker = mine.filter(|_| picks).map(|s| {
-            div()
-                .absolute()
-                .top(px(12.))
-                .left(px(12.))
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .pl(px(8.))
-                .pr(px(3.))
-                .h(px(24.))
-                .rounded(px(radius::CHIP))
-                .bg(t.layer.opacity(0.85))
-                .border_1()
-                .border_color(t.stroke)
-                .child(player_mark(Some(s.player), &t))
-                .child(numbers(i, key, s.player, Some(seats), text, &t, cx))
-        });
-        let fixed_chip = fixed.map(|n| {
-            with_tip(
-                div()
-                    .id(("fixed", i))
-                    .absolute()
-                    .top(px(12.))
+        let corner = corner(pad, seats.len());
+        // The top left corner: the player, picked here while another controller can trade, or
+        // what the controller is to games.
+        let corner_chip: Option<AnyElement> = match corner {
+            Corner::Picker(p) => Some(
+                badge(&t)
                     .left(px(12.))
-                    .flex()
-                    .items_center()
                     .gap(px(6.))
                     .pl(px(8.))
                     .pr(px(3.))
-                    .h(px(24.))
-                    .rounded(px(radius::CHIP))
-                    .bg(t.layer.opacity(0.85))
-                    .border_1()
-                    .border_color(t.stroke)
-                    .child(player_mark(Some(n), &t))
-                    .child(numbers(i, key, n, None, text, &t, cx)),
-                text.players.fixed,
-                &t,
-            )
-        });
-        // A pad in XInput mode says so, and why, in place of its status: games read it directly.
-        let xinput = crate::detail::xinput_mode(pad);
-        let xinput_chip = xinput.then(|| {
-            with_tip(
-                div()
-                    .id(("xinput", i))
-                    .absolute()
-                    .top(px(12.))
+                    .child(player_mark(Some(p), &t))
+                    .child(numbers(i, key, p, Some(seats), text, &t, cx))
+                    .into_any_element(),
+            ),
+            Corner::Fixed(n) => Some(
+                with_tip(
+                    badge(&t)
+                        .id(("fixed", i))
+                        .left(px(12.))
+                        .gap(px(6.))
+                        .pl(px(8.))
+                        .pr(px(3.))
+                        .child(player_mark(Some(n), &t))
+                        .child(numbers(i, key, n, None, text, &t, cx)),
+                    text.players.fixed,
+                    &t,
+                )
+                .into_any_element(),
+            ),
+            Corner::XInput(n) => Some(
+                with_tip(
+                    badge(&t)
+                        .id(("xinput", i))
+                        .left(px(12.))
+                        .gap(px(4.))
+                        .px(px(8.))
+                        .child(icon(glyph::INFO, 12., t.text2))
+                        .child(caption(text.xinput.chip, t.text2))
+                        .when_some(n, |d, n| d.child(numbers(i, key, n, None, text, &t, cx))),
+                    text.xinput.notice,
+                    &t,
+                )
+                .into_any_element(),
+            ),
+            Corner::Status if !shown_status.is_empty() => Some(
+                badge(&t)
                     .left(px(12.))
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
+                    .max_w(px(width - if remapped { 150. } else { 24. }))
+                    .overflow_hidden()
+                    .gap(px(6.))
                     .px(px(8.))
-                    .h(px(24.))
-                    .rounded(px(radius::CHIP))
-                    .bg(t.layer.opacity(0.85))
-                    .border_1()
-                    .border_color(t.stroke)
-                    .child(icon(glyph::INFO, 12., t.text2))
-                    .child(caption(text.xinput.chip, t.text2))
-                    .when_some(n, |d, n| d.child(numbers(i, key, n, None, text, &t, cx))),
-                text.xinput.notice,
-                &t,
-            )
-        });
+                    .when_some(n, |d, n| d.child(player_mark(Some(n), &t)))
+                    .child(caption(shown_status, if away { t.text3 } else { t.text2 }).min_w(px(0.)).truncate())
+                    .into_any_element(),
+            ),
+            Corner::Status => None,
+        };
         let remapped_chip = remapped.then(|| {
             with_tip(
-                div()
+                badge(&t)
                     .id(("remapped", i))
-                    .absolute()
-                    .top(px(12.))
                     .right(px(12.))
-                    .flex()
-                    .items_center()
                     .gap(px(4.))
                     .px(px(8.))
-                    .h(px(24.))
-                    .rounded(px(radius::CHIP))
-                    .bg(t.layer.opacity(0.85))
-                    .border_1()
-                    .border_color(t.stroke)
                     .child(icon(glyph::BUTTONS, 12., t.text2))
                     .child(caption(text.remapped, t.text2)),
                 text.remapped_hint,
@@ -349,31 +367,8 @@ impl MainView {
             .rounded_t(px(radius::TILE))
             .relative()
             .child(div().when(away, |d| d.opacity(0.45)).child(self.drawing(pad, art::Place::Tile, ART_SCALE, cx)))
-            .when(!shown_status.is_empty() && !xinput && !picks && fixed.is_none(), |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(12.))
-                        .left(px(12.))
-                        .max_w(px(width - if remapped { 150. } else { 24. }))
-                        .overflow_hidden()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .px(px(8.))
-                        .h(px(24.))
-                        .rounded(px(radius::CHIP))
-                        .bg(t.layer.opacity(0.85))
-                        .border_1()
-                        .border_color(t.stroke)
-                        .when_some(n, |d, n| d.child(player_mark(Some(n), &t)))
-                        .child(caption(shown_status, if away { t.text3 } else { t.text2 }).min_w(px(0.)).truncate()),
-                )
-            })
-            .children(picker)
-            .children(fixed_chip)
-            .children(remapped_chip)
-            .children(xinput_chip);
+            .children(corner_chip)
+            .children(remapped_chip);
         // Controllers with a virtual controller can trade players by dragging one onto another.
         let swappable = matches!(key, PadKey::Slot(_)) && pad.role != Role::KeptNative;
         let ds4 = pad.profiles.output == Output::DualShock4 && crate::tuning::can_choose_output(pad);
@@ -548,7 +543,7 @@ impl MainView {
 
 #[cfg(test)]
 mod tests {
-    use super::seat;
+    use super::{Corner, corner, seat};
     use crate::demo::pad;
     use open_controller_core::device::Brand;
     use open_controller_core::extras::Family;
@@ -577,5 +572,36 @@ mod tests {
         if open_controller_core::platform::DS4_OUTPUT {
             assert!(seat(&ds).is_none(), "games see a DualShock 4, which XInput does not number");
         }
+    }
+
+    #[test]
+    fn the_player_is_picked_on_the_tile_only_with_someone_to_trade_with() {
+        // Issue 23: two controllers in their own slots trade players from the tile.
+        let mut p = pad(PadKey::Slot(1), "8BitDo Ultimate 3", Brand::EightBitDo, Family::EightBitDoFour, (0x2DC8, 0x202F));
+        p.role = Role::Virtual { player: Some(1) };
+        assert_eq!(corner(&p, 2), Corner::Picker(1));
+        assert_eq!(corner(&p, 1), Corner::Status, "alone, its status says which player it is");
+        p.role = Role::Virtual { player: None };
+        assert_eq!(corner(&p, 4), Corner::Status, "a fifth controller has no number to trade");
+        p.role = Role::Waiting { player: Some(1), remaining: std::time::Duration::from_secs(3) };
+        assert_eq!(corner(&p, 2), Corner::Status, "reconnecting says so");
+    }
+
+    #[test]
+    fn a_controller_games_read_directly_shows_the_number_windows_gave_it() {
+        // Issue 23: the 8BitDo pads were in XInput mode, which Windows numbers itself.
+        let mut eightbitdo = pad(PadKey::Device(2), "8BitDo Pro 3", Brand::EightBitDo, Family::EightBitDoFour, (0x2DC8, 0x310B));
+        eightbitdo.role = Role::Native { player: Some(0) };
+        let mut xbox = pad(PadKey::Device(3), "Xbox Wireless Controller", Brand::Xbox, Family::Xbox, (0x045E, 0x0B13));
+        xbox.role = Role::Native { player: Some(1) };
+        if cfg!(windows) {
+            assert_eq!(corner(&eightbitdo, 2), Corner::XInput(Some(0)), "says it is in XInput mode, with its number");
+            assert_eq!(corner(&xbox, 2), Corner::Fixed(1), "an Xbox controller has no other mode to suggest");
+        } else {
+            assert_eq!(corner(&eightbitdo, 2), Corner::Status);
+            assert_eq!(corner(&xbox, 2), Corner::Status);
+        }
+        xbox.role = Role::KeptNative;
+        assert_eq!(corner(&xbox, 2), Corner::Status, "one chosen to stay as it is says so");
     }
 }
