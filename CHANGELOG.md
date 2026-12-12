@@ -3,7 +3,7 @@
 Each release's section here is its release notes on GitHub. It says what changed for someone who
 plays with OpenController, and whether settings carry over.
 
-## Unreleased
+## 1.0.3
 
 - Linux: OpenController now has a tray icon, in Plasma and the other desktops that show one. A click opens the window, and its menu switches each controller's profile, hides the originals, starts it when you sign in and quits. On GNOME it needs the AppIndicator extension.
 - Settings: Turn off unused controllers turns a Bluetooth controller off after a time without a button pressed or a stick moved, on Windows and Linux. Pick 5 to 30 minutes, or type any time from 1 minute to 4 hours. It is off until you pick one. It works on the controllers with the Turn off button on their page.
