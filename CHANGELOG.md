@@ -9,6 +9,13 @@ plays with OpenController, and whether settings carry over.
 
 Settings carry over.
 
+## Unreleased
+
+- Linux: OpenController now has a tray icon, in Plasma and the other desktops that show one. A click opens the window, and its menu switches each controller's profile, hides the originals, starts it when you sign in and quits. On GNOME it needs the AppIndicator extension.
+- Light effects: With rumble now turns the light the colour you pick as the game's rumble grows. It stays red until you pick another, and follows the brightness above.
+
+Settings carry over.
+
 ## 1.0.2
 
 - Reinstalling HidHide or BthPS3 now uninstalls it first and asks you to restart Windows before installing it again, as their maker advises. Installing over the old one before a restart could leave some devices unable to start.

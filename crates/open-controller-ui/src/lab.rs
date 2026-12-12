@@ -2,6 +2,7 @@
 //! such there: trigger modes, effects and the game's rumble in Triggers, Flick Stick in Sticks,
 //! its gyro and the emulators' motion in Motion, the touchpad mouse in Touchpad, the button
 //! filter in Buttons and light effects in Light. A Flydigi Apex 2's ABXY wheel is in Sticks too.
+use crate::detail::{SWATCHES, swatch};
 use crate::numbers::{heading, setting};
 use crate::theme::{Theme, radius};
 use crate::ui::{MainView, Section};
@@ -676,6 +677,18 @@ impl MainView {
             |c, v| c.dynamic.mode = v,
             cx,
         );
+        let rumble_color = (cfg.dynamic.mode == LightMode::Rumble).then(|| {
+            let key = pad.key;
+            let picked = cfg.dynamic.rumble_color;
+            let mut swatches = div().flex().flex_wrap().gap(px(8.));
+            for (i, c) in SWATCHES.into_iter().enumerate() {
+                swatches = swatches.child(
+                    swatch(("rumble-swatch", i), c, picked == c, &t)
+                        .on_click(cx.listener(move |this, _, _, cx| this.lab_edit(key, |cfg| cfg.dynamic.rumble_color = c, cx))),
+                );
+            }
+            setting(l.rumble_color, "", l.rumble_color_tip, false, &t).child(swatches)
+        });
         Some(
             panel(&t)
                 .child(self.tool_heading("light-effects", l.light_effects, l.light_note, reset_edit(cfg, reset::light_effects), pad, cx))
@@ -683,6 +696,7 @@ impl MainView {
                 .when(matches!(cfg.dynamic.mode, LightMode::Rainbow | LightMode::Breathe), |d| {
                     d.child(self.number(pad, &number::LIGHT_CYCLE, 0, text, cx))
                 })
+                .children(rumble_color)
                 .child(self.number(pad, &number::LIGHT_IDLE, 0, text, cx)),
         )
     }

@@ -34,7 +34,7 @@ use open_controller_core::rating::Rating;
 use open_controller_core::{Driver, PadKey, PadView, Role};
 
 /// Colours offered for the light bar.
-const SWATCHES: [[u8; 3]; 12] = [
+pub const SWATCHES: [[u8; 3]; 12] = [
     [255, 0, 0],
     [255, 80, 0],
     [255, 170, 0],
@@ -311,6 +311,25 @@ fn xbox_caps(b: Buttons, t: &Theme) -> Div {
 
 fn rgb_of([r, g, b]: [u8; 3]) -> gpui::Hsla {
     rgb(u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)).into()
+}
+
+/// `#RRGGBB`, as the colour field takes it and a screen reader names a swatch.
+fn hex([r, g, b]: [u8; 3]) -> String {
+    format!("#{r:02X}{g:02X}{b:02X}")
+}
+
+/// A colour to pick for a light, ringed while it is the one picked; the caller says what a click does.
+pub fn swatch(id: impl Into<gpui::ElementId>, c: [u8; 3], on: bool, t: &Theme) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .size(px(32.))
+        .rounded_full()
+        .p(px(3.))
+        .border_2()
+        .border_color(if on { t.text } else { gpui::transparent_black() })
+        .cursor_pointer()
+        .reach(gpui::Role::Button, hex(c), t)
+        .child(div().size_full().rounded_full().bg(rgb_of(c)).border_1().border_color(t.stroke))
 }
 
 impl MainView {
@@ -1241,25 +1260,16 @@ impl MainView {
         let input = self.page.color_input.as_mut().unwrap();
         if input.color != Some(current_color) {
             input.color = Some(current_color);
-            let value = format!("#{:02X}{:02X}{:02X}", current_color[0], current_color[1], current_color[2]);
+            let value = hex(current_color);
             input.field.update(cx, |f, cx| f.set_text(&value, cx));
         }
         let color_field = input.field.clone();
         self.follow_palette(key, current_color);
         let mut swatches = div().flex().flex_wrap().gap(px(8.));
         for (i, c) in SWATCHES.into_iter().enumerate() {
-            let on = color_on && current_color == c;
             swatches = swatches.child(
-                div()
-                    .id(("swatch", i))
-                    .size(px(32.))
-                    .rounded_full()
-                    .p(px(3.))
-                    .border_2()
-                    .border_color(if on { t.text } else { gpui::transparent_black() })
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| this.edit_now(key, Edit::Light(Light::Color(c)), cx)))
-                    .child(div().size_full().rounded_full().bg(rgb_of(c)).border_1().border_color(t.stroke)),
+                swatch(("swatch", i), c, color_on && current_color == c, &t)
+                    .on_click(cx.listener(move |this, _, _, cx| this.edit_now(key, Edit::Light(Light::Color(c)), cx))),
             );
         }
         let palette_open = self.palette_open(key);

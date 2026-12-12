@@ -163,10 +163,15 @@ pub struct DynamicLight {
     pub mode: LightMode,
     pub period_ms: u16,
     pub idle_seconds: u16,
+    /// What `LightMode::Rumble` turns the light towards as the game's rumble grows. Red, the only
+    /// colour before it could be picked, for files written then.
+    pub rumble_color: [u8; 3],
 }
+/// The colour `LightMode::Rumble` takes until another is picked.
+pub const RUMBLE_COLOR: [u8; 3] = [255, 0, 0];
 impl Default for DynamicLight {
     fn default() -> Self {
-        Self { mode: LightMode::Off, period_ms: 4000, idle_seconds: 0 }
+        Self { mode: LightMode::Off, period_ms: 4000, idle_seconds: 0, rumble_color: RUMBLE_COLOR }
     }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -566,9 +571,12 @@ pub fn dynamic_color(cfg: DynamicLight, base: [u8; 3], brightness: u8, elapsed: 
             rgb.map(|v| (v * f32::from(brightness.min(100)) / 100.) as u8)
         }
         LightMode::Breathe => base.map(|v| (f32::from(v) * (0.15 + 0.85 * (0.5 - (phase * TAU).cos() * 0.5))) as u8),
+        // From the colour at rest to the rumble's, as far as the stronger motor runs, both as
+        // bright as the profile asks: a strong rumble lights the rumble's colour fully.
         LightMode::Rumble => {
             let v = f32::from(rumble) / 255.;
-            [f32::from(base[0]) * (1. - v) + 255. * v, f32::from(base[1]) * (1. - v), f32::from(base[2]) * (1. - v)].map(|c| c as u8)
+            let level = f32::from(brightness.min(100)) / 100.;
+            std::array::from_fn(|i| (f32::from(base[i]) * (1. - v) + f32::from(cfg.rumble_color[i]) * level * v).round() as u8)
         }
     };
     if cfg.idle_seconds > 0 {
@@ -785,5 +793,26 @@ mod tests {
         assert_eq!(cfg.debounce_ms, 100);
         let light = DynamicLight { idle_seconds: 10, ..Default::default() };
         assert_eq!(dynamic_color(light, [20, 40, 60], 100, Duration::ZERO, Duration::from_secs(16), 0), [0; 3]);
+    }
+    #[test]
+    fn rumble_light_goes_from_the_resting_colour_to_the_rumbles() {
+        // Issue 22: the profile's colour at rest, the picked one as strong as the rumble.
+        let light = DynamicLight { mode: LightMode::Rumble, rumble_color: [0, 255, 0], ..Default::default() };
+        let at = |base, brightness, rumble| dynamic_color(light, base, brightness, Duration::ZERO, Duration::ZERO, rumble);
+        assert_eq!(at([0, 0, 255], 100, 0), [0, 0, 255], "no rumble, the colour at rest");
+        assert_eq!(at([0, 0, 255], 100, 255), [0, 255, 0], "full rumble, the rumble's colour");
+        assert_eq!(at([0, 0, 255], 100, 128), [0, 128, 127], "half way between them");
+        assert_eq!(at([0, 0, 64], 25, 255), [0, 64, 0], "as bright as the profile asks");
+    }
+    #[test]
+    fn rumble_light_is_red_unless_another_colour_was_picked() {
+        let before: DynamicLight = serde_json::from_str(r#"{"mode": "Rumble", "period_ms": 4000, "idle_seconds": 0}"#).unwrap();
+        assert_eq!(before.rumble_color, RUMBLE_COLOR);
+        assert_eq!(dynamic_color(before, [0, 0, 255], 100, Duration::ZERO, Duration::ZERO, 255), [255, 0, 0]);
+        let reset = crate::number::reset::light_effects(Config {
+            dynamic: DynamicLight { mode: LightMode::Rumble, rumble_color: [0, 0, 255], ..Default::default() },
+            ..Default::default()
+        });
+        assert_eq!((reset.dynamic.mode, reset.dynamic.rumble_color), (LightMode::Rumble, RUMBLE_COLOR), "Reset keeps the mode only");
     }
 }
