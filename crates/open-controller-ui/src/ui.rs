@@ -234,8 +234,9 @@ pub struct DevicePage {
     pub undo_chip: Option<(Undone, Instant)>,
     /// The profile menu, while it is open.
     pub profile_menu: Option<crate::detail::ProfileMenu>,
-    /// The side of the controller its drawing shows, when picked with the button on it: `None`
-    /// follows the button being assigned, the back for one on the back.
+    /// The side of the controller its drawing shows, when picked with the button on it or by the
+    /// last button pressed on the controller: `None` follows the button being assigned, the back
+    /// for one on the back.
     pub back: Option<bool>,
     /// The box the open controller's name is typed into, while it is being named.
     pub naming: Option<(gpui::Entity<crate::text_field::TextField>, gpui::Subscription)>,
@@ -738,7 +739,8 @@ impl MainView {
         self.feed_learning(pad);
         self.record_xbox(pad, cx);
         let held = pad.input.buttons;
-        let pressed = held & !self.page.held & self.pickable(pad);
+        let newly = held & !self.page.held;
+        let pressed = newly & self.pickable(pad);
         self.page.held = held;
         if let Some(button) = followed_press(self.page.section, pad.profile().lab.touch.mode, pressed)
             && !self.busy(window)
@@ -749,6 +751,13 @@ impl MainView {
             if self.page.editor.as_ref().is_none_or(|e| e.button != button) {
                 self.edit(pad, button, cx);
             }
+        }
+        // A button pressed on the back turns the drawing over, and one on the front turns it back.
+        if let Some(back) = crate::art::side_pressed(pad, newly)
+            && self.page.back != Some(back)
+        {
+            self.page.back = Some(back);
+            cx.notify();
         }
     }
 

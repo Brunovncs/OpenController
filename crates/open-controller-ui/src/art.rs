@@ -203,6 +203,23 @@ pub fn on_back(pad: &PadView, b: u8) -> bool {
     back_view(pad).and_then(|k| pads().get(k)).is_some_and(|g| g.buttons.iter().any(|x| x.input == Some(u32::from(b))))
 }
 
+/// The side to show after the buttons in `pressed` were just pressed: the back for one on the back,
+/// the front for one on the front. The bumpers are drawn on both sides and turn nothing. `None`
+/// when nothing says, or the controller has no back view.
+pub fn side_pressed(pad: &PadView, pressed: u64) -> Option<bool> {
+    back_view(pad)?;
+    let buttons = (0..64u8).filter(|&b| pressed & 1 << b != 0);
+    let (back, front): (Vec<u8>, Vec<u8>) =
+        buttons.filter(|&b| !matches!(u32::from(b), button::LEFT_SHOULDER | button::RIGHT_SHOULDER)).partition(|&b| on_back(pad, b));
+    if !back.is_empty() {
+        Some(true)
+    } else if !front.is_empty() {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 /// What a model's own drawing prints on a button that its family does not name: the Extreme 3D
 /// Pro's numbers.
 pub fn printed_label(pad: &PadView, b: u8) -> Option<&'static str> {
@@ -1299,6 +1316,15 @@ mod tests {
         assert_eq!(back_view(&u3), None, "its back was not checked");
         let ds4 = pad(PadKey::Device(3), "DualShock 4", Brand::PlayStation, Family::DualShock4, (0x054c, 0x09cc));
         assert_eq!(back_view(&ds4), None);
+        // Pressed, a button on the back turns it over and one on the front turns it back; the
+        // bumpers, drawn on both sides, leave it as it is.
+        let bit = |b: u32| 1u64 << b;
+        assert_eq!(side_pressed(&u2, bit(u32::from(extras::LEFT_PADDLE2))), Some(true));
+        assert_eq!(side_pressed(&u2, bit(button::SOUTH)), Some(false));
+        assert_eq!(side_pressed(&u2, bit(button::DPAD_UP) | bit(u32::from(extras::RIGHT_PADDLE1))), Some(true), "the back wins");
+        assert_eq!(side_pressed(&u2, bit(button::LEFT_SHOULDER) | bit(button::RIGHT_SHOULDER)), None);
+        assert_eq!(side_pressed(&u2, 0), None);
+        assert_eq!(side_pressed(&ds4, bit(button::SOUTH)), None, "no back view to turn to");
         // Every back view the app names is in pads.json, with buttons on it.
         for key in [
             "ultimate2Back",
