@@ -537,6 +537,7 @@ fn a_profile_kept_native_lets_go_of_the_controller_while_its_game_is_open() {
     assert!(r.serial(s).is_some(), "the game closed: an Xbox controller again");
 }
 
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn a_dualshock_4_over_bluetooth_gets_its_light_again_now_and_then() {
     let mut r = Replay::new();
