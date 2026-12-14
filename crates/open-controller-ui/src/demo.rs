@@ -196,7 +196,7 @@ pub fn snapshot(real: &Snapshot, edits: &HashMap<String, Profiles>, swaps: &[(Pa
         }
         p.in_use = p.profiles.active;
         // As the engine does: no virtual controller while it is kept native, one again after.
-        match (p.profiles.keeps_native(p.form), &p.role) {
+        match (p.profiles.keeps_native(p.form, "", &[]), &p.role) {
             (true, _) if matches!(p.key, PadKey::Slot(_)) => (p.role, p.hidden) = (Role::KeptNative, false),
             (false, Role::KeptNative) => (p.role, p.hidden) = (Role::Virtual { player: None }, true),
             _ => {}

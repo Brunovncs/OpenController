@@ -234,34 +234,11 @@ fn watch_programs(rx: std::sync::mpsc::Receiver<u8>, state: std::sync::Arc<std::
 #[cfg(windows)]
 fn running(wanted: u8) -> u8 {
     let mut found = 0;
-    each_process(|exe| {
+    crate::proc::each_process(|exe| {
         found |= named(exe, wanted);
         found != wanted
     });
     found
-}
-
-/// Goes through the file name of every process running, for as long as `more` asks.
-#[cfg(windows)]
-fn each_process(mut more: impl FnMut(&[u16]) -> bool) {
-    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
-    };
-    unsafe {
-        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if snap == INVALID_HANDLE_VALUE {
-            return;
-        }
-        let mut e: PROCESSENTRY32W = std::mem::zeroed();
-        e.dwSize = size_of::<PROCESSENTRY32W>() as u32;
-        let mut next = Process32FirstW(snap, &mut e) != 0;
-        while next {
-            let len = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
-            next = more(&e.szExeFile[..len]) && Process32NextW(snap, &mut e) != 0;
-        }
-        CloseHandle(snap);
-    }
 }
 
 /// Which of the `wanted` programs a process's file name is.
@@ -861,7 +838,7 @@ mod tests {
         let me = std::env::current_exe().unwrap();
         let me = me.file_name().unwrap().to_string_lossy().to_uppercase();
         let (mut found, mut other) = (false, false);
-        each_process(|exe| {
+        crate::proc::each_process(|exe| {
             found |= same_name(exe, &me);
             other |= same_name(exe, "no-such-program-here.exe");
             !found

@@ -338,6 +338,11 @@ pub struct Profile {
     /// Executable names (`game.exe`, lowercase) that make this the profile in use while one of
     /// them is the program in front.
     pub programs: Vec<String>,
+    /// Leaves the controller to games as it is while this profile is in use or one of its
+    /// programs is open, as [`Profiles::native`] does always: for games that know the controller
+    /// itself, and that may look for controllers only as they start, before they come to the
+    /// front. A version that does not know this field reads it as off.
+    pub native: bool,
     /// Fields a newer version wrote, kept as they were so saving here does not take them away.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -356,6 +361,7 @@ impl Default for Profile {
             pressure: Pressure::default(),
             lab: crate::lab::Config::default(),
             programs: Vec::new(),
+            native: false,
             extra: Map::new(),
         }
     }
@@ -503,6 +509,8 @@ pub enum Edit {
     Select(usize),
     /// Keeps the controller native, or makes it an Xbox controller again.
     Native(bool),
+    /// Keeps the controller native while the profile picked is in use (see [`Profile::native`]).
+    NativeProfile(bool),
     NativeLight(bool),
     MicControl(bool),
     /// Makes a controller that is not a gamepad an Xbox controller, or leaves it as it is again.
@@ -649,9 +657,26 @@ impl Profiles {
         Some(p)
     }
 
-    /// Whether a controller made for `form` with these profiles is left to games as it is.
-    pub fn keeps_native(&self, form: Form) -> bool {
+    /// Whether a controller made for `form` with these profiles is left to games as it is
+    /// whatever profile is in use.
+    pub fn always_native(&self, form: Form) -> bool {
         self.native || form.left_as_is() && !self.xbox
+    }
+
+    /// Whether a controller made for `form` with these profiles is left to games as it is while
+    /// `program` is in front and the programs `open` are running: always, for the profile in use
+    /// then, or for a program of a native profile being open. A profile picked by hand for the
+    /// program in front wins over that program's own.
+    pub fn keeps_native(&self, form: Form, program: &str, open: &[String]) -> bool {
+        let picked_away = |x: &String| self.picked_for.as_deref() == Some(x.as_str());
+        self.always_native(form)
+            || self.for_program(program).native
+            || self.list.iter().filter(|p| p.native).flat_map(|p| &p.programs).any(|x| open.contains(x) && !picked_away(x))
+    }
+
+    /// The programs whose being open keeps the controller native.
+    pub fn native_programs(&self) -> impl Iterator<Item = &String> {
+        self.list.iter().filter(|p| p.native).flat_map(|p| &p.programs)
     }
 
     pub fn active(&self) -> &Profile {
@@ -798,6 +823,7 @@ impl Profiles {
             Edit::Select(i) if i < self.list.len() => self.active = i,
             Edit::Select(_) => {}
             Edit::Native(on) => self.native = on,
+            Edit::NativeProfile(on) => self.active_mut().native = on,
             Edit::NativeLight(on) => self.native_light = on,
             Edit::MicControl(on) => self.mic_control = on,
             Edit::Xbox(on) => (self.xbox, self.native) = (on, false),
@@ -1430,13 +1456,36 @@ mod tests {
     }
 
     #[test]
+    fn a_profile_can_keep_the_controller_native_while_it_is_in_use() {
+        let mut p = Profiles::new("Xbox".into());
+        p.apply(Edit::Add("Native".into()));
+        p.apply(Edit::NativeProfile(true));
+        p.apply(Edit::AddProgram(1, r"C:\Games\Uncharted\u4.exe".into()));
+        p.apply(Edit::Select(0));
+        assert!(!p.always_native(Form::Gamepad) && !p.is_default());
+        assert!(!p.keeps_native(Form::Gamepad, "explorer.exe", &[]), "the profile picked is an Xbox one");
+        assert!(p.keeps_native(Form::Gamepad, "u4.exe", &[]), "the game's own profile is native");
+        let open = ["u4.exe".to_string()];
+        assert!(p.keeps_native(Form::Gamepad, "explorer.exe", &open), "native from the moment the game is open");
+        assert_eq!(p.native_programs().collect::<Vec<_>>(), ["u4.exe"]);
+        p.picked_for = Some("u4.exe".into());
+        assert!(!p.keeps_native(Form::Gamepad, "u4.exe", &open), "one picked by hand for the game wins");
+        let back: Profiles = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert!(back.sanitised().list[1].native, "it is saved");
+        p.apply(Edit::Select(1));
+        assert!(p.keeps_native(Form::Gamepad, "", &[]));
+        p.apply(Edit::NativeProfile(false));
+        assert!(!p.list[1].native);
+    }
+
+    #[test]
     fn a_flight_stick_is_left_as_it_is_until_made_an_xbox_controller() {
         let mut p = Profiles::default();
-        assert!(p.keeps_native(Form::FlightStick) && !p.keeps_native(Form::Gamepad));
+        assert!(p.always_native(Form::FlightStick) && !p.always_native(Form::Gamepad));
         p.apply(Edit::Xbox(true));
-        assert!(!p.keeps_native(Form::FlightStick) && !p.is_default(), "the choice must be saved");
+        assert!(!p.always_native(Form::FlightStick) && !p.is_default(), "the choice must be saved");
         p.apply(Edit::Xbox(false));
-        assert!(p.keeps_native(Form::FlightStick) && p.is_default());
+        assert!(p.always_native(Form::FlightStick) && p.is_default());
         p.apply(Edit::Native(true));
         p.apply(Edit::Xbox(true));
         assert!(!p.native, "one switch, one meaning");

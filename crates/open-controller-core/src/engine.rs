@@ -159,6 +159,9 @@ pub enum Command {
     /// The program in front changed (its executable's name, lowercase): profiles that name it
     /// take over.
     Foreground(String),
+    /// The programs open that a profile with native mode names, sorted: their controllers are
+    /// left as they are from the moment the program starts, before it comes to the front.
+    Running(Vec<String>),
     /// Two controllers trade players: each takes the other's virtual controller, so no game
     /// sees a controller leave.
     SwapPlayers(PadKey, PadKey),
@@ -333,10 +336,10 @@ struct SlotState {
 }
 
 impl SlotState {
-    /// Whether its controller is kept native: no virtual controller, not hidden, and nothing
-    /// written to it.
-    fn native(&self, profiles: &HashMap<String, Profiles>) -> bool {
-        native(profiles, &self.model.store, self.model.form)
+    /// Whether its controller is kept native while `foreground` is in front: no virtual
+    /// controller, not hidden, and nothing written to it.
+    fn native(&self, profiles: &HashMap<String, Profiles>, foreground: &str, running: &[String]) -> bool {
+        native(profiles, &self.model.store, self.model.form, foreground, running)
     }
 }
 
@@ -718,6 +721,8 @@ struct Core {
     /// The program in front, which can switch profiles. Changed only through `set_foreground`, as
     /// `profiles` is through `set_profiles`.
     foreground: String,
+    /// The programs open that a profile with native mode names (`Command::Running`).
+    running: Vec<String>,
     /// The handheld PC this is, if any, and what its built-in controller's own buttons hold.
     handheld: Option<&'static handheld::Machine>,
     handheld_rx: Receiver<handheld::Held>,
@@ -912,6 +917,7 @@ impl Core {
             macro_held: HashMap::new(),
             started: Instant::now(),
             foreground: String::new(),
+            running: Vec::new(),
             handheld: handheld.machine,
             handheld_rx: handheld.rx,
             handheld_held: Rc::default(),
@@ -1092,7 +1098,10 @@ impl Core {
                 }
                 let profiles = profiles.sanitised();
                 let form = self.form_of(&store);
-                let (was_native, now_native) = (native(&self.profiles, &store, form), profiles.keeps_native(form));
+                let (was_native, now_native) = (
+                    native(&self.profiles, &store, form, &self.foreground, &self.running),
+                    profiles.keeps_native(form, &self.foreground, &self.running),
+                );
                 let was_output = self.output_of(&store);
                 self.set_profiles(&store, profiles);
                 if was_native != now_native {
@@ -1106,13 +1115,21 @@ impl Core {
             Command::Foreground(program) if program == self.foreground => return,
             Command::Foreground(program) => {
                 let before: Vec<(DeviceId, usize)> = self.in_use_by_device();
+                let natives = self.natives();
                 self.set_foreground(program);
+                self.natives_changed(natives);
                 // Only controllers whose profile in use changed are touched.
                 let devices: Vec<DeviceId> = self.in_use_by_device().into_iter().filter(|x| !before.contains(x)).map(|(d, _)| d).collect();
                 for &d in &devices {
                     self.release_keys(self.owner_of(d));
                 }
                 self.profiles_changed(&devices);
+            }
+            Command::Running(programs) if programs == self.running => return,
+            Command::Running(programs) => {
+                let natives = self.natives();
+                self.running = programs;
+                self.natives_changed(natives);
             }
             Command::SwapPlayers(PadKey::Slot(a), PadKey::Slot(b)) if a != b => self.swap(SlotId(a), SlotId(b)),
             Command::SwapPlayers(..) => {}
@@ -1300,7 +1317,22 @@ impl Core {
     /// Whether the slot's controller is kept native: no virtual controller, not hidden, and
     /// nothing written to it.
     fn is_native(&self, s: SlotId) -> bool {
-        self.slots.get(&s).is_some_and(|x| x.native(&self.profiles))
+        self.slots.get(&s).is_some_and(|x| x.native(&self.profiles, &self.foreground, &self.running))
+    }
+
+    /// Whether the controllers kept under each store with a slot are kept native now.
+    fn natives(&self) -> HashMap<String, bool> {
+        self.slots.values().map(|x| (x.model.store.clone(), x.native(&self.profiles, &self.foreground, &self.running))).collect()
+    }
+
+    /// After the program in front or the programs open changed: the controllers that a profile
+    /// with native mode now keeps native, or no longer does, are made so.
+    fn natives_changed(&mut self, before: HashMap<String, bool>) {
+        for (store, now) in self.natives() {
+            if before.get(&store).is_some_and(|&was| was != now) {
+                self.set_native(&store, now);
+            }
+        }
     }
 
     fn target(&self, s: SlotId) -> Option<&Target> {
@@ -2019,7 +2051,7 @@ impl Core {
     fn hand_over(&mut self, identity: &Identity, model: &Model) {
         let fits = |c: &Core, s: SlotId| {
             c.slots.get(&s).is_some_and(|x| {
-                x.native(&c.profiles) == native(&c.profiles, &model.store, model.form)
+                x.native(&c.profiles, &c.foreground, &c.running) == native(&c.profiles, &model.store, model.form, &c.foreground, &c.running)
                     && c.output_of(&x.model.store) == c.output_of(&model.store)
             })
         };
@@ -2335,7 +2367,7 @@ impl Core {
         // Half a second on, half off.
         let blink_off = now.duration_since(self.started).as_millis() % 1000 >= 500;
         let default = Profile::default();
-        let slot_native = |s: SlotId| self.slots.get(&s).is_some_and(|x| x.native(&self.profiles));
+        let slot_native = |s: SlotId| self.slots.get(&s).is_some_and(|x| x.native(&self.profiles, &self.foreground, &self.running));
         let target = |s: SlotId| self.slots.get(&s).and_then(|x| x.target.as_ref());
         for (&id, p) in self.phys.iter_mut() {
             // Where controllers stay as they are, their lights are still OpenController's to set.
@@ -3325,10 +3357,12 @@ fn gyro_moved(shown: Option<[f32; 3]>, now: Option<[f32; 3]>) -> bool {
     }
 }
 
-/// Whether the controllers kept under `store`, made for `form`, are kept native: by choice, or
-/// for not being gamepads until made Xbox controllers.
-fn native(profiles: &HashMap<String, Profiles>, store: &str, form: Form) -> bool {
-    profiles.get(store).map_or(form.left_as_is(), |p| p.keeps_native(form))
+/// Whether the controllers kept under `store`, made for `form`, are kept native while
+/// `foreground` is in front and the programs `running` are open: by choice, for a profile with
+/// native mode in use or with its program open, or for not being gamepads until made Xbox
+/// controllers.
+fn native(profiles: &HashMap<String, Profiles>, store: &str, form: Form, foreground: &str, running: &[String]) -> bool {
+    profiles.get(store).map_or(form.left_as_is(), |p| p.keeps_native(form, foreground, running))
 }
 
 /// Whether some controller's profile in use while `foreground` is in front sends its motion to
@@ -3404,12 +3438,12 @@ mod tests {
     #[test]
     fn only_a_store_kept_native_is_native() {
         let mut profiles = HashMap::new();
-        assert!(!native(&profiles, "model:054c:0ce6", Form::Gamepad), "nothing saved is an Xbox controller");
+        assert!(!native(&profiles, "model:054c:0ce6", Form::Gamepad, "", &[]), "nothing saved is an Xbox controller");
         let mut p = Profiles::default();
         p.apply(Edit::Native(true));
         profiles.insert("model:054c:0ce6".to_string(), p);
-        assert!(native(&profiles, "model:054c:0ce6", Form::Gamepad));
-        assert!(!native(&profiles, "serial:aa:bb", Form::Gamepad));
+        assert!(native(&profiles, "model:054c:0ce6", Form::Gamepad, "", &[]));
+        assert!(!native(&profiles, "serial:aa:bb", Form::Gamepad, "", &[]));
     }
 
     #[test]
@@ -3443,11 +3477,11 @@ mod tests {
     #[test]
     fn a_flight_stick_is_native_until_made_an_xbox_controller() {
         let mut profiles = HashMap::new();
-        assert!(native(&profiles, "model:046d:c215", Form::FlightStick), "nothing saved leaves it to the games made for it");
+        assert!(native(&profiles, "model:046d:c215", Form::FlightStick, "", &[]), "nothing saved leaves it to the games made for it");
         let mut p = Profiles::default();
         p.apply(Edit::Xbox(true));
         profiles.insert("model:046d:c215".to_string(), p);
-        assert!(!native(&profiles, "model:046d:c215", Form::FlightStick));
+        assert!(!native(&profiles, "model:046d:c215", Form::FlightStick, "", &[]));
     }
 
     #[test]

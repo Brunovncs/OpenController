@@ -410,6 +410,46 @@ impl MainView {
         cx.notify();
     }
 
+    /// Gives a program to profile `i`. One that another profile had moves here, as a program
+    /// switches on one profile only, and the menu says so.
+    fn add_program(&mut self, key: PadKey, i: usize, program: &str, cx: &mut Context<Self>) {
+        let text = self.model.read(cx).text();
+        let name = profile::program_name(program);
+        let had = self.pad(key, cx).and_then(|pad| {
+            let from = pad.profiles.list.iter().position(|p| p.programs.contains(&name)).filter(|&j| j != i)?;
+            Some(profile_label(text, &pad, from))
+        });
+        self.edit_now(key, Edit::AddProgram(i, name.clone()), cx);
+        if let Some(m) = self.page.profile_menu.as_mut() {
+            m.notice = had.map(|from| (fill(&fill(text.profiles.program_moved, &name), from), false));
+        }
+    }
+
+    /// Adds a program to profile `i` from its file, picked in the system's file dialog, so the
+    /// game need not be running. On Windows only an `.exe` is a program a profile can name.
+    fn choose_program(&mut self, key: PadKey, i: usize, cx: &mut Context<Self>) {
+        let text = self.model.read(cx).text();
+        let picked = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else { return };
+            let Some(path) = paths.into_iter().next() else { return };
+            let _ = this.update(cx, |this, cx| {
+                if let Some(m) = this.page.profile_menu.as_mut() {
+                    m.picker = None;
+                    m.notice = None;
+                }
+                if cfg!(windows) && !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) {
+                    if let Some(m) = this.page.profile_menu.as_mut() {
+                        m.notice = Some((text.profiles.not_a_program.to_string(), true));
+                    }
+                    return cx.notify();
+                }
+                this.add_program(key, i, &path.to_string_lossy(), cx);
+            });
+        })
+        .detach();
+    }
+
     /// Offers the programs open now, listed away from the interface thread: that walks every
     /// window and asks each one's process for its name.
     fn list_programs(&mut self, cx: &mut Context<Self>) {
@@ -525,7 +565,8 @@ impl MainView {
         let text = self.model.read(cx).text();
         let key = pad.key;
         let kept = kept_native(pad);
-        let assignable = pad.store.is_some() && !kept;
+        // A profile that keeps it native while in use leaves the profiles to pick from.
+        let assignable = pad.store.is_some() && !pad.profiles.always_native(pad.form);
         // Any controller with a place for its name, an XInput one too (`name_store`).
         let renamable = pad.store.is_some() || pad.name_store.is_some();
 
@@ -749,8 +790,10 @@ impl MainView {
     fn native_row(&self, pad: &PadView, text: &'static Text, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
         let key = pad.key;
-        let on = kept_native(pad);
+        let on = pad.profiles.always_native(pad.form);
         let hiding = self.model.read(cx).snapshot.hiding;
+        // Native now for a profile with native mode, which this switch does not turn off.
+        let by_profile = (!on && kept_native(pad)).then_some(text.profiles.native_now);
         // A flight stick or a wheel is kept native until made an Xbox controller, its own switch.
         let left_as_is = pad.form.left_as_is();
         let edit = if left_as_is { Edit::Xbox(on) } else { Edit::Native(!on) };
@@ -768,7 +811,16 @@ impl MainView {
             .hover(move |s| s.bg(t.layer_hover))
             .on_click(cx.listener(move |this, _, _, cx| this.edit_now(key, edit.clone(), cx)))
             .reach_switch(text.keep_native, on, &t)
-            .child(labelled(body(text.keep_native, t.text), notes.into_iter().flatten().collect::<Vec<_>>().join(" "), &t).flex_1())
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .gap(px(2.))
+                    .child(labelled(body(text.keep_native, t.text), notes.into_iter().flatten().collect::<Vec<_>>().join(" "), &t))
+                    // In sight, not in the tip: the switch is off while the controller is native.
+                    .children(by_profile.map(|n| caption(n, t.text2))),
+            )
             .child(crate::widgets::switch(on, text.on, text.off, &t))
             .into_any_element()
     }
@@ -811,6 +863,8 @@ impl MainView {
         let t = self.theme;
         let key = pad.key;
         let count = pad.profiles.list.len();
+        // Only a controller with a slot can be made an Xbox controller or left as it is.
+        let slot = matches!(pad.key, PadKey::Slot(_));
         let mut list = div().flex().flex_col().gap(px(2.));
         for (i, p) in pad.profiles.list.iter().enumerate() {
             let on = i == pad.profiles.active;
@@ -839,6 +893,7 @@ impl MainView {
                     }))
                     .child(div().w(px(16.)).child(if on { icon(glyph::CHECK, 12., t.accent) } else { div() }))
                     .child(name)
+                    .when(p.native && slot, |d| d.child(chip(text.kept_native, t.accent, t.accent_soft)))
                     .child(icon_button(("rename", i), glyph::EDIT, text.a11y.rename_profile, &t).size(px(28.)).on_click(cx.listener(
                         move |this, _, window, cx| {
                             cx.stop_propagation();
@@ -957,7 +1012,7 @@ impl MainView {
                             if let Some(m) = this.page.profile_menu.as_mut() {
                                 m.picker = None;
                             }
-                            this.edit_now(key, Edit::AddProgram(i, name.clone()), cx);
+                            this.add_program(key, i, &name, cx);
                         })),
                 );
             }
@@ -984,17 +1039,58 @@ impl MainView {
                         text.programs_hint,
                         &t,
                     ))
-                    .child(button("add-program", text.add_program, Kind::Subtle, &t).text_color(t.accent).on_click(cx.listener(
-                        |this, _, _, cx| {
-                            if this.page.profile_menu.as_mut().and_then(|m| m.picker.take()).is_none() {
-                                this.list_programs(cx);
-                            }
-                            cx.notify();
-                        },
-                    ))),
+                    // A profile names up to MAX_PROGRAMS: once full, one goes before another comes.
+                    .when(programs.len() < profile::MAX_PROGRAMS, |d| {
+                        d.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.))
+                                .child(
+                                    button("choose-program", text.profiles.choose_file, Kind::Subtle, &t)
+                                        .on_click(cx.listener(move |this, _, _, cx| this.choose_program(key, i, cx))),
+                                )
+                                .child(button("add-program", text.add_program, Kind::Subtle, &t).text_color(t.accent).on_click(
+                                    cx.listener(|this, _, _, cx| {
+                                        if this.page.profile_menu.as_mut().and_then(|m| m.picker.take()).is_none() {
+                                            this.list_programs(cx);
+                                        }
+                                        cx.notify();
+                                    }),
+                                )),
+                        )
+                    }),
             )
             .when(!programs.is_empty(), |d| d.child(chips))
             .children(picker.map(|p| crate::motion::enter(p, "picker")))
+            .when(matches!(pad.key, PadKey::Slot(_)), |d| d.child(self.native_profile_row(pad, text, cx)))
+            .into_any_element()
+    }
+
+    /// The switch that keeps the controller native while the profile picked is in use.
+    fn native_profile_row(&self, pad: &PadView, text: &'static Text, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.theme;
+        let key = pad.key;
+        let on = pad.profiles.active().native;
+        let hint = if self.model.read(cx).snapshot.hiding {
+            text.profiles.native_hint.to_string()
+        } else {
+            format!("{} {}", text.profiles.native_hint, text.native_not_hidden)
+        };
+        div()
+            .id("native-profile")
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .mt(px(4.))
+            .pt(px(10.))
+            .border_t_1()
+            .border_color(t.stroke)
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| this.edit_now(key, Edit::NativeProfile(!on), cx)))
+            .reach_switch(text.profiles.native, on, &t)
+            .child(labelled(body(text.profiles.native, t.text), hint, &t).flex_1())
+            .child(crate::widgets::switch(on, text.on, text.off, &t))
             .into_any_element()
     }
 

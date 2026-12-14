@@ -9,6 +9,8 @@ plays with OpenController, and whether settings carry over.
 - Linux: OpenController added to your desktop's Autostart by hand now starts in the tray at sign-in too, without opening the window. This works on Plasma, GNOME and other desktops that start their session with systemd.
 - On a controller's page, pressing a button on its back turns the drawing over, and pressing one on the front turns it back.
 - Linux: the 8BitDo Ultimate 2C Wireless over Bluetooth is known by its name when the system gives it no IDs, so L4 and R4 work and it shows under its own name.
+- Profiles: Choose a file adds a game to a profile from its .exe, without running it first.
+- Profiles: Native mode with this profile leaves the controller as it is while that profile is in use or one of its games is open. It switches as the game starts, so a game that knows a DualSense or a Switch Pro Controller finds it, and the rest keep the Xbox controller.
 
 ## 1.0.3
 

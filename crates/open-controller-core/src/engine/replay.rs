@@ -64,6 +64,10 @@ enum Step {
     Native { id: u32, on: bool },
     /// The bus keeps the virtual controllers asked for from finishing, or lets them.
     HoldPlugs(bool),
+    /// Another program comes to the front, as the resident process tells.
+    Foreground(String),
+    /// The programs of profiles with native mode open now, as the resident process tells.
+    Running(Vec<String>),
 }
 
 /// What the stand-in for SDL holds: the controllers connected and the news not read yet.
@@ -279,6 +283,14 @@ impl Replay {
                 self.pass();
             }
             Step::HoldPlugs(on) => self.bus.hold(on),
+            Step::Foreground(program) => {
+                self.core.command(Command::Foreground(program), self.now);
+                self.pass();
+            }
+            Step::Running(programs) => {
+                self.core.command(Command::Running(programs), self.now);
+                self.pass();
+            }
         }
     }
 
@@ -481,6 +493,41 @@ fn a_controller_made_native_while_its_virtual_one_is_plugged_in_gets_none() {
     let serial = r.serial(s).expect("a virtual controller");
     assert_eq!(r.plugged(), [serial]);
     assert_eq!(r.shows(serial), Some(holding(A)));
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_profile_kept_native_lets_go_of_the_controller_while_its_game_is_open() {
+    use crate::profile::Edit;
+    let mut r = Replay::new();
+    r.play(r#"[{"Foreground": "explorer.exe"}, {"Connect": {"id": 1, "pad": {"serial": "aa:bb:cc:dd:ee:01"}}}, {"Wait": 50}]"#);
+    let s = r.slot_of(1).expect("a slot");
+    let first = r.serial(s).expect("a virtual controller");
+    let store = r.core.phys[&1].model.store.clone();
+    let mut profiles = Profiles::default();
+    profiles.apply(Edit::Add("Native".into()));
+    profiles.apply(Edit::NativeProfile(true));
+    profiles.apply(Edit::AddProgram(1, "game.exe".into()));
+    profiles.apply(Edit::Select(0));
+    r.core.command(Command::SetProfiles(store, profiles), r.now);
+    r.play(r#"[{"Wait": 20}]"#);
+    assert_eq!(r.serial(s), Some(first), "the profile in use is still an Xbox one");
+    r.play(r#"[{"Foreground": "game.exe"}, {"Wait": 50}, {"Hold": {"id": 1, "buttons": 1}}]"#);
+    assert_eq!(r.role(s), Some(Role::KeptNative));
+    assert!(r.plugged().is_empty(), "games see the controller itself");
+    r.play(r#"[{"Foreground": "explorer.exe"}, {"Wait": 50}, {"Hold": {"id": 1, "buttons": 1}}]"#);
+    let serial = r.serial(s).expect("an Xbox controller again");
+    assert_eq!(r.plugged(), [serial]);
+    assert_eq!(r.shows(serial), Some(holding(A)));
+    // Started behind the program in front, as from a launcher: native already, so a game that
+    // looks for controllers only as it starts finds this one.
+    r.play(r#"[{"Running": ["game.exe"]}, {"Wait": 50}]"#);
+    assert_eq!(r.role(s), Some(Role::KeptNative));
+    assert!(r.plugged().is_empty());
+    r.play(r#"[{"Foreground": "game.exe"}, {"Wait": 20}, {"Foreground": "explorer.exe"}, {"Wait": 20}]"#);
+    assert_eq!(r.role(s), Some(Role::KeptNative), "still native behind another program while the game is open");
+    r.play(r#"[{"Running": []}, {"Wait": 50}]"#);
+    assert!(r.serial(s).is_some(), "the game closed: an Xbox controller again");
 }
 
 #[cfg(not(target_os = "macos"))]

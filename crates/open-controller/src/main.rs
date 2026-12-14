@@ -81,6 +81,8 @@ pub struct Input {
     watching: AtomicBool,
     focused: AtomicBool,
     foreground: Mutex<Option<String>>,
+    /// The programs of profiles with native mode open, as last told.
+    running: Mutex<Vec<String>>,
 }
 
 impl Input {
@@ -92,6 +94,7 @@ impl Input {
             watching: AtomicBool::new(false),
             focused: AtomicBool::new(true),
             foreground: Mutex::new(None),
+            running: Mutex::new(Vec::new()),
         }
     }
 
@@ -104,6 +107,7 @@ impl Input {
             }
             Command::Focused(on) => self.focused.store(*on, Ordering::Release),
             Command::Foreground(p) => *self.foreground.lock().unwrap_or_else(PoisonError::into_inner) = Some(p.clone()),
+            Command::Running(p) => p.clone_into(&mut self.running.lock().unwrap_or_else(PoisonError::into_inner)),
             _ => {}
         }
         if let Some(e) = self.engine.read().unwrap_or_else(PoisonError::into_inner).as_ref() {
@@ -139,6 +143,10 @@ impl Input {
         }
         if let Some(p) = self.foreground.lock().unwrap_or_else(PoisonError::into_inner).clone() {
             engine.send(Command::Foreground(p));
+        }
+        let running = self.running.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        if !running.is_empty() {
+            engine.send(Command::Running(running));
         }
         *slot = Some(engine);
     }
@@ -249,6 +257,16 @@ impl Control {
             return;
         };
         self.engine.send(Command::SetProfiles(store.to_string(), profiles));
+    }
+
+    /// The programs that keep a controller native while they are open: those of every profile
+    /// with native mode.
+    pub fn native_programs(&self) -> Vec<String> {
+        let Ok(s) = self.settings.lock() else { return Vec::new() };
+        let mut all: Vec<String> = s.controllers.values().flat_map(|p| p.native_programs()).cloned().collect();
+        all.sort();
+        all.dedup();
+        all
     }
 
     /// The program in front changed. A profile picked with a button for the one before lets go,
@@ -633,6 +651,7 @@ fn main() {
     });
     let _ = CONTROL.set(control.clone());
     save_when_changed(control.clone(), changed);
+    foreground::watch_open();
     #[cfg(windows)]
     windows::follow_console(control.clone());
     #[cfg(not(windows))]
