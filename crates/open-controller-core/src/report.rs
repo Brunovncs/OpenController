@@ -64,7 +64,55 @@ pub struct Diagnosis {
     /// `None` for a controller without a gyro.
     #[serde(default)]
     pub gyro: Option<GyroFacts>,
+    /// `None` for a controller without a light bar.
+    #[serde(default)]
+    pub light: Option<LightFacts>,
+    /// Which of its profiles is in use and what put it there, `None` for one without profiles.
+    #[serde(default)]
+    pub profile: Option<String>,
+    /// Programs running that read controllers too (see [`CONTROLLER_PROGRAMS`]): the usual reason
+    /// a game sees a controller twice, or a light or rumble is not the one set.
+    #[serde(default)]
+    pub programs: Vec<String>,
+    /// On Windows, the programs HidHide lets see hidden controllers, by file name. `None` where
+    /// there is no HidHide to ask.
+    #[serde(default)]
+    pub hidhide_allowed: Option<Vec<String>>,
 }
+
+/// The light bar of a controller, as the engine sets it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LightFacts {
+    /// The profile's light, as `Debug` prints it, and its brightness in percent.
+    pub wanted: String,
+    pub brightness: u8,
+    /// Whether OpenController sets it now: not while the controller is left native to games.
+    pub ours: bool,
+    /// The colour last sent, how long after the controller arrived the first one went, and how
+    /// many went since.
+    pub last: Option<[u8; 3]>,
+    pub first_after_ms: Option<u64>,
+    pub sent: u32,
+}
+
+/// Programs that read controllers themselves, by file name as [`crate::proc::running`] matches
+/// them: remappers, Steam, streaming hosts.
+#[cfg(windows)]
+pub const CONTROLLER_PROGRAMS: &[&str] = &[
+    "steam.exe",
+    "ds4windows.exe",
+    "dsx.exe",
+    "rewasd.exe",
+    "rewasdengine.exe",
+    "x360ce.exe",
+    "joytokey.exe",
+    "antimicrox.exe",
+    "betterjoy.exe",
+    "inputmapper.exe",
+    "parsecd.exe",
+];
+#[cfg(not(windows))]
+pub const CONTROLLER_PROGRAMS: &[&str] = &["steam", "antimicrox", "inputplumber", "joycond"];
 
 /// Where the gyro of a controller stands, as the engine sees it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

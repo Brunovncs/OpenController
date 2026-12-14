@@ -385,7 +385,7 @@ fn pressing() -> RawInput {
 
 /// What SDL might say about an example controller, for the report dialog in `--demo`.
 pub fn diagnosis(p: &PadView) -> open_controller_core::report::Diagnosis {
-    use open_controller_core::report::{Diagnosis, Facts, GyroFacts};
+    use open_controller_core::report::{Diagnosis, Facts, GyroFacts, LightFacts};
     let mode = p.profile().gyro.mode;
     if p.role == Role::Unmapped {
         return Diagnosis {
@@ -403,7 +403,7 @@ pub fn diagnosis(p: &PadView) -> open_controller_core::report::Diagnosis {
                 ..Facts::default()
             },
             log: vec![format!("     0.4s  joystick without a gamepad mapping {:04x}:{:04x} \"{}\" (example)", p.vendor, p.product, p.name)],
-            gyro: None,
+            ..Diagnosis::default()
         };
     }
     Diagnosis {
@@ -442,5 +442,16 @@ pub fn diagnosis(p: &PadView) -> open_controller_core::report::Diagnosis {
             air_mouse: None,
             output: Some(format!("{:?}", p.profiles.output)),
         }),
+        light: p.features.light_bar.then(|| LightFacts {
+            wanted: format!("{:?}", p.profile().light),
+            brightness: p.profile().brightness,
+            ours: true,
+            last: Some([0, 0, 64]),
+            first_after_ms: Some(40),
+            sent: 1,
+        }),
+        profile: Some("1 of 1, unnamed, picked".into()),
+        programs: Vec::new(),
+        hidhide_allowed: Some(vec!["open-controller.exe".into()]),
     }
 }

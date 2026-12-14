@@ -13,7 +13,7 @@ use open_controller_core::lab::{EffectMode, TriggerEffect};
 use open_controller_core::mapping::{PadState, RawInput};
 use open_controller_core::platform::VirtualDriver;
 use open_controller_core::profile::{Edit, Profiles};
-use open_controller_core::report::{Diagnosis, Facts, GyroFacts};
+use open_controller_core::report::{Diagnosis, Facts, GyroFacts, LightFacts};
 use open_controller_core::{Driver, Live, LivePad, PadKey, PadView, Role, Snapshot};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -236,6 +236,10 @@ fn samples() -> Vec<String> {
         facts: Facts { vendor: 0x054c, product: 0x0ce6, ..Facts::default() },
         log: vec!["     1.0s  added 054c:0ce6".into()],
         gyro: Some(GyroFacts::default()),
+        light: Some(LightFacts { last: Some([0, 0, 64]), first_after_ms: Some(400), sent: 1, ..LightFacts::default() }),
+        profile: Some("1 of 1, unnamed, picked".into()),
+        programs: vec!["steam.exe".into()],
+        hidhide_allowed: Some(vec!["open-controller.exe".into()]),
     };
     let effect = TriggerEffect { mode: EffectMode::Resistance, ..TriggerEffect::default() };
     let window = [

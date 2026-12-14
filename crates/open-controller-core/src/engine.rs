@@ -22,7 +22,7 @@ use crate::platform::{
 };
 use crate::plug::Plugger;
 use crate::profile::{self, GyroMode, Output, Profile, Profiles};
-use crate::report::{Diagnosis, GyroFacts};
+use crate::report::{Diagnosis, GyroFacts, LightFacts};
 use crate::roster::{Attached, DeviceId, Roster, SlotId};
 use crate::rt;
 use crate::sdl::{Event, Sdl};
@@ -251,6 +251,19 @@ impl Engine {
         self.send(Command::Diagnose(key, tx));
         let (mut d, path) = rx.recv_timeout(Duration::from_secs(2)).ok()??;
         d.facts.devices = devnode::ancestry(&path);
+        let known: Vec<String> = crate::report::CONTROLLER_PROGRAMS.iter().map(|p| p.to_string()).collect();
+        d.programs = crate::proc::running(&known);
+        #[cfg(windows)]
+        {
+            d.hidhide_allowed = crate::hidhide::HidHide::open().and_then(|h| h.whitelist()).ok().map(|list| {
+                // By file name, once each: the same program is often let in from several
+                // folders.
+                let mut names: Vec<String> = list.iter().map(|p| profile::program_name(p)).collect();
+                names.sort();
+                names.dedup();
+                names
+            });
+        }
         #[cfg(target_os = "linux")]
         {
             d.facts.nodes = crate::linux::grab::node_states(&path);
@@ -389,6 +402,11 @@ struct Phys {
     power: Power,
     /// The colour last given its light bar.
     led: Option<[u8; 3]>,
+    /// When it arrived, when its light bar was first given a colour and how many were sent since,
+    /// for a report.
+    arrived: Instant,
+    led_first: Option<Instant>,
+    led_sends: u32,
     /// The colour last sent to a DualShock 4 with the rumble in one report, and when.
     ds4_light: Option<([u8; 3], Instant)>,
     motion: MotionState,
@@ -1174,12 +1192,21 @@ impl Core {
                                 .map(|d| format!("{d}, tilt {}", profile.is_some_and(|pr| pr.gyro.tilt))),
                             output: Some(format!("{:?}", self.output_of(&p.model.store))),
                         });
-                        Some((p.pad.facts(), gyro, p.path.clone()))
+                        let light = p.model.features.light_bar.then(|| LightFacts {
+                            wanted: profile.map_or("no profile".into(), |pr| format!("{:?}", pr.light)),
+                            brightness: profile.map_or(100, |pr| pr.brightness),
+                            ours: self.light_is_ours(p),
+                            last: p.led,
+                            first_after_ms: p.led_first.map(|t| t.duration_since(p.arrived).as_millis() as u64),
+                            sent: p.led_sends,
+                        });
+                        let extra = Diagnosis { gyro, light, profile: self.profile_in_use(p), ..Diagnosis::default() };
+                        Some((p.pad.facts(), extra, p.path.clone()))
                     }
-                    None => self.unmapped.get(&d).map(|u| (self.sdl.joystick_facts(d), None, u.path.clone())),
+                    None => self.unmapped.get(&d).map(|u| (self.sdl.joystick_facts(d), Diagnosis::default(), u.path.clone())),
                 });
-                let _ =
-                    reply.send(found.map(|(facts, gyro, path)| (Diagnosis { facts, log: self.log.iter().cloned().collect(), gyro }, path)));
+                let _ = reply
+                    .send(found.map(|(facts, extra, path)| (Diagnosis { facts, log: self.log.iter().cloned().collect(), ..extra }, path)));
                 return;
             }
             Command::SetVirtualDriver(_) if !DRIVER_CHOICE => {}
@@ -1937,6 +1964,9 @@ impl Core {
             kind: Kind::Pending,
             state: PadState::default(),
             led: None,
+            arrived: Instant::now(),
+            led_first: None,
+            led_sends: 0,
             ds4_light: None,
             motion: MotionState::default(),
             raw: RawInput::default(),
@@ -2373,6 +2403,7 @@ impl Core {
         let default = Profile::default();
         let slot_native = |s: SlotId| self.slots.get(&s).is_some_and(|x| x.native(&self.profiles, &self.foreground, &self.running));
         let target = |s: SlotId| self.slots.get(&s).and_then(|x| x.target.as_ref());
+        let mut first_lit = Vec::new();
         for (&id, p) in self.phys.iter_mut() {
             // Where controllers stay as they are, their lights are still OpenController's to set.
             let player = match p.kind {
@@ -2418,6 +2449,11 @@ impl Core {
             if p.led != Some(color) {
                 p.pad.set_led(color);
                 p.led = Some(color);
+                p.led_sends = p.led_sends.saturating_add(1);
+                if p.led_first.is_none() {
+                    p.led_first = Some(now);
+                    first_lit.push(format!("{:04x}:{:04x} light set to #{}", p.model.vendor, p.model.product, hex(color)));
+                }
                 self.input_changed = true;
             }
             // Copies of the DualShock 4 take the light only with the rumble. Only while the rumble
@@ -2436,6 +2472,34 @@ impl Core {
                 p.ds4_light = Some((color, now));
             }
         }
+        for line in first_lit {
+            self.note(line);
+        }
+    }
+
+    /// Whether OpenController sets a controller's light now: not while it is left native to games,
+    /// unless its owner asked for the light anyway.
+    fn light_is_ours(&self, p: &Phys) -> bool {
+        match p.kind {
+            Kind::Slot(s) => {
+                !self.slots.get(&s).is_some_and(|x| x.native(&self.profiles, &self.foreground, &self.running))
+                    || self.profiles.get(&p.model.store).is_some_and(|x| x.native_light)
+            }
+            Kind::Native => !VIRTUAL_PADS,
+            _ => false,
+        }
+    }
+
+    /// For a report: which of a controller's profiles is in use, and what put it there.
+    fn profile_in_use(&self, p: &Phys) -> Option<String> {
+        let pr = self.profiles.get(&p.model.store)?;
+        let i = pr.in_use(&self.foreground);
+        let name = if pr.list[i].name.is_empty() { "unnamed".to_string() } else { format!("{:?}", pr.list[i].name) };
+        let by_program = !self.foreground.is_empty()
+            && pr.picked_for.as_deref() != Some(self.foreground.as_str())
+            && pr.list[i].programs.contains(&self.foreground);
+        let by = if by_program { format!("switched on by {}", self.foreground) } else { "picked".to_string() };
+        Some(format!("{} of {}, {name}, {by}", i + 1, pr.list.len()))
     }
 
     /// Lets go of every key an owner holds down: its controller left, or its assignments changed.
@@ -3409,6 +3473,11 @@ fn listed_layout(guid: &str) -> bool {
 
 fn dsu_source_key(store: &str, path: &str) -> String {
     if store.starts_with("model:") { format!("{store}@{path}") } else { store.to_string() }
+}
+
+/// `78ff00` for a light's colour.
+fn hex([r, g, b]: [u8; 3]) -> String {
+    format!("{r:02x}{g:02x}{b:02x}")
 }
 
 #[cfg(test)]

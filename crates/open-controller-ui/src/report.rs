@@ -398,6 +398,32 @@ fn hid_lines(h: &HidBytes) -> Vec<String> {
     out
 }
 
+/// What the profile asks of a controller's light, who sets it and what was last sent.
+fn light_lines(l: &report::LightFacts) -> Vec<String> {
+    let sent = match l.last {
+        Some([r, g, b]) => format!(
+            "last sent #{r:02x}{g:02x}{b:02x} · the first {} after it arrived · {} sent",
+            l.first_after_ms.map_or("at an unknown time".to_string(), |ms| format!("{:.1}s", ms as f32 / 1000.0)),
+            l.sent
+        ),
+        None => "nothing sent yet".to_string(),
+    };
+    vec![
+        format!("Profile asks for: {} · brightness {}", l.wanted, l.brightness),
+        format!("Set by: {} · {sent}", if l.ours { "OpenController" } else { "the game, as the controller is left native" }),
+    ]
+}
+
+/// The programs that read controllers too, and those HidHide lets see hidden ones.
+fn program_lines(running: &[String], allowed: Option<&[String]>) -> Vec<String> {
+    let list = |l: &[String]| if l.is_empty() { "none".to_string() } else { l.join(", ") };
+    let mut out = vec![format!("Running that read controllers: {}", list(running))];
+    if let Some(a) = allowed {
+        out.push(format!("Let past HidHide: {}", list(a)));
+    }
+    out
+}
+
 pub fn compose(r: &Report, diagnosis: Option<&Diagnosis>, snapshot: &Snapshot, lang: &str) -> String {
     let p = &r.pad;
     let mut s = String::new();
@@ -443,6 +469,9 @@ pub fn compose(r: &Report, diagnosis: Option<&Diagnosis>, snapshot: &Snapshot, l
     }
     if p.store.is_some() {
         let _ = writeln!(s, "Assignments of the profile in use: {}", assignments(&pr.bindings));
+    }
+    if let Some(profile) = diagnosis.and_then(|d| d.profile.as_ref()) {
+        let _ = writeln!(s, "Profile in use: {profile}");
     }
     let (bus, hider) = driver_names(snapshot.bus);
     let _ = writeln!(
@@ -565,6 +594,18 @@ pub fn compose(r: &Report, diagnosis: Option<&Diagnosis>, snapshot: &Snapshot, l
             }
         }
         let _ = writeln!(s, "{}", gyro_seen(r.gyro_readings, r.gyro_peak, r.aim_peak));
+    }
+    if let Some(l) = diagnosis.and_then(|d| d.light.as_ref()) {
+        let _ = writeln!(s, "\n== Light");
+        for line in light_lines(l) {
+            let _ = writeln!(s, "{line}");
+        }
+    }
+    if let Some(d) = diagnosis {
+        let _ = writeln!(s, "\n== Other programs");
+        for line in program_lines(&d.programs, d.hidhide_allowed.as_deref()) {
+            let _ = writeln!(s, "{line}");
+        }
     }
     if let Some(d) = diagnosis.filter(|d| !d.log.is_empty()) {
         let _ = writeln!(s, "\n== Controllers coming and going");
@@ -1057,6 +1098,33 @@ mod tests {
             "Read from the HID device itself, which macOS hides behind Apple's ids: 0079:0006 \"USB Joystick\", on the list as "
         ));
         assert_eq!(lines[1], "Descriptor, 4 bytes: 05 01 09 04");
+    }
+
+    #[test]
+    fn light_and_program_lines() {
+        let l = report::LightFacts {
+            wanted: "Color([120, 255, 0])".into(),
+            brightness: 100,
+            ours: true,
+            last: Some([120, 255, 0]),
+            first_after_ms: Some(420),
+            sent: 3,
+        };
+        assert_eq!(
+            light_lines(&l),
+            vec![
+                "Profile asks for: Color([120, 255, 0]) · brightness 100".to_string(),
+                "Set by: OpenController · last sent #78ff00 · the first 0.4s after it arrived · 3 sent".into(),
+            ]
+        );
+        let l = report::LightFacts { ours: false, last: None, ..l };
+        assert_eq!(light_lines(&l)[1], "Set by: the game, as the controller is left native · nothing sent yet");
+        let steam = vec!["steam.exe".to_string()];
+        assert_eq!(
+            program_lines(&steam, Some(&["open-controller.exe".to_string()])),
+            vec!["Running that read controllers: steam.exe".to_string(), "Let past HidHide: open-controller.exe".into()]
+        );
+        assert_eq!(program_lines(&[], None), vec!["Running that read controllers: none".to_string()]);
     }
 
     #[test]
