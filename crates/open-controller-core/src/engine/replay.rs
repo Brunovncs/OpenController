@@ -28,6 +28,8 @@ struct Spec {
     path: String,
     /// SDL takes it for an Xbox controller.
     xbox: bool,
+    /// It has a light bar.
+    light_bar: bool,
     /// What it holds as it comes.
     state: PadState,
 }
@@ -41,6 +43,7 @@ impl Default for Spec {
             serial: None,
             path: String::new(),
             xbox: false,
+            light_bar: false,
             state: PadState::default(),
         }
     }
@@ -75,6 +78,8 @@ enum Step {
 struct World {
     events: VecDeque<Event>,
     pads: HashMap<u32, (Spec, Option<i32>)>,
+    /// The lights sent to DualShock 4s with the rumble, by controller, in order.
+    ds4_lights: Vec<(u32, [u8; 3])>,
 }
 
 struct FakeInput(Rc<RefCell<World>>);
@@ -170,7 +175,7 @@ impl Pad for FakePad {
         b < mapping::button::COUNT
     }
     fn features(&self) -> Features {
-        Features { rumble: true, ..Features::default() }
+        Features { rumble: true, light_bar: self.spec.light_bar, ..Features::default() }
     }
     fn facts(&self) -> Facts {
         Facts::default()
@@ -199,7 +204,9 @@ impl Pad for FakePad {
     }
     fn extend_mapping(&self, _: &str) {}
     fn set_led(&self, _: [u8; 3]) {}
-    fn set_ds4_light(&self, _: [u8; 3], _: u16, _: u16) {}
+    fn set_ds4_light(&self, color: [u8; 3], _: u16, _: u16) {
+        self.world.borrow_mut().ds4_lights.push((self.id, color));
+    }
     fn trigger_effect(&self, _: [crate::lab::TriggerEffect; 2]) -> Result<(), String> {
         Ok(())
     }
@@ -528,6 +535,26 @@ fn a_profile_kept_native_lets_go_of_the_controller_while_its_game_is_open() {
     assert_eq!(r.role(s), Some(Role::KeptNative), "still native behind another program while the game is open");
     r.play(r#"[{"Running": []}, {"Wait": 50}]"#);
     assert!(r.serial(s).is_some(), "the game closed: an Xbox controller again");
+}
+
+#[test]
+fn a_dualshock_4_over_bluetooth_gets_its_light_again_now_and_then() {
+    let mut r = Replay::new();
+    let bluetooth = r"\\?\HID#{00001124-0000-1000-8000-00805f9b34fb}_VID&0002054c_PID&09cc";
+    let pad = |id: u32, path: &str| {
+        format!(
+            r#"{{"Connect": {{"id": {id}, "pad": {{"vendor": 1356, "product": 2508, "serial": "aa:bb:cc:dd:ee:0{id}", "path": {path:?}, "light_bar": true}}}}}}"#
+        )
+    };
+    r.play(&format!("[{}, {}, {{\"Wait\": 100}}]", pad(1, bluetooth), pad(2, "")));
+    let sent = |r: &Replay, id: u32| r.world.borrow().ds4_lights.iter().filter(|(d, _)| *d == id).count();
+    assert_eq!((sent(&r, 1), sent(&r, 2)), (1, 1), "each gets its light as it comes");
+    r.play(r#"[{"Wait": 4500}]"#);
+    assert_eq!(sent(&r, 1), 1, "not again before five seconds");
+    r.play(r#"[{"Wait": 6000}]"#);
+    // One that came back before Windows noticed it gone has its light again within five seconds.
+    assert_eq!(sent(&r, 1), 3, "over Bluetooth, again every five seconds");
+    assert_eq!(sent(&r, 2), 1, "over USB, only when it changes");
 }
 
 #[cfg(not(target_os = "macos"))]
