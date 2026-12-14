@@ -251,6 +251,10 @@ impl Engine {
         self.send(Command::Diagnose(key, tx));
         let (mut d, path) = rx.recv_timeout(Duration::from_secs(2)).ok()??;
         d.facts.devices = devnode::ancestry(&path);
+        #[cfg(target_os = "linux")]
+        {
+            d.facts.nodes = crate::linux::grab::node_states(&path);
+        }
         if d.facts.devices.is_empty() && device::is_xinput_path(&path) {
             d.facts.xinput_devices = devnode::xinput_devices();
         }

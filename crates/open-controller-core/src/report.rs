@@ -48,6 +48,10 @@ pub struct Facts {
     /// XInput's drivers run, one of which is this controller.
     #[serde(default)]
     pub xinput_devices: Vec<String>,
+    /// On Linux, the controller's device nodes: who owns each, its mode and the programs that
+    /// have it open. Hiding a controller closes them to games.
+    #[serde(default)]
+    pub nodes: Vec<String>,
 }
 
 /// A controller's facts and what the resident process saw happen lately, as it hands them to

@@ -484,6 +484,12 @@ pub fn compose(r: &Report, diagnosis: Option<&Diagnosis>, snapshot: &Snapshot, l
                     let _ = writeln!(s, "{line}");
                 }
             }
+            if !f.nodes.is_empty() {
+                let _ = writeln!(s, "\n== Device nodes (hiding closes them to games)");
+                for line in &f.nodes {
+                    let _ = writeln!(s, "{line}");
+                }
+            }
             if !f.xinput_devices.is_empty() {
                 let _ = writeln!(s, "\n== Devices XInput's drivers run (this controller is one of them)");
                 for line in &f.xinput_devices {

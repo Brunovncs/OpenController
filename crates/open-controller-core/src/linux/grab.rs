@@ -16,7 +16,8 @@
 //! a DualSense before it makes them, which takes a moment over Bluetooth. A controller hidden
 //! then is watched for a while, and each event node is grabbed as it appears.
 
-use super::devnode::{event_nodes, hidraw_nodes, js_nodes};
+use super::devnode::{event_nodes, hidraw_nodes, instance_id, js_nodes};
+use crate::oc_log;
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions, Permissions};
 use std::os::fd::AsRawFd;
@@ -64,7 +65,13 @@ struct Held {
     gamepad: bool,
     /// Each closed node with the mode it had: `hidraw`, and the gamepad's `event` and `js`.
     closed: Vec<(PathBuf, u32)>,
+    /// The nodes a game could open that could not be closed yet, and why. A new node may simply
+    /// not be the user's yet, until udev applies the rule, so they go to the log only once the
+    /// watch is over.
+    refused: Vec<(PathBuf, String)>,
     since: Instant,
+    /// Whether what stayed open went to the log.
+    told: bool,
 }
 
 pub struct Cloak {
@@ -102,26 +109,29 @@ fn is_closed(meta: &std::fs::Metadata) -> bool {
     meta.uid() == uid() && meta.mode() & 0o777 == 0
 }
 
-/// Closes a node to everyone. Returns the mode to give back, or `None` when the node is not this
-/// user's to change: a rule from before OpenController owned them, or a node the rule leaves to
-/// the system, such as motion sensors.
-fn close(node: &Path) -> Option<u32> {
+/// Closes a node to everyone. Returns the mode to give back, or why the node stays open: it is
+/// not this user's to change (a rule from before OpenController owned them, or a node the rule
+/// leaves to the system, such as motion sensors), or the system refused.
+fn close(node: &Path) -> Result<u32, String> {
     let _held = MODES.lock().unwrap_or_else(|e| e.into_inner());
-    let meta = std::fs::metadata(node).ok()?;
+    let meta = std::fs::metadata(node).map_err(|e| e.to_string())?;
     if meta.uid() != uid() {
-        return None;
+        return Err(format!("it belongs to user {}, and OpenController runs as user {}", meta.uid(), uid()));
     }
     let mode = if is_closed(&meta) { OWNER_ONLY } else { meta.mode() & 0o7777 };
-    set_mode(node, 0).then_some(mode)
+    std::fs::set_permissions(node, Permissions::from_mode(0o000)).map_err(|e| e.to_string())?;
+    Ok(mode)
 }
 
 /// Gives a node its mode back, if it is still closed: after a reconnection the path may name a
-/// new node, made open.
-fn reopen(node: &Path, mode: u32) {
+/// new node, made open. Returns whether it did.
+fn reopen(node: &Path, mode: u32) -> bool {
     let _held = MODES.lock().unwrap_or_else(|e| e.into_inner());
-    if std::fs::metadata(node).is_ok_and(|m| is_closed(&m)) {
-        set_mode(node, mode);
-    }
+    std::fs::metadata(node).is_ok_and(|m| is_closed(&m)) && set_mode(node, mode)
+}
+
+fn names(nodes: &[PathBuf]) -> String {
+    nodes.iter().map(|n| n.display().to_string()).collect::<Vec<_>>().join(", ")
 }
 
 /// Runs OpenController's own opening of a `hidraw` node, such as a report reading a controller's
@@ -139,14 +149,18 @@ pub fn own_open<T>(path: &str, open: impl FnOnce() -> T) -> T {
 
 /// Opens the nodes a crash left closed. Every closed node of this user's is OpenController's.
 fn reopen_left_closed() {
+    let mut opened = Vec::new();
     for (dir, prefixes) in [("/dev", &["hidraw"][..]), ("/dev/input", &["event", "js"][..])] {
         let Ok(entries) = std::fs::read_dir(dir) else { continue };
         for e in entries.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
-            if prefixes.iter().any(|p| name.starts_with(p)) {
-                reopen(&e.path(), OWNER_ONLY);
+            if prefixes.iter().any(|p| name.starts_with(p)) && reopen(&e.path(), OWNER_ONLY) {
+                opened.push(e.path());
             }
         }
+    }
+    if !opened.is_empty() {
+        oc_log!("opened {} again, left closed by an earlier run", names(&opened));
     }
 }
 
@@ -165,13 +179,37 @@ impl Held {
             }
         }
         let grabbed: Vec<PathBuf> = self.nodes.iter().map(|(p, _)| p.clone()).collect();
+        let mut closed = Vec::new();
         for n in hidraw_nodes(id).into_iter().chain(grabbed).chain(js_nodes(id)) {
             if self.closed.iter().any(|(p, _)| *p == n) {
                 continue;
             }
-            if let Some(mode) = close(&n) {
-                self.closed.push((n, mode));
+            self.refused.retain(|(p, _)| *p != n);
+            match close(&n) {
+                Ok(mode) => {
+                    closed.push(n.clone());
+                    self.closed.push((n, mode));
+                }
+                // Motion sensors and touchpads are the system's, and games do not read them as
+                // controllers: nothing to say about them.
+                Err(why) if is_gamepad(&n) => self.refused.push((n, why)),
+                Err(_) => {}
             }
+        }
+        if !closed.is_empty() {
+            oc_log!("closed {} to games", names(&closed));
+        }
+    }
+
+    /// Logs the nodes a game could still open, once: a game started now would see the
+    /// controller beside its virtual one.
+    fn tell(&mut self) {
+        if self.told {
+            return;
+        }
+        self.told = true;
+        for (n, why) in &self.refused {
+            oc_log!("could not close {} to games: {why}", n.display());
         }
     }
 }
@@ -179,8 +217,9 @@ impl Held {
 /// Showing a controller again opens its nodes back up; its grabs end as the handles close.
 impl Drop for Held {
     fn drop(&mut self) {
-        for (n, mode) in &self.closed {
-            reopen(n, *mode);
+        let opened: Vec<PathBuf> = self.closed.iter().filter(|(n, mode)| reopen(n, *mode)).map(|(n, _)| n.clone()).collect();
+        if !opened.is_empty() {
+            oc_log!("opened {} to games again", names(&opened));
         }
     }
 }
@@ -204,7 +243,9 @@ impl Cloak {
                 nodes: Vec::new(),
                 gamepad: false,
                 closed: Vec::new(),
+                refused: Vec::new(),
                 since: Instant::now(),
+                told: false,
             });
             if !h.gamepad {
                 h.since = Instant::now();
@@ -222,6 +263,8 @@ impl Cloak {
             if h.since.elapsed() < WATCH {
                 h.catch_up(id);
                 watching = true;
+            } else {
+                h.tell();
             }
         }
         watching.then_some(WATCH_PERIOD)
@@ -241,6 +284,59 @@ impl Cloak {
     }
 }
 
+/// For a report: the nodes of the controller SDL opened at `path`, with who owns each, its mode
+/// and the programs that have it open. A game that still sees a hidden controller shows up here
+/// with the node it reads.
+pub fn node_states(path: &str) -> Vec<String> {
+    let nodes: Vec<PathBuf> = match instance_id(path) {
+        Some(id) => hidraw_nodes(&id).into_iter().chain(event_nodes(&id)).chain(js_nodes(&id)).collect(),
+        None if path.starts_with("/dev/") => vec![PathBuf::from(path)],
+        None => return Vec::new(),
+    };
+    let open = programs_with_open(&nodes);
+    let mut out = vec![format!("OpenController runs as user {}", uid())];
+    out.extend(nodes.iter().filter_map(|n| node_line(n, open.get(n).map_or(&[][..], Vec::as_slice))));
+    out
+}
+
+fn node_line(node: &Path, programs: &[String]) -> Option<String> {
+    let m = std::fs::metadata(node).ok()?;
+    Some(format!(
+        "{} · owner {} · mode {:03o}{} · open in: {}",
+        node.display(),
+        m.uid(),
+        m.mode() & 0o777,
+        if is_closed(&m) { " (closed)" } else { "" },
+        if programs.is_empty() { "nothing".to_string() } else { programs.join(", ") }
+    ))
+}
+
+/// The programs of this user that have these nodes open, by their name in `/proc`.
+fn programs_with_open(nodes: &[PathBuf]) -> HashMap<PathBuf, Vec<String>> {
+    let mut out: HashMap<PathBuf, Vec<String>> = HashMap::new();
+    let Ok(procs) = std::fs::read_dir("/proc") else { return out };
+    for p in procs.flatten() {
+        if !p.file_name().to_string_lossy().bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let Ok(fds) = std::fs::read_dir(p.path().join("fd")) else { continue };
+        for fd in fds.flatten() {
+            let Ok(target) = std::fs::read_link(fd.path()) else { continue };
+            if nodes.contains(&target) {
+                let name = std::fs::read_to_string(p.path().join("comm")).map(|c| c.trim().to_string()).unwrap_or_default();
+                let list = out.entry(target).or_default();
+                if !list.contains(&name) {
+                    list.push(name);
+                }
+            }
+        }
+    }
+    for list in out.values_mut() {
+        list.sort();
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -258,19 +354,41 @@ mod tests {
         std::fs::write(&node, b"").unwrap();
         assert!(set_mode(&node, 0o660));
 
-        assert_eq!(close(&node), Some(0o660));
+        assert_eq!(close(&node), Ok(0o660));
         assert!(std::fs::metadata(&node).is_ok_and(|m| is_closed(&m)));
         if uid() != 0 {
             assert!(File::open(&node).is_err(), "not even its owner opens it");
         }
         // Closed twice, as after a crash: opened back for its owner.
-        assert_eq!(close(&node), Some(OWNER_ONLY));
+        assert_eq!(close(&node), Ok(OWNER_ONLY));
 
-        reopen(&node, 0o660);
+        assert!(reopen(&node, 0o660));
         assert_eq!(std::fs::metadata(&node).unwrap().mode() & 0o777, 0o660);
         // Open already: left as it is.
-        reopen(&node, OWNER_ONLY);
+        assert!(!reopen(&node, OWNER_ONLY));
         assert_eq!(std::fs::metadata(&node).unwrap().mode() & 0o777, 0o660);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_report_names_who_owns_a_node_and_who_has_it_open() {
+        use super::*;
+        let dir = std::env::temp_dir().join(format!("open-controller-nodes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let node = dir.join("hidraw0");
+        std::fs::write(&node, b"").unwrap();
+        assert!(set_mode(&node, 0o660));
+        let held = File::open(&node).unwrap();
+
+        let open = programs_with_open(std::slice::from_ref(&node));
+        let me = std::fs::read_to_string("/proc/self/comm").unwrap().trim().to_string();
+        assert_eq!(open.get(&node), Some(&vec![me.clone()]));
+        let line = node_line(&node, &open[&node]).unwrap();
+        assert_eq!(line, format!("{} · owner {} · mode 660 · open in: {me}", node.display(), uid()));
+
+        close(&node).unwrap();
+        assert!(node_line(&node, &[]).unwrap().ends_with("mode 000 (closed) · open in: nothing"));
+        drop(held);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
