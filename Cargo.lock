@@ -4381,7 +4381,7 @@ dependencies = [
 
 [[package]]
 name = "open-controller"
-version = "1.0.4"
+version = "1.0.5"
 dependencies = [
  "crossbeam-channel",
  "dirs 6.0.0",
@@ -4399,7 +4399,7 @@ dependencies = [
 
 [[package]]
 name = "open-controller-core"
-version = "1.0.4"
+version = "1.0.5"
 dependencies = [
  "crossbeam-channel",
  "libc",
@@ -4416,7 +4416,7 @@ dependencies = [
 
 [[package]]
 name = "open-controller-ui"
-version = "1.0.4"
+version = "1.0.5"
 dependencies = [
  "async-channel",
  "embed-resource",

@@ -3,6 +3,12 @@
 Each release's section here is its release notes on GitHub. It says what changed for someone who
 plays with OpenController, and whether settings carry over.
 
+## 1.0.5
+
+- DualShock 4 over Bluetooth: its buttons and sticks no longer stop working after a few minutes. 1.0.4 sent it its light again every few seconds, and that made it stop. The light is sent only when it changes again, as in 1.0.3.
+
+Settings carry over.
+
 ## 1.0.4
 
 - With no controller connected, the window shows in its middle how to connect one, by cable or Bluetooth, with links to help when it does not show up and to the list of supported controllers.
