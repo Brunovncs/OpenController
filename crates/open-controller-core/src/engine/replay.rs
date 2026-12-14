@@ -539,7 +539,7 @@ fn a_profile_kept_native_lets_go_of_the_controller_while_its_game_is_open() {
 
 #[cfg(not(target_os = "macos"))]
 #[test]
-fn a_dualshock_4_over_bluetooth_gets_its_light_again_now_and_then() {
+fn a_dualshock_4_gets_its_light_only_when_it_changes() {
     let mut r = Replay::new();
     let bluetooth = r"\\?\HID#{00001124-0000-1000-8000-00805f9b34fb}_VID&0002054c_PID&09cc";
     let pad = |id: u32, path: &str| {
@@ -550,12 +550,9 @@ fn a_dualshock_4_over_bluetooth_gets_its_light_again_now_and_then() {
     r.play(&format!("[{}, {}, {{\"Wait\": 100}}]", pad(1, bluetooth), pad(2, "")));
     let sent = |r: &Replay, id: u32| r.world.borrow().ds4_lights.iter().filter(|(d, _)| *d == id).count();
     assert_eq!((sent(&r, 1), sent(&r, 2)), (1, 1), "each gets its light as it comes");
-    r.play(r#"[{"Wait": 4500}]"#);
-    assert_eq!(sent(&r, 1), 1, "not again before five seconds");
-    r.play(r#"[{"Wait": 6000}]"#);
-    // One that came back before Windows noticed it gone has its light again within five seconds.
-    assert_eq!(sent(&r, 1), 3, "over Bluetooth, again every five seconds");
-    assert_eq!(sent(&r, 2), 1, "over USB, only when it changes");
+    // Sent again and again, the same light stops a DualShock 4 over Bluetooth sending its input.
+    r.play(r#"[{"Wait": 20000}]"#);
+    assert_eq!((sent(&r, 1), sent(&r, 2)), (1, 1), "never again while it is the same");
 }
 
 #[cfg(not(target_os = "macos"))]

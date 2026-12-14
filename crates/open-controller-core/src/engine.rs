@@ -104,11 +104,6 @@ const LOW_BATTERY: u8 = 15;
 /// an animated light changes at every pass, and each report holds the controller's input up while
 /// it is written.
 const DS4_LIGHT_GAP: Duration = Duration::from_millis(100);
-/// How often a DualShock 4 over Bluetooth is sent its light again, though it did not change. One
-/// that drops and comes back before Windows notices stays the same device to SDL and to us, but
-/// wakes with its own light and its simple reports, and only a light sent again brings both back.
-/// One small report each time, which a light sent for any other reason puts off.
-const DS4_LIGHT_REFRESH: Duration = Duration::from_secs(5);
 /// A report the bus refused is sent again after this.
 const RESEND_PAUSE: Duration = Duration::from_millis(10);
 /// How long the bus may refuse the reports of a controller it took reports for before it is taken
@@ -2463,16 +2458,13 @@ impl Core {
             }
             // Copies of the DualShock 4 take the light only with the rumble. Only while the rumble
             // is OpenController's, as a game playing with the controller itself would have its
-            // rumble stopped, and never during a rumble of OpenController's own. Over Bluetooth
-            // it goes again now and then (see `DS4_LIGHT_REFRESH`).
-            let refresh = p.link == Link::Bluetooth;
+            // rumble stopped, and never during a rumble of OpenController's own. Only when it
+            // changes: a DualShock 4 over Bluetooth sent the same light again and again stops
+            // sending its input within a minute (1.0.4).
             if p.model.family == Family::DualShock4
                 && let Kind::Slot(s) = p.kind
                 && !slot_native(s)
-                && p.ds4_light.is_none_or(|(c, at)| {
-                    let since = now.duration_since(at);
-                    c != color && since >= DS4_LIGHT_GAP || refresh && since >= DS4_LIGHT_REFRESH
-                })
+                && p.ds4_light.is_none_or(|(c, at)| c != color && now.duration_since(at) >= DS4_LIGHT_GAP)
                 && p.flydigi.knock.is_none()
                 && !self.identify.iter().any(|&(d, _)| d == id)
             {
