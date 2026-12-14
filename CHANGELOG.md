@@ -3,7 +3,7 @@
 Each release's section here is its release notes on GitHub. It says what changed for someone who
 plays with OpenController, and whether settings carry over.
 
-## Unreleased
+## 1.0.4
 
 - With no controller connected, the window shows in its middle how to connect one, by cable or Bluetooth, with links to help when it does not show up and to the list of supported controllers.
 - Linux: OpenController added to your desktop's Autostart by hand now starts in the tray at sign-in too, without opening the window. This works on Plasma, GNOME and other desktops that start their session with systemd.
@@ -13,6 +13,8 @@ plays with OpenController, and whether settings carry over.
 - Profiles: Native mode with this profile leaves the controller as it is while that profile is in use or one of its games is open. It switches as the game starts, so a game that knows a DualSense or a Switch Pro Controller finds it, and the rest keep the Xbox controller.
 - DualShock 4 over Bluetooth: its light comes back on its own when it reconnects before Windows notices it was gone. Before, it kept the default blue until the light or the output was changed.
 - A button can be Ctrl, Shift or Alt on its own, for games that use them as keys: while the app listens for a key, press it and let go.
+
+Settings carry over.
 
 ## 1.0.3
 
