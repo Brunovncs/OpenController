@@ -1024,6 +1024,9 @@ mod tests {
     /// The Logitech Driving Force GT as SDL's Logitech wheel driver reads it, and through the
     /// kernel's driver on Linux, any firmware.
     const DFGT: [&str; 2] = ["030000006d0400009ac2000000006800", "030000006d0400009ac2000000000000"];
+    /// The 8BitDo Ultimate 2C Wireless over Bluetooth on Linux when it comes with no ids, its GUID
+    /// made from its name.
+    const ULTIMATE_2C_NO_IDS: &str = "0500a76938426974446f20556c746900";
 
     #[test]
     fn wheels_added_to_sdls_list_are_known_models() {
@@ -1106,10 +1109,16 @@ mod tests {
         assert!(lines.iter().all(|l| guid(l)), "{:?}", lines.iter().find(|l| !guid(l)));
         let linux: Vec<&str> =
             lines.iter().filter(|l| !l.ends_with("platform:Windows,") && !l.starts_with(G29) && !l.starts_with(DFGT[0])).copied().collect();
+        assert_eq!(linux.iter().filter(|l| l.starts_with(ULTIMATE_2C_NO_IDS)).count(), 1);
         assert!(linux.iter().all(|l| l.ends_with("platform:Linux,")), "{linux:?}");
         let linux: Vec<&str> = linux
             .into_iter()
-            .filter(|l| !EXTREME_3D.iter().any(|g| l.starts_with(g)) && !l.starts_with(G29_EVDEV) && !l.starts_with(DFGT[1]))
+            .filter(|l| {
+                !EXTREME_3D.iter().any(|g| l.starts_with(g))
+                    && !l.starts_with(G29_EVDEV)
+                    && !l.starts_with(DFGT[1])
+                    && !l.starts_with(ULTIMATE_2C_NO_IDS)
+            })
             .collect();
         let ids: Vec<&str> = linux.iter().filter_map(|l| l.split(',').next()).collect();
         assert_eq!(ids, LINUX_LINES);
@@ -1146,7 +1155,8 @@ mod tests {
     }
 
     /// Wheels read through the kernel's driver, as reports from Linux saw them: the name's CRC and
-    /// the firmware in the GUID, which the lines leave as zeros. One test, as above.
+    /// the firmware in the GUID, which the lines leave as zeros. Also the Ultimate 2C that comes
+    /// with no ids. One test, as above.
     #[cfg(target_os = "linux")]
     #[test]
     fn wheels_through_the_kernel_get_their_lines() {
@@ -1164,5 +1174,11 @@ mod tests {
             mapping("03009b966d0400009ac2000011010000")
                 .is_some_and(|m| m.contains("Logitech Driving Force GT,") && m.contains("righttrigger:a1~,"))
         );
+        // The Ultimate 2C with no ids gets SDL's own Linux line for 2dc8:301b over Bluetooth: the
+        // mapping a report showed it with, and L4 and R4.
+        let fields = mapping(ULTIMATE_2C_NO_IDS).unwrap_or_default();
+        for part in ["a:b0,", "lefttrigger:a5,", "righttrigger:a4,", "rightx:a2,", "paddle1:b5,", "paddle2:b2,"] {
+            assert!(fields.contains(part), "{part} in {fields}");
+        }
     }
 }

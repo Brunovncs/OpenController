@@ -557,6 +557,30 @@ fn an_xinput_controller_keeps_a_name_and_nothing_else() {
     assert!(r.plugged().is_empty(), "no virtual controller for it");
 }
 
+#[test]
+fn a_controller_with_no_ids_is_known_by_its_name() {
+    // An 8BitDo Ultimate 2C owner's report from Linux: over Bluetooth it came as 0000:0000.
+    let mut r = Replay::new();
+    r.play(
+        r#"[
+            {"Connect": {"id": 1, "pad": {"name": "8BitDo Ultimate 2C Wireless", "vendor": 0, "product": 0}}},
+            {"Connect": {"id": 2, "pad": {"name": "Some Pad", "vendor": 0, "product": 0}}},
+            {"Wait": 50}
+        ]"#,
+    );
+    let pads = r.snapshot().pads;
+    let pad = |name: &str| pads.iter().find(|p| p.name.starts_with(name)).expect("listed");
+    let u2c = pad("8BitDo");
+    assert_eq!((u2c.vendor, u2c.product), (0x2dc8, 0x301b));
+    assert_eq!(u2c.family, Family::EightBitDoUltimate2C);
+    for b in [extras::LEFT_PADDLE1, extras::RIGHT_PADDLE1] {
+        assert!(u2c.extras.contains(&b), "L4 and R4 in {:?}", u2c.extras);
+    }
+    let other = pad("Some Pad");
+    assert_eq!((other.vendor, other.product), (0, 0), "an unknown name keeps no ids");
+    assert_eq!(other.family, Family::Other);
+}
+
 /// A DualSense over Bluetooth: its path names the HID service, its serial is its address.
 const BLUETOOTH_PAD: &str = r#"{"Connect": {"id": 1, "pad": {"serial": "a05a5c123456",
     "path": "\\\\?\\hid#{00001124-0000-1000-8000-00805f9b34fb}_vid&0002054c_pid&0ce6#1"}}}"#;

@@ -1725,7 +1725,14 @@ impl Core {
             return;
         };
         self.unopened.retain(|u| u.0 != id);
-        let (vendor, product, path) = (pad.vendor(), pad.product(), pad.path());
+        let (mut vendor, mut product, path) = (pad.vendor(), pad.product(), pad.path());
+        // A controller can come with no ids at all (the Ultimate 2C over Bluetooth on some Linux
+        // systems): its name then tells which it is.
+        if (vendor, product) == (0, 0)
+            && let Some(ids) = models::ids_by_name(&pad.name())
+        {
+            (vendor, product) = ids;
+        }
         // SDL gives every pair of Joy-Cons it joins the same made-up path: the two Joy-Cons are
         // what is connected, what tells one pair from another and what HidHide hides.
         let joined = path == device::JOINED_JOYCONS_PATH;

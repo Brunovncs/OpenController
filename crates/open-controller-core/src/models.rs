@@ -49,6 +49,9 @@ pub struct Model {
     /// share: (family, name, drawing). For the website's list, so they can be found under their
     /// own name.
     pub told_apart: &'static [(Family, &'static str, &'static str)],
+    /// The name it gives when it comes with no ids at all (0000:0000), as the Ultimate 2C did over
+    /// Bluetooth on a Linux system: that name then stands for these ids.
+    pub without_ids: Option<&'static str>,
 }
 
 /// A row of the table: the ids, the family and the name.
@@ -64,6 +67,7 @@ const fn m(vendor: u16, product: u16, family: Family, name: &'static str) -> Mod
         listed_twice: false,
         aliases: &[],
         told_apart: &[],
+        without_ids: None,
     }
 }
 
@@ -128,11 +132,21 @@ impl Model {
         self.told_apart = models;
         self
     }
+
+    const fn without_ids(mut self, name: &'static str) -> Model {
+        self.without_ids = Some(name);
+        self
+    }
 }
 
 /// The row of a controller with these ids.
 pub fn model(vendor: u16, product: u16) -> Option<&'static Model> {
     MODELS.iter().find(|m| m.row.0 == vendor && m.row.1 == product)
+}
+
+/// The ids of a controller that came with none (0000:0000), from the name it gave.
+pub fn ids_by_name(name: &str) -> Option<(u16, u16)> {
+    MODELS.iter().find(|m| m.without_ids == Some(name)).map(|m| (m.vendor(), m.product()))
 }
 
 pub fn lookup(vendor: u16, product: u16) -> Option<&'static Row> {
@@ -553,7 +567,7 @@ const TABLE: &[Model] = &[
     m(0x2dc8, 0x3016, Family::EightBitDo, "8BitDo Ultimate C"),
     m(0x2dc8, 0x3017, Family::EightBitDo, "8BitDo Ultimate C"),
     m(0x2dc8, 0x310a, Family::EightBitDoUltimate2C, "8BitDo Ultimate 2C Wireless").hint(Hint::EightBitDo2CBluetooth),
-    m(0x2dc8, 0x301b, Family::EightBitDoUltimate2C, "8BitDo Ultimate 2C Wireless (BT)"),
+    m(0x2dc8, 0x301b, Family::EightBitDoUltimate2C, "8BitDo Ultimate 2C Wireless (BT)").without_ids("8BitDo Ultimate 2C Wireless"),
     m(0x2dc8, 0x301c, Family::EightBitDoUltimate2C, "8BitDo Ultimate 2C variant"),
     m(0x2dc8, 0x301d, Family::EightBitDoUltimate2C, "8BitDo Ultimate 2C variant"),
     m(0x2dc8, 0x2002, Family::EightBitDo, "8BitDo Ultimate Wired for Xbox").hint(Hint::EightBitDoForXbox),
@@ -1255,6 +1269,14 @@ const TABLE: &[Model] = &[
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_controller_without_ids_is_known_by_its_name() {
+        assert_eq!(super::ids_by_name("8BitDo Ultimate 2C Wireless"), Some((0x2dc8, 0x301b)));
+        assert_eq!(super::ids_by_name("8BitDo Ultimate 2C Wireless Controller"), None);
+        let names: Vec<&str> = super::MODELS.iter().filter_map(|m| m.without_ids).collect();
+        assert!(names.iter().all(|n| names.iter().filter(|o| o == &n).count() == 1), "{names:?}");
+    }
+
     #[test]
     fn display_names() {
         assert_eq!(super::display_name(0x054c, 0x09cc, "PS4 Controller"), "DualShock 4");
