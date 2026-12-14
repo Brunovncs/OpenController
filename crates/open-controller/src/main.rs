@@ -516,6 +516,10 @@ fn smoke(engine: &Engine, data_dir: &std::path::Path) -> i32 {
 
 fn main() {
     let mut args = parse_args();
+    #[cfg(target_os = "linux")]
+    if instance::from_autostart_entry() {
+        args.minimized = true;
+    }
     let data_dir = args.data_dir.clone().unwrap_or_else(open_controller_core::paths::data_dir);
     open_controller_core::log::init(&data_dir);
     if args.quit {

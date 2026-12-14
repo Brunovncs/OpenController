@@ -394,6 +394,17 @@ fn main() {
             _ => {}
         }
     }
+    // Started at sign-in by an autostart entry made from the menu's: only the tray, as with the
+    // one OpenController writes. Replaced rather than left, so the entry's unit keeps running.
+    #[cfg(target_os = "linux")]
+    if !demo && !smoke && instance::from_autostart_entry() {
+        use std::os::unix::process::CommandExt;
+        let exe = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join("open-controller")));
+        if let Some(exe) = exe {
+            let e = open_controller_core::proc::hidden(exe).arg("--minimized").exec();
+            open_controller_core::oc_log!("could not start in the tray at sign-in: {e}");
+        }
+    }
     // Started from a terminal, where these lines are the answer.
     #[cfg(target_os = "linux")]
     #[allow(clippy::print_stderr)]

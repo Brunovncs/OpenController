@@ -6,6 +6,7 @@ plays with OpenController, and whether settings carry over.
 ## Unreleased
 
 - With no controller connected, the window shows in its middle how to connect one, by cable or Bluetooth, with links to help when it does not show up and to the list of supported controllers.
+- Linux: OpenController added to your desktop's Autostart by hand now starts in the tray at sign-in too, without opening the window. This works on Plasma, GNOME and other desktops that start their session with systemd.
 
 ## 1.0.3
 

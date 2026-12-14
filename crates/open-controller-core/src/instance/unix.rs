@@ -139,9 +139,33 @@ pub fn claim(name: &str) -> Instance {
 }
 
 /// launchd names the job that started a program in `XPC_SERVICE_NAME`; the login item's label
-/// starts with the program's name. On Linux the login entries never start a second copy.
+/// starts with the program's name.
+#[cfg(not(target_os = "linux"))]
 fn started_at_sign_in(name: &str) -> bool {
     cfg!(target_os = "macos") && std::env::var("XPC_SERVICE_NAME").is_ok_and(|job| job.starts_with(name))
+}
+
+/// An autostart entry of the person's own can start a second copy next to the service.
+#[cfg(target_os = "linux")]
+fn started_at_sign_in(_: &str) -> bool {
+    from_autostart_entry()
+}
+
+/// Started at sign-in by an XDG autostart entry, such as one the person added in Plasma's
+/// settings, which may ask for the window. Desktops that run their session under systemd start
+/// each entry as a unit of its own, `app-…@autostart.service`, from systemd itself. What that
+/// program starts in turn, like the window the tray opens, is in the same unit but has another
+/// parent.
+#[cfg(target_os = "linux")]
+pub fn from_autostart_entry() -> bool {
+    let cgroup = std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
+    let parent = std::fs::read_to_string(format!("/proc/{}/comm", unsafe { libc::getppid() })).unwrap_or_default();
+    in_autostart_unit(&cgroup) && parent.trim_end() == "systemd"
+}
+
+#[cfg(target_os = "linux")]
+fn in_autostart_unit(cgroup: &str) -> bool {
+    cgroup.lines().any(|l| l.trim_end().ends_with("@autostart.service"))
 }
 
 /// Versions up to 0.8.8 kept their files in /tmp on macOS. One still running from before an
@@ -241,6 +265,18 @@ mod tests {
         assert!(try_lock(&name).is_none());
         drop((old, new));
         let _ = std::fs::remove_file(path(&name, ""));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_autostart_entry_is_its_own_unit() {
+        let slice = "0::/user.slice/user-1000.slice/user@1000.service/app.slice";
+        assert!(in_autostart_unit(&format!("{slice}/app-io.github.brunovncs.open\\x2dcontroller@autostart.service\n")));
+        assert!(in_autostart_unit(&format!("1:name=systemd:{slice}/app-open\\x2dcontroller@autostart.service\n0::/\n")));
+        // Our own service, and the menu's launch, which Plasma puts in a scope.
+        assert!(!in_autostart_unit(&format!("0::{slice}/io.github.brunovncs.open-controller.service\n")));
+        assert!(!in_autostart_unit(&format!("0::{slice}/app-io.github.brunovncs.open\\x2dcontroller-1234.scope\n")));
+        assert!(!in_autostart_unit(""));
     }
 
     /// macOS takes socket paths of up to 104 bytes, Linux 108.
