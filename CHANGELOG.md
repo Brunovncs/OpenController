@@ -3,6 +3,10 @@
 Each release's section here is its release notes on GitHub. It says what changed for someone who
 plays with OpenController, and whether settings carry over.
 
+## Unreleased
+
+- With no controller connected, the window shows in its middle how to connect one, by cable or Bluetooth, with links to help when it does not show up and to the list of supported controllers.
+
 ## 1.0.3
 
 - Linux: OpenController now has a tray icon, in Plasma and the other desktops that show one. A click opens the window, and its menu switches each controller's profile, hides the originals, starts it when you sign in and quits. On GNOME it needs the AppIndicator extension.

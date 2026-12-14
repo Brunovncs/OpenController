@@ -102,6 +102,7 @@ environment variables change what it shows:
 | `OPEN_CONTROLLER_DEMO_STICKS` | Adds flight sticks, a wheel and more example devices. |
 | `OPEN_CONTROLLER_DEMO_HINTS` | Adds two pads read through XInput, each with its hint. |
 | `OPEN_CONTROLLER_DEMO_REST` | Every example controller at rest, for screenshots. |
+| `OPEN_CONTROLLER_DEMO_EMPTY` | No controllers: the first screen as it is with nothing connected. |
 | `OPEN_CONTROLLER_DEMO_NO_BUS` | Pretends ViGEmBus is missing. |
 | `OPEN_CONTROLLER_DEMO_DS3` | Pretends a DualShock 3 is plugged in that only DsHidMini would read. |
 | `OPEN_CONTROLLER_NO_VERSION` | Leaves the version out of the top bar. |

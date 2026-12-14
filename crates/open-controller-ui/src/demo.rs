@@ -228,6 +228,10 @@ pub fn snapshot(real: &Snapshot, edits: &HashMap<String, Profiles>, swaps: &[(Pa
         Role::Virtual { player: Some(n) } | Role::Waiting { player: Some(n), .. } | Role::Native { player: Some(n) } => u32::from(n),
         _ => 100,
     });
+    // The first screen with nothing connected.
+    if std::env::var_os("OPEN_CONTROLLER_DEMO_EMPTY").is_some() {
+        pads.clear();
+    }
     // For screenshots: every controller at rest, nothing pressed, moved or touched.
     if std::env::var_os("OPEN_CONTROLLER_DEMO_REST").is_some() {
         for p in &mut pads {

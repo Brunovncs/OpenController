@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod a11y;
 pub mod drivers;
+pub mod empty;
 pub mod errors;
 pub mod lab;
 pub mod locale;
@@ -54,9 +55,7 @@ pub struct Text {
     pub controllers: &'static str,
     pub controllers_one: &'static str,
     pub controllers_many: &'static str,
-    pub empty_title: &'static str,
-    pub empty_body: &'static str,
-    pub bluetooth_settings: &'static str,
+    pub empty: &'static empty::Text,
     pub player: &'static str,
     pub reconnecting: &'static str,
     pub fifth: &'static str,
@@ -529,9 +528,7 @@ pub const EN: Text = Text {
     controllers: "Controllers",
     controllers_one: "1 controller",
     controllers_many: "controllers",
-    empty_title: "No controllers connected",
-    empty_body: "Connect one by cable or Bluetooth.",
-    bluetooth_settings: "Bluetooth settings",
+    empty: &empty::EN,
     player: "Player {}",
     reconnecting: "Reconnecting, {} s",
     fifth: "No XInput slot",
@@ -1023,9 +1020,7 @@ pub const PT: Text = Text {
     controllers: "Controles",
     controllers_one: "1 controle",
     controllers_many: "controles",
-    empty_title: "Nenhum controle conectado",
-    empty_body: "Conecte por cabo ou Bluetooth.",
-    bluetooth_settings: "Configurações de Bluetooth",
+    empty: &empty::PT,
     player: "Jogador {}",
     reconnecting: "Reconectando, {} s",
     fifth: "Sem slot XInput",

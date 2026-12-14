@@ -1051,12 +1051,24 @@ impl Render for MainView {
             .font_family(FONT)
             .child(self.top_bar(window, cx))
             .children(self.update_bar(cx))
-            .child(div().id("scroll").flex_1().min_h(px(0.)).overflow_y_scroll().child(div().flex().justify_center().w_full().child(
-                crate::motion::enter(
-                    div().w_full().max_w(px(max_w)).px(px(layout::GUTTER)).pt(px(28.)).pb(px(40.)).child(content),
-                    ("screen", self.shown.0),
+            // At least as tall as the window, so a page can put something in the middle of it.
+            .child(
+                div().id("scroll").flex_1().min_h(px(0.)).overflow_y_scroll().child(
+                    div().flex().flex_col().items_center().w_full().min_h_full().child(crate::motion::enter(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .w_full()
+                            .max_w(px(max_w))
+                            .px(px(layout::GUTTER))
+                            .pt(px(28.))
+                            .pb(px(40.))
+                            .child(content),
+                        ("screen", self.shown.0),
+                    )),
                 ),
-            )))
+            )
             .children(report)
             .child(self.pulse.clone());
         crate::frame::frame(page.into_any_element(), &t, window)

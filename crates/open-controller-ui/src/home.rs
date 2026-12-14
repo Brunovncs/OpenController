@@ -6,7 +6,8 @@ use crate::art;
 use crate::theme::{Theme, icon as glyph, layout, radius};
 use crate::ui::MainView;
 use crate::widgets::{
-    Kind, Reach, battery, body, button, caption, chip, display, icon, icon_label_button, info_tip, player_mark, title, with_tip,
+    Kind, Reach, battery, body, button, caption, card, chip, display, icon, icon_label_button, info_tip, player_mark, strong, title,
+    with_tip,
 };
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -272,7 +273,7 @@ impl Render for DraggedPad {
             .border_color(t.accent)
             .shadow_lg()
             .text_color(t.text)
-            .child(icon(glyph::STICKS, 14., t.accent))
+            .child(icon(glyph::BUTTONS, 14., t.accent))
             .child(caption(self.name.clone(), t.text))
     }
 }
@@ -425,39 +426,76 @@ impl MainView {
             .into_any_element()
     }
 
-    /// Nothing connected: what to do about it, in the middle of the page.
+    /// Nothing connected: the two ways to connect one, and where to look when it does not show up,
+    /// in the middle of the page.
     fn empty_state(&self, text: &'static Text) -> AnyElement {
         let t = self.theme;
+        let e = text.empty;
+        let way = |glyph: &'static str, heading: &'static str, line: &'static str| {
+            card(&t)
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .flex_1()
+                .min_w(px(220.))
+                .p(px(18.))
+                .child(div().flex().items_center().gap(px(10.)).child(icon(glyph, 16., t.accent)).child(strong(heading, t.text)))
+                .child(body(line, t.text2))
+        };
+        let open = |id: &'static str, label: &'static str, url: &'static str| {
+            icon_label_button(id, glyph::OPEN, label, Kind::Subtle, &t).on_click(move |_, _, cx| cx.open_url(url))
+        };
         div()
             .flex()
             .flex_col()
+            .flex_1()
             .items_center()
-            .gap(px(16.))
-            .py(px(56.))
-            .px(px(24.))
-            .rounded(px(radius::TILE))
-            .border_1()
-            .border_dashed()
-            .border_color(t.stroke_strong)
-            .child(div().flex().items_center().justify_center().size(px(56.)).rounded_full().bg(t.control).child(icon(
-                glyph::BUTTONS,
-                24.,
-                t.text2,
-            )))
+            .justify_center()
+            .gap(px(28.))
+            .py(px(24.))
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap(px(6.))
-                    .max_w(px(440.))
-                    .child(title(text.empty_title, t.text))
-                    .child(body(text.empty_body, t.text2).text_center()),
+                    .gap(px(16.))
+                    .child(div().flex().items_center().justify_center().size(px(64.)).rounded_full().bg(t.accent_soft).child(icon(
+                        glyph::BUTTONS,
+                        28.,
+                        t.accent,
+                    )))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap(px(6.))
+                            .max_w(px(440.))
+                            .child(title(e.title, t.text))
+                            .child(body(e.body, t.text2).text_center()),
+                    ),
             )
-            .children(BLUETOOTH_SETTINGS.map(|url| {
-                icon_label_button("bluetooth-empty", glyph::OPEN, text.bluetooth_settings, Kind::Standard, &t)
-                    .on_click(move |_, _, cx| cx.open_url(url))
-            }))
+            .child(
+                div().flex().flex_wrap().gap(px(12.)).w_full().max_w(px(560.)).child(way(glyph::PLUG, e.cable_title, e.cable_body)).child(
+                    way(glyph::BLUETOOTH, e.bluetooth_title, e.bluetooth_body).children(BLUETOOTH_SETTINGS.map(|url| {
+                        div().flex().mt(px(4.)).child(
+                            icon_label_button("bluetooth-empty", glyph::OPEN, e.bluetooth_settings, Kind::Standard, &t)
+                                .on_click(move |_, _, cx| cx.open_url(url)),
+                        )
+                    })),
+                ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .justify_center()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(caption(e.not_showing, t.text3).mr(px(4.)))
+                    .child(open("empty-help", e.help, e.help_url))
+                    .child(open("empty-list", e.list, e.list_url)),
+            )
             .into_any_element()
     }
 
@@ -516,24 +554,28 @@ impl MainView {
         div()
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(16.))
-                    .pb(px(20.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_end()
-                            .gap(px(12.))
-                            .flex_1()
-                            .min_w(px(0.))
-                            .child(display(text.controllers, t.text))
-                            .when(swap_hint, |d| d.child(info_tip("swap-tip", text.swap_hint, &t).mb(px(7.)))),
-                    )
-                    .children(connect),
-            )
+            .flex_1()
+            // With nothing connected the middle of the page says it, under no title.
+            .when(!snap.pads.is_empty(), |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(16.))
+                        .pb(px(20.))
+                        .child(
+                            div()
+                                .flex()
+                                .items_end()
+                                .gap(px(12.))
+                                .flex_1()
+                                .min_w(px(0.))
+                                .child(display(text.controllers, t.text))
+                                .when(swap_hint, |d| d.child(info_tip("swap-tip", text.swap_hint, &t).mb(px(7.)))),
+                        )
+                        .children(connect),
+                )
+            })
             .children(banner)
             .when(snap.pads.is_empty(), |d| d.child(self.empty_state(text)))
             .when(!snap.pads.is_empty(), |d| d.child(grid))
