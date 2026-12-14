@@ -3,7 +3,7 @@
 
 use crate::ui::{MainView, Screen, Tab};
 use crate::{Model, text_field, ui};
-use gpui::{AppContext, Entity, FocusHandle, Focusable, TestAppContext, VisualTestContext};
+use gpui::{AppContext, Entity, FocusHandle, Focusable, Modifiers, TestAppContext, VisualTestContext};
 use open_controller_core::PadKey;
 use open_controller_core::binding::{Action, Chord, Step, modifier};
 use open_controller_core::extras::LEFT_PADDLE1;
@@ -72,6 +72,33 @@ fn a_key_pressed_while_listening_is_assigned(cx: &mut TestAppContext) {
     let Some(Action::Keys(Chord { mods, key })) = assigned(&view, cx) else { panic!("no key assigned") };
     assert_eq!((mods, key), (modifier::CTRL, 0x4B));
     assert!(view.read_with(cx, |v, _| v.page.editor.as_ref().is_some_and(|e| !e.recording)), "one key, then done");
+}
+
+#[gpui::test]
+fn ctrl_let_go_of_alone_is_assigned_as_a_key(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    listen(&view, Tab::Key, cx);
+    cx.simulate_modifiers_change(Modifiers { control: true, ..Modifiers::default() });
+    assert_eq!(assigned(&view, cx), None, "not while it is held: it may be a shortcut");
+    cx.simulate_modifiers_change(Modifiers::default());
+    assert_eq!(assigned(&view, cx), Some(Action::Keys(Chord { mods: modifier::CTRL, key: 0 })));
+    assert!(view.read_with(cx, |v, _| v.page.editor.as_ref().is_some_and(|e| !e.recording)), "one key, then done");
+}
+
+#[gpui::test]
+fn a_shortcut_in_a_macro_leaves_no_modifier_step_behind(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    listen(&view, Tab::Macro, cx);
+    let ctrl = Modifiers { control: true, ..Modifiers::default() };
+    cx.simulate_modifiers_change(ctrl);
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_modifiers_change(Modifiers::default());
+    // Then Ctrl alone.
+    cx.simulate_modifiers_change(ctrl);
+    cx.simulate_modifiers_change(Modifiers::default());
+    let Some(Action::Macro(steps)) = assigned(&view, cx) else { panic!("no macro assigned") };
+    let keys: Vec<Chord> = steps.iter().filter_map(|s| if let Step::Keys(c) = s { Some(*c) } else { None }).collect();
+    assert_eq!(keys, [Chord { mods: modifier::CTRL, key: 0x41 }, Chord { mods: modifier::CTRL, key: 0 }]);
 }
 
 #[gpui::test]

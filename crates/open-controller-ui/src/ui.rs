@@ -12,7 +12,7 @@ use gpui::{
     KeyDownEvent, ModifiersChangedEvent, MouseButton, ParentElement, Render, Role, StatefulInteractiveElement, Styled, Subscription,
     Window, WindowAppearance, actions, div, img, px,
 };
-use open_controller_core::binding::{self, Action, Buttons, Step};
+use open_controller_core::binding::{self, Action, Buttons, Chord, Step};
 use open_controller_core::ipc::ToTray;
 use open_controller_core::platform::VirtualDriver;
 use open_controller_core::profile::{Edit, History};
@@ -170,6 +170,9 @@ pub struct Editor {
     pub last_key: Option<Instant>,
     /// Modifiers held right now, shown while listening.
     pub holding: u8,
+    /// The modifiers held since none was, while no other key was pressed: let go of, they are the
+    /// key themselves, as Ctrl alone is in some games.
+    pub peak: u8,
     pub other_keys: bool,
     /// Picking Xbox buttons adds them to the ones it presses, rather than taking their place.
     pub several: bool,
@@ -693,6 +696,7 @@ impl MainView {
                 steps,
                 last_key: None,
                 holding: 0,
+                peak: 0,
                 other_keys: false,
                 several,
                 repeat,
@@ -868,12 +872,24 @@ impl MainView {
         }
         let Screen::Device(PadId { key: pad_key, .. }) = self.screen else { return };
         cx.stop_propagation();
-        // A macro's key step being changed takes the next key.
+        if ev.is_held {
+            return;
+        }
+        // A key pressed with the modifiers held: those are not a key of their own.
+        if let Some(e) = self.page.editor.as_mut() {
+            e.peak = 0;
+        }
+        match keys::chord(&ev.keystroke) {
+            Some(chord) => self.take_chord(pad_key, chord, cx),
+            None => cx.notify(),
+        }
+    }
+
+    /// A key or shortcut heard while listening: a macro's key step being changed takes it, or
+    /// the recording does.
+    fn take_chord(&mut self, pad_key: PadKey, chord: Chord, cx: &mut Context<Self>) {
         if let Some(e) = self.page.editor.as_mut().filter(|e| e.replacing.is_some()) {
-            if !ev.is_held
-                && let Some(chord) = keys::chord(&ev.keystroke)
-                && let Some(step) = e.replacing.take().and_then(|i| e.steps.get_mut(i))
-            {
+            if let Some(step) = e.replacing.take().and_then(|i| e.steps.get_mut(i)) {
                 *step = Step::Keys(chord);
                 let (button, steps) = (e.button, e.steps.clone());
                 if let Some(pad) = self.pad(pad_key, cx) {
@@ -884,10 +900,6 @@ impl MainView {
             return;
         }
         let Some(e) = self.page.editor.as_mut().filter(|e| e.recording) else { return };
-        if ev.is_held {
-            return;
-        }
-        let Some(chord) = keys::chord(&ev.keystroke) else { return };
         let button = e.button;
         let action = match e.tab {
             Tab::Key => {
@@ -908,11 +920,23 @@ impl MainView {
         cx.notify();
     }
 
-    fn modifiers_changed(&mut self, ev: &ModifiersChangedEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(e) = self.page.editor.as_mut().filter(|e| e.recording) {
-            e.holding = keys::mods(&ev.modifiers);
-            cx.notify();
+    fn modifiers_changed(&mut self, ev: &ModifiersChangedEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.listening() || self.report.is_some() || typing(window) {
+            return;
         }
+        let Screen::Device(PadId { key: pad_key, .. }) = self.screen else { return };
+        let Some(e) = self.page.editor.as_mut() else { return };
+        let held = keys::mods(&ev.modifiers);
+        e.holding = held;
+        // Win opens the Start menu, which takes the keyboard before it is let go of; it is among
+        // the keys picked from a list instead.
+        e.peak |= held & !binding::modifier::WIN;
+        // Let go of with no other key pressed meanwhile: the modifiers are the key.
+        if held == 0 && e.peak != 0 {
+            let mods = std::mem::take(&mut e.peak);
+            self.take_chord(pad_key, Chord { mods, key: 0 }, cx);
+        }
+        cx.notify();
     }
 
     /// The bar across the top: where you are, and the way to the settings.
@@ -1116,6 +1140,7 @@ mod tests {
             steps: Vec::new(),
             last_key: None,
             holding: 0,
+            peak: 0,
             other_keys: false,
             several: false,
             repeat: false,

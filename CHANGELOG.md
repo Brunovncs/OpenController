@@ -12,6 +12,7 @@ plays with OpenController, and whether settings carry over.
 - Profiles: Choose a file adds a game to a profile from its .exe, without running it first.
 - Profiles: Native mode with this profile leaves the controller as it is while that profile is in use or one of its games is open. It switches as the game starts, so a game that knows a DualSense or a Switch Pro Controller finds it, and the rest keep the Xbox controller.
 - DualShock 4 over Bluetooth: its light comes back on its own when it reconnects before Windows notices it was gone. Before, it kept the default blue until the light or the output was changed.
+- A button can be Ctrl, Shift or Alt on its own, for games that use them as keys: while the app listens for a key, press it and let go.
 
 ## 1.0.3
 
