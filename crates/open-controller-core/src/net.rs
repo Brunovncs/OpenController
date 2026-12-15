@@ -60,10 +60,9 @@ pub enum Timing {
     Long,
 }
 
-/// The status and body of a request that succeeded.
+/// What a request that succeeded brought.
 #[derive(Debug)]
 pub struct Response {
-    pub status: u16,
     pub body: Vec<u8>,
 }
 
@@ -75,9 +74,6 @@ pub struct Request {
     /// Whether the body of an error answer is read, to tell why it was refused.
     error_body: bool,
 }
-
-/// After the body, on its own line: the HTTP status, which curl prints even when it fails.
-const STATUS: &str = "\n%{http_code}";
 
 impl Request {
     /// A GET that follows redirects, over HTTPS only.
@@ -145,7 +141,6 @@ impl Request {
         let mut cmd = curl();
         cmd.args(&self.args)
             .arg(if self.error_body { "--fail-with-body" } else { "--fail" })
-            .args(["--write-out", STATUS])
             .arg(&self.url)
             .stdin(if self.body.is_some() { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped())
@@ -166,39 +161,36 @@ fn run(mut cmd: Command, body: Option<&[u8]>) -> Result<Response, NetError> {
         let _ = stdin.write_all(body);
     }
     let out = child.wait_with_output().map_err(|e| NetError::Other(e.to_string()))?;
-    let (body, status) = split_status(out.stdout);
     match out.status.code() {
-        Some(0) => Ok(Response { status, body }),
-        code => Err(classify(code, status, &body, &String::from_utf8_lossy(&out.stderr))),
+        Some(0) => Ok(Response { body: out.stdout }),
+        code => Err(classify(code, &out.stdout, &String::from_utf8_lossy(&out.stderr))),
     }
 }
 
-/// The body without the status line [`STATUS`] appended, and that status (0 when none came).
-fn split_status(mut out: Vec<u8>) -> (Vec<u8>, u16) {
-    let Some(nl) = out.iter().rposition(|&b| b == b'\n') else { return (out, 0) };
-    let status = std::str::from_utf8(&out[nl + 1..]).ok().and_then(|s| s.trim().parse().ok());
-    match status {
-        Some(s) => {
-            out.truncate(nl);
-            (out, s)
-        }
-        None => (out, 0),
-    }
+/// The HTTP status in curl's message for a refusal, "The requested URL returned error: 404".
+/// Not asked for with `--write-out`: it makes curl read the site's certificate, and the 8.8.0 some
+/// Windows come with ends with code 43 on one signed with ECDSA, as GitHub's is.
+fn refused_with(stderr: &str) -> Option<u16> {
+    let (_, after) = stderr.rsplit_once("returned error: ")?;
+    after.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
 }
 
-/// The kind of failure, from curl's exit code (see its man page), the HTTP status and, for a
+/// The kind of failure, from curl's exit code (see its man page), its message and, for a
 /// refusal, the server's answer.
-fn classify(code: Option<i32>, status: u16, body: &[u8], stderr: &str) -> NetError {
+fn classify(code: Option<i32>, body: &[u8], stderr: &str) -> NetError {
+    let status = refused_with(stderr);
     match code {
         // Proxy or host not resolved, or nothing listening.
         Some(5..=7) => NetError::Offline,
         Some(28) => NetError::Timeout,
-        Some(22) if status == 429 || String::from_utf8_lossy(body).contains("\"rate\"") => NetError::RateLimited,
-        Some(22) if status != 0 => NetError::Http(status),
-        _ => NetError::Other(match stderr.trim() {
-            "" => format!("curl ended with {code:?}"),
-            e => e.to_string(),
-        }),
+        Some(22) if status == Some(429) || String::from_utf8_lossy(body).contains("\"rate\"") => NetError::RateLimited,
+        _ => match (code, status) {
+            (Some(22), Some(status)) => NetError::Http(status),
+            _ => NetError::Other(match stderr.trim() {
+                "" => format!("curl ended with {code:?}"),
+                e => e.to_string(),
+            }),
+        },
     }
 }
 
@@ -225,23 +217,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_status_comes_off_the_end_of_the_body() {
-        assert_eq!(split_status(b"{\"a\":1}\n200".to_vec()), (b"{\"a\":1}".to_vec(), 200));
-        assert_eq!(split_status(b"line one\nline two\n\n404".to_vec()), (b"line one\nline two\n".to_vec(), 404));
-        assert_eq!(split_status(b"\n000".to_vec()), (Vec::new(), 0));
-        assert_eq!(split_status(Vec::new()), (Vec::new(), 0));
+    fn the_status_comes_from_curls_message() {
+        assert_eq!(refused_with("curl: (22) The requested URL returned error: 404\r\n"), Some(404));
+        assert_eq!(refused_with("curl: (22) The requested URL returned error: 503 Service Unavailable"), Some(503));
+        assert_eq!(refused_with("curl: (43) A libcurl function was given a bad argument"), None);
+        assert_eq!(refused_with(""), None);
     }
 
     #[test]
     fn failures_have_kinds() {
-        assert_eq!(classify(Some(6), 0, b"", "Could not resolve host: api.github.com"), NetError::Offline);
-        assert_eq!(classify(Some(7), 0, b"", "Failed to connect"), NetError::Offline);
-        assert_eq!(classify(Some(28), 0, b"", "Operation timed out"), NetError::Timeout);
-        assert_eq!(classify(Some(22), 404, b"", "The requested URL returned error: 404"), NetError::Http(404));
-        assert_eq!(classify(Some(22), 429, b"", ""), NetError::RateLimited);
-        assert_eq!(classify(Some(22), 400, br#"{"error":"rate"}"#, ""), NetError::RateLimited, "the site's own word");
-        assert_eq!(classify(Some(35), 0, b"", " SSL connect error \n"), NetError::Other("SSL connect error".into()));
-        assert_eq!(classify(None, 0, b"", ""), NetError::Other("curl ended with None".into()));
+        let refused = |status: u16| format!("curl: (22) The requested URL returned error: {status}\n");
+        assert_eq!(classify(Some(6), b"", "Could not resolve host: api.github.com"), NetError::Offline);
+        assert_eq!(classify(Some(7), b"", "Failed to connect"), NetError::Offline);
+        assert_eq!(classify(Some(28), b"", "Operation timed out"), NetError::Timeout);
+        assert_eq!(classify(Some(22), b"", &refused(404)), NetError::Http(404));
+        assert_eq!(classify(Some(22), b"", &refused(429)), NetError::RateLimited);
+        assert_eq!(classify(Some(22), br#"{"error":"rate"}"#, &refused(400)), NetError::RateLimited, "the site's own word");
+        assert_eq!(classify(Some(35), b"", " SSL connect error \n"), NetError::Other("SSL connect error".into()));
+        assert_eq!(classify(None, b"", ""), NetError::Other("curl ended with None".into()));
     }
 
     #[test]
