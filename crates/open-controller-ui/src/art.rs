@@ -29,6 +29,8 @@ static PADS: &str = include_str!("../../../assets/pads.json");
 const FLIGHT_STICK: &str = "logitechExtreme3d";
 /// The drawing every wheel gets that has none of its own.
 const WHEEL: &str = "logitechG29";
+/// The drawing every arcade stick takes, whatever its maker prints on the buttons.
+const ARCADE: &str = "arcadeStick";
 /// The Flydigi Apex 2's drawing, which its USB ids cannot point at (`Family::FlydigiApex2`).
 const APEX2: &str = "flydigiApex2";
 
@@ -236,6 +238,7 @@ pub fn glyphs(pad: &PadView, look: Look) -> Glyphs {
     let borrowed = look == Look::Traced(WHEEL) && models::drawing(pad.vendor, pad.product) != Some(WHEEL);
     if let Look::Traced(_) = look
         && !borrowed
+        && look != Look::Traced(ARCADE)
     {
         // What its own drawing says is printed on it.
         return match pad_for(look).glyphs.as_deref() {
@@ -270,6 +273,9 @@ struct RawStick {
     /// and turns about it with the right stick's x, the twist, by up to `twist` degrees.
     grip: Option<String>,
     twist: Option<f32>,
+    /// An arcade stick's lever: it follows the d-pad too, which is what most of them send.
+    #[serde(default)]
+    dpad: bool,
     /// A wheel, drawn as the grip: it turns about the stick with the left stick's x, the
     /// steering, by up to `steer` degrees, and does not lean.
     steer: Option<f32>,
@@ -281,6 +287,8 @@ struct RawButton {
     circle: Option<[f32; 3]>,
     d: Option<String>,
     icon: Option<String>,
+    /// A symbol of its own, like the maker's: an outline in a box one unit wide round its middle.
+    mark: Option<String>,
     /// What is printed on it, when that is not the glyph set's letter.
     label: Option<String>,
     /// Set on the grip of a flight stick, so it moves with it.
@@ -518,8 +526,8 @@ fn extent(ops: &Ops) -> (f32, f32, f32, f32) {
     pts.fold((f32::MAX, f32::MAX, f32::MIN, f32::MIN), |(l, t, r, b), (x, y)| (l.min(x), t.min(y), r.max(x), b.max(y)))
 }
 
-/// Where a label fits best in a shape: the middle of its widest row, the top one of the widest
-/// when several are as wide, and how wide that row is. A curved paddle's middle can fall on its
+/// Where a label fits best in a shape: the middle of its widest row, the middle one when several in
+/// a row are about as wide, and how wide that row is. A curved paddle's middle can fall on its
 /// edge; its widest row is well inside it.
 fn label_spot(ops: &Ops) -> (f32, f32, f32) {
     let pts: Vec<(f32, f32)> = ops
@@ -530,8 +538,8 @@ fn label_spot(ops: &Ops) -> (f32, f32, f32) {
         })
         .collect();
     let (_, t, _, b) = extent(ops);
-    let mut best = (middle(ops), 0f32);
     const ROWS: usize = 40;
+    let mut rows: Vec<Option<(f32, f32, f32)>> = vec![None];
     for i in 1..ROWS {
         let y = t + (b - t) * i as f32 / ROWS as f32;
         let mut xs: Vec<f32> = (0..pts.len())
@@ -541,13 +549,16 @@ fn label_spot(ops: &Ops) -> (f32, f32, f32) {
             })
             .collect();
         xs.sort_by(f32::total_cmp);
-        if let (Some(&l), Some(&r)) = (xs.first(), xs.last())
-            && r - l > best.1 * 1.05
-        {
-            best = (((l + r) / 2., y), r - l);
-        }
+        rows.push(xs.first().zip(xs.last()).map(|(&l, &r)| ((l + r) / 2., y, r - l)));
     }
-    (best.0.0, best.0.1, best.1)
+    let widest = rows.iter().flatten().map(|row| row.2).fold(0., f32::max);
+    let wide = |row: &Option<(f32, f32, f32)>| row.is_some_and(|row| widest > 0. && row.2 * 1.05 >= widest);
+    let Some(from) = rows.iter().position(wide) else {
+        let (x, y) = middle(ops);
+        return (x, y, 0.);
+    };
+    let run = rows[from..].iter().take_while(|row| wide(row)).count();
+    rows[from + (run - 1) / 2].unwrap_or_default()
 }
 
 /// The middle of a shape's area. The middle of the extent for a shape with no area.
@@ -692,6 +703,7 @@ struct Btn {
     face: Option<usize>,
     shape: Shape,
     icon: Option<String>,
+    mark: Option<Ops>,
     label: Option<String>,
 }
 
@@ -701,6 +713,8 @@ struct Stick {
     cap: f32,
     well: f32,
     ring: Option<[f32; 2]>,
+    /// Follows the d-pad too.
+    dpad: bool,
     grip: Option<Ops>,
     /// How far the grip turns with the twist, in radians.
     twist: f32,
@@ -753,6 +767,7 @@ fn pads() -> &'static HashMap<String, Pad> {
                             (None, None) => Shape::Path(Vec::new()),
                         },
                         icon: b.icon,
+                        mark: b.mark.as_deref().map(parse),
                         label: b.label,
                     })
                     .collect();
@@ -784,6 +799,7 @@ fn pads() -> &'static HashMap<String, Pad> {
                                 cap,
                                 well: s.well.unwrap_or(cap * 1.18),
                                 ring: s.ring,
+                                dpad: s.dpad,
                                 grip: s.grip.as_deref().map(parse),
                                 twist: s.twist.unwrap_or(0.).to_radians(),
                                 steer: s.steer.unwrap_or(0.).to_radians(),
@@ -886,6 +902,35 @@ fn ink(t: &Theme) -> Ink {
 const XBOX_TINT: [u32; 4] = [0x79dc95, 0xff8080, 0x76b3ff, 0xffd36e];
 const PS_TINT: [u32; 4] = [0x8fb1ff, 0xff8a98, 0xf2a2d8, 0x6fe0c6];
 
+/// Stadia's mark, one unit wide round its middle.
+const STADIA: &str = "M-0.492 -0.139C-0.497 -0.135 -0.5 -0.129 -0.5 -0.123L-0.5 -0.122C-0.5 -0.12 -0.499 -0.117 -0.498 -0.114L-0.403 0.102C-0.398 0.112 -0.387 0.117 -0.377 0.113C-0.315 0.091 -0.098 0.02 0.043 0.058C0.043 0.058 -0.098 0.066 -0.226 0.166C-0.233 0.172 -0.235 0.182 -0.232 0.19C-0.221 0.214 -0.2 0.26 -0.189 0.287L-0.172 0.326C-0.168 0.335 -0.156 0.336 -0.15 0.328C-0.12 0.283 -0.07 0.261 -0.022 0.241C0.027 0.221 0.079 0.206 0.131 0.197C0.187 0.188 0.244 0.185 0.301 0.19C0.31 0.191 0.319 0.185 0.322 0.176L0.365 0.038C0.367 0.03 0.365 0.021 0.358 0.016C0.309 -0.019 0.118 -0.136 -0.217 -0.089C-0.217 -0.089 0.069 -0.254 0.433 -0.073C0.444 -0.067 0.457 -0.073 0.461 -0.085L0.499 -0.207C0.5 -0.209 0.5 -0.211 0.5 -0.212L0.5 -0.213C0.5 -0.22 0.496 -0.226 0.49 -0.23C0.444 -0.256 0.29 -0.333 0.077 -0.333C-0.086 -0.333 -0.283 -0.288 -0.492 -0.139Z";
+
+/// GameSir's mark, the same.
+const GAMESIR: &str = "M0.211 0.113L0.098 0.078L0.255 0.044L0.211 0.113ZM0.299 -0.029C0.216 -0.01 0.137 0.005 0.054 0.024C0.049 0.039 0.039 0.054 0.034 0.074C-0.024 0.093 -0.044 0.123 -0.064 0.157C-0.01 0.123 0.039 0.132 0.059 0.147C0.064 0.172 0.073 0.265 0.029 0.348C-0.201 0.358 -0.328 0.157 -0.294 -0.015C-0.324 0 -0.338 0.015 -0.358 0.029C-0.358 0.029 -0.363 -0.127 -0.221 -0.245C-0.25 -0.255 -0.294 -0.255 -0.294 -0.255C-0.24 -0.323 -0.118 -0.402 0.024 -0.392C0.024 -0.392 0.005 -0.426 -0.015 -0.451C0.157 -0.456 0.314 -0.392 0.426 -0.265C0.333 -0.407 0.181 -0.5 0.005 -0.5C-0.27 -0.5 -0.49 -0.269 -0.49 0.005C-0.49 0.279 -0.27 0.5 0.005 0.5C0.24 0.5 0.441 0.338 0.49 0.118C0.451 0.044 0.392 -0.005 0.299 -0.029ZM0.338 -0.275C0.338 -0.225 0.328 -0.152 0.314 -0.093L0.005 -0.024C-0.064 -0.073 -0.167 -0.108 -0.28 -0.073C-0.255 -0.142 -0.191 -0.216 -0.103 -0.255C-0.118 -0.265 -0.142 -0.275 -0.167 -0.284C-0.069 -0.338 0.029 -0.343 0.108 -0.323C0.108 -0.323 0.098 -0.353 0.083 -0.387C0.191 -0.368 0.284 -0.319 0.338 -0.275Z";
+
+/// How much of its room a button that is not round gives its symbol, against a round one.
+const KEY_ICON: f32 = 1.4;
+
+/// Where a button that is not round gets its symbol, and how big: its middle, and the distance
+/// from there to its nearest edge, which a slanted button's box would overstate.
+fn icon_spot(ops: &Ops) -> (f32, f32, f32) {
+    let (l, t, r, b) = extent(ops);
+    let (x, y) = ((l + r) / 2., (t + b) / 2.);
+    let points: Vec<(f32, f32)> = ops
+        .iter()
+        .filter_map(|op| match *op {
+            Op::M(x, y) | Op::L(x, y) | Op::C(_, _, _, _, x, y) => Some((x, y)),
+            Op::Z => None,
+        })
+        .collect();
+    let edge = points.iter().zip(points.iter().cycle().skip(1)).map(|(&(ax, ay), &(bx, by))| {
+        let (dx, dy) = (bx - ax, by - ay);
+        let t = (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy).max(1e-6)).clamp(0., 1.);
+        (x - ax - t * dx).hypot(y - ay - t * dy)
+    });
+    (x, y, edge.fold(f32::MAX, f32::min) * KEY_ICON)
+}
+
 /// A small button's symbol, as a filled shape or as lines, in the button's own size.
 fn icon(name: &str, x: f32, y: f32, r: f32) -> Option<(Ops, Option<f32>)> {
     Some(match name {
@@ -906,7 +951,8 @@ fn icon(name: &str, x: f32, y: f32, r: f32) -> Option<(Ops, Option<f32>)> {
             ]),
             None,
         ),
-        "capture" => (circle(x, y, r * 0.42), Some(1.)),
+        // A ring round a dot, the dot a ring too small to show its middle.
+        "capture" => ([0.46, 0.08].iter().flat_map(|rr| circle(x, y, r * rr)).collect(), Some(1.)),
         "menu" => {
             let mut v = line(x - r * 0.42, y - r * 0.28, x + r * 0.42, y - r * 0.28);
             v.extend(line(x - r * 0.42, y, x + r * 0.42, y));
@@ -936,9 +982,36 @@ fn icon(name: &str, x: f32, y: f32, r: f32) -> Option<(Ops, Option<f32>)> {
             (v, Some(1.2))
         }
         "ps" => (circle(x, y, r * 0.5), Some(1.)),
+        // Back and Start as an arrow each way, as the Xbox 360 prints them.
+        "left" | "right" => {
+            let s = if name == "left" { -r } else { r };
+            (poly(&[(x - s * 0.3, y - r * 0.42), (x + s * 0.45, y), (x - s * 0.3, y + r * 0.42)]), None)
+        }
+        "dots" => ([-0.4, 0., 0.4].iter().flat_map(|dx| circle(x + r * dx, y, r * 0.14)).collect(), None),
+        "assistant" => (
+            [(-0.3, -0.24, 0.3), (0.22, -0.02, 0.14), (0.5, -0.3, 0.1), (0.17, 0.42, 0.18)]
+                .iter()
+                .flat_map(|(dx, dy, rr)| circle(x + r * dx, y + r * dy, r * rr))
+                .collect(),
+            None,
+        ),
+        "frame" => {
+            let (a, b) = (r * 0.48, r * 0.16);
+            let corner = |sx: f32, sy: f32| [Op::M(x + sx * a, y + sy * b), Op::L(x + sx * a, y + sy * a), Op::L(x + sx * b, y + sy * a)];
+            ([(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)].iter().flat_map(|&(sx, sy)| corner(sx, sy)).collect(), Some(1.))
+        }
+        "stadia" | "gamesir" => {
+            let (d, k) = if name == "stadia" { (STADIA, r * 1.15) } else { (GAMESIR, r * 1.4) };
+            (mark(&parse(d), x, y, k), None)
+        }
         "mic" => (rect(x - r * 0.5, y - r * 0.12, r, r * 0.24, r * 0.12), None),
         _ => return None,
     })
+}
+
+/// An outline one unit wide round nothing, `k` wide round (`x`, `y`).
+fn mark(ops: &Ops, x: f32, y: f32, k: f32) -> Ops {
+    Turn { px: 0., py: 0., dx: x, dy: y, cos: k, sin: 0. }.ops(ops)
 }
 
 fn pad_light_supported(look: Look) -> bool {
@@ -1055,7 +1128,7 @@ pub fn controller_side(
             // The body, then what is printed or set into it.
             pen.fill(&g.body, linear_gradient(180., linear_color_stop(ink.body_top, 0.), linear_color_stop(ink.body_bottom, 1.)));
             pen.stroke(&g.body, 1., ink.edge);
-            for (style, ops) in &g.panels {
+            for (style, ops) in g.panels.iter().filter(|p| p.0 != "print") {
                 if style == "light" && light_owned && pad_light_supported(look) {
                     pen.shape(ops, light_ink.opacity(0.75), light_ink);
                 } else {
@@ -1071,6 +1144,12 @@ pub fn controller_side(
                 if selected == b {
                     ring(&mut pen, tp);
                 }
+            }
+            // The names come after the touchpad, which can carry one.
+            for (style, ops) in g.panels.iter().filter(|p| p.0 == "print") {
+                panel(&mut pen, style, ops, k, &ink);
+            }
+            if let Some(tp) = &g.touchpad {
                 let (left, top, right, bottom) = extent(tp);
                 // Keep both contacts inside the inset rectangle of the curved touch surface.
                 let inset = 11.;
@@ -1118,7 +1197,12 @@ pub fn controller_side(
                 } else {
                     (axis::RIGHT_X, axis::RIGHT_Y, button::RIGHT_STICK)
                 };
-                let (mx, my) = (state.axes[ax] as f32 / 32768., state.axes[ay] as f32 / 32768.);
+                let (mut mx, mut my) = (state.axes[ax] as f32 / 32768., state.axes[ay] as f32 / 32768.);
+                if st.dpad {
+                    let pull = |less, more| f32::from(u8::from(on(more))) - f32::from(u8::from(on(less)));
+                    mx = (mx + pull(button::DPAD_LEFT, button::DPAD_RIGHT)).clamp(-1., 1.);
+                    my = (my + pull(button::DPAD_UP, button::DPAD_DOWN)).clamp(-1., 1.);
+                }
                 let clicked = st.grip.is_none() && on(click);
                 let active = if st.grip.is_some() { gripped } else { mx.hypot(my) > 0.2 || clicked };
                 if let Some([rr, w]) = st.ring {
@@ -1165,8 +1249,12 @@ pub fn controller_side(
                         ring(&mut pen, &ops);
                     }
                     let symbol = if b.input.is_some_and(on) { ink.on_lit } else { ink.label };
-                    if let (Some(name), Some((x, y, r))) = (&b.icon, centre)
-                        && let Some((ops, stroke)) = icon(name, x, y, r)
+                    if (b.icon.is_some() || b.mark.is_some())
+                        && let (x, y, r) = centre.unwrap_or_else(|| icon_spot(&ops))
+                        && let Some((ops, stroke)) = match &b.mark {
+                            Some(m) => Some((mark(m, x, y, r * 1.4), None)),
+                            None => b.icon.as_deref().and_then(|name| icon(name, x, y, r)),
+                        }
                     {
                         match stroke {
                             Some(w) => pen.stroke(&ops, (w * k).max(0.8), symbol),
@@ -1267,6 +1355,8 @@ fn panel(pen: &mut Pen, style: &str, ops: &Ops, k: f32, ink: &Ink) {
         "glow" => pen.stroke(ops, (2.2 * k).max(0.8), ink.lit.opacity(0.55)),
         "light" => pen.shape(ops, ink.lit.opacity(0.28), ink.lit.opacity(0.5)),
         "part" => pen.shape(ops, ink.part, ink.edge),
+        // Written on the body, like the maker's name: quieter than what is on the buttons.
+        "print" => pen.fill(ops, ink.label.opacity(0.6)),
         _ => pen.shape(ops, ink.shade, ink.soft),
     }
 }
@@ -1299,6 +1389,21 @@ mod tests {
         let drop = vec![Op::M(0., 0.), Op::L(10., 0.), Op::L(10., 4.), Op::L(6., 20.), Op::L(4., 20.), Op::L(0., 4.), Op::Z];
         let (x, y, wide) = label_spot(&drop);
         assert!((x - 5.).abs() < 0.5 && y < 5. && wide > 9., "({x}, {y}, {wide})");
+        // A pill is about as wide over most of its height: its label goes in the middle, not at the
+        // first of those rows.
+        let pill = vec![
+            Op::M(2., 0.),
+            Op::L(18., 0.),
+            Op::L(20., 3.),
+            Op::L(20., 7.),
+            Op::L(18., 10.),
+            Op::L(2., 10.),
+            Op::L(0., 7.),
+            Op::L(0., 3.),
+            Op::Z,
+        ];
+        let (x, y, _) = label_spot(&pill);
+        assert!((x - 10.).abs() < 0.5 && (y - 5.).abs() < 0.5, "({x}, {y})");
     }
 
     #[test]
@@ -1495,9 +1600,12 @@ mod tests {
                     "{l:?}: sticks"
                 );
             }
+            for name in p.buttons.iter().filter_map(|b| b.icon.as_deref()) {
+                assert!(icon(name, 0., 0., 1.).is_some(), "{l:?}: no symbol called {name}");
+            }
             // A Genesis pad has three face buttons; every other look has all four.
             let faces: &[&str] = if l == Look::Traced("genesis3b") { &["south", "east"] } else { &["south", "east", "west", "north"] };
-            let dpad: &[&str] = if single { &[] } else { &["up", "down", "left", "right"] };
+            let dpad: &[&str] = if single || p.sticks.first().is_some_and(|s| s.dpad) { &[] } else { &["up", "down", "left", "right"] };
             for &input in faces.iter().chain(dpad) {
                 let i = super::input(input);
                 assert!(p.buttons.iter().any(|b| b.input == i), "{l:?}: {input}");

@@ -8,18 +8,28 @@ middle. Round parts become circles; others become smooth paths. Everything is mo
 Config:
   source, width, ink (darkest grey that is not a line), line (line width in pixels)
   bumpers: [[x, y], [x, y]]          seeds of the left and right bumper, or {seed, tone}, or {poly}
+  bumpers_behind: true for {poly} shoulders that go on under the body, which is drawn over them, so no
+           gap shows between the two
+  triggers: [{poly}, {poly}]        drawn by hand, instead of made from the bumpers
+  photo:   the picture the overlay is drawn over, when the source is a silhouette made from it
   sticks:  [{seed, ring}]           seed inside the cap; ring: a grey ring is measured round it,
-                                    or [radius, width] gives it
-  buttons: [{input, seed, circle?, label?, icon?, color?}]
+                                    or [radius, width] gives it; dpad: an arcade stick's lever,
+                                    which also follows the d-pad, so no dpad is drawn
+  buttons: [{input, seed, circle?, label?, icon?, color?, mark?}]; mark is a symbol of its own, an svg
+           path (M, L, C, Z) in a box one unit wide round 0 0, for what no icon draws
   dpad:    {seed, center?}          the cross, split into four arms
-  touchpad, panels: [{seed, style}] regions drawn as they are; {poly} gives the outline
+  touchpad, panels: [{seed, style}] regions drawn as they are; {poly} gives the outline, {d} an svg
+           path in source pixels. Style "print" is for what is written on the body, like the maker's name
   dots:    [[x, y]...]              small round lights, measured by seed, or [x, y, r] given
+  smooth:  how many pixels to smooth the body's outline over, when its long curves shiver (about 10);
+           {poly} bumpers then go through the points given, not along their pixels
   fit:     max content width and height on the grid (default 356 x 236)
   triggers_only: true for a pad without bumpers: the shoulders given become the triggers, with
            trigger_scale [1, 1] and trigger_rise 0
 """
 import json
 import math
+import re
 import sys
 
 import cv2
@@ -145,6 +155,23 @@ def contour(mask):
     return [tuple(map(float, p[0])) for p in c]
 
 
+def smoothed(mask, sigma):
+    """The outline of a mask as a smooth line between its pixels, not along their steps, which show
+    as a shiver on long curves. Its corners round off over about sigma pixels."""
+    cs, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    c = max(cs, key=cv2.contourArea)[:, 0].astype(float)
+    step = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(np.vstack([c, c[:1]]), axis=0).T))])
+    even = np.linspace(0, step[-1], int(step[-1]), endpoint=False)
+    c = np.stack([np.interp(even, step, np.append(c[:, i], c[0, i])) for i in (0, 1)], axis=1)
+    keep = np.exp(-2 * (np.pi * np.fft.rfftfreq(len(c)) * sigma) ** 2)[:, None]
+    low = lambda p: np.fft.irfft(np.fft.rfft(p, axis=0) * keep, len(p), axis=0)
+    # Once more over what the first pass took off, so round ends do not shrink.
+    first = low(c)
+    c = first + low(c - first)
+    c = cv2.approxPolyDP(c.astype(np.float32)[:, None], 0.3, True)
+    return [tuple(map(float, p[0])) for p in c]
+
+
 # The grid transform, from the body and bumpers once they are known.
 T = {"s": 1.0, "dx": 0.0, "dy": 0.0}
 
@@ -197,7 +224,9 @@ def gcircle(x, y, r):
     return [gx, gy, round(r * T["s"], 2)]
 
 
-overlay = rgb.copy()
+# What was found is drawn over the picture it is checked against: the source, or the photo a derived
+# outline was measured on, in the same pixels.
+overlay = np.array(render(cfg["photo"], cfg.get("width", 1600))) if "photo" in cfg else rgb.copy()
 
 
 def show(mask, color):
@@ -237,8 +266,9 @@ if "bumper_band" in cfg:
         n, lab, stats, _ = cv2.connectedComponentsWithStats(b)
         bumpers.append((lab == 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))).astype(np.uint8))
 body = solid.copy()
-for b in bumpers:
-    body[widen(b, 2) > 0] = 0
+if not cfg.get("bumpers_behind"):
+    for b in bumpers:
+        body[widen(b, 2) > 0] = 0
 # Leader lines and other thin marks touching the outline from outside come off here.
 k = cfg.get("body_open", 11)
 body = cv2.morphologyEx(body, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
@@ -255,7 +285,7 @@ pieces.sort(key=lambda m: np.nonzero(m)[1].mean())
 body = np.zeros_like(ink)
 for pc in pieces:
     body |= pc
-body_contours = [contour(pc) for pc in pieces]
+body_contours = [smoothed(pc, cfg["smooth"]) if "smooth" in cfg else contour(pc) for pc in pieces]
 body_pts = [p for c in body_contours for p in c]
 
 allpts = np.array(body_pts + [p for b in bumpers for p in contour(b)])
@@ -269,7 +299,8 @@ out = {"body": "".join(path(c) for c in body_contours)}
 show(body, (255, 0, 0))
 
 if bumpers:
-    out["bumpers"] = [path(contour(b)) for b in bumpers]
+    given = "smooth" in cfg or cfg.get("bumpers_behind")
+    out["bumpers"] = [path(b["poly"]) for b in cfg["bumpers"]] if given else [path(contour(b)) for b in bumpers]
     for b in bumpers:
         show(b, (0, 160, 255))
     # Triggers peek out behind the bumpers: the same shape, raised and a little narrower.
@@ -283,7 +314,7 @@ if bumpers:
         ox = min(p[0] for p in pts) if cx < W / 2 else max(p[0] for p in pts)
         sx, sy = cfg.get("trigger_scale", [0.62, 0.85])
         tr.append(path([(ox + (x - ox) * sx, cy + (y - cy) * sy - rise) for x, y in pts]))
-    out["triggers"] = tr
+    out["triggers"] = [path(t["poly"]) for t in cfg["triggers"]] if "triggers" in cfg else tr
     if cfg.get("triggers_only"):
         # A pad with triggers and no bumpers (the original Xbox controller): the shoulders given
         # are the triggers themselves.
@@ -320,6 +351,8 @@ for st in cfg.get("sticks", []):
             lo, mid, hi = np.percentile(near, [8, 50, 92])
             entry["ring"] = [round(float(mid) * s, 2), round(float(hi - lo) * s, 2)]
             cv2.circle(overlay, (int(x), int(y)), int(np.median(near)), (0, 200, 0), 2)
+    if st.get("dpad"):
+        entry["dpad"] = True
     sticks.append(entry)
     show(m, (0, 200, 0))
 out["sticks"] = sticks
@@ -331,7 +364,7 @@ for b in cfg.get("buttons", []):
         x, y, r = b["at"]
         e["circle"] = gcircle(x, y, r)
         cv2.circle(overlay, (int(x), int(y)), int(r), (200, 0, 200), 2)
-        for k in ("icon",):
+        for k in ("label", "icon", "mark"):
             if k in b:
                 e[k] = b[k]
         buttons.append(e)
@@ -341,6 +374,9 @@ for b in cfg.get("buttons", []):
         poly_m = np.zeros_like(ink)
         cv2.fillPoly(poly_m, [np.array(b["poly"], np.int32)], 1)
         show(poly_m, (200, 0, 200))
+        for k in ("label", "icon", "mark"):
+            if k in b:
+                e[k] = b[k]
         buttons.append(e)
         continue
     m = pick(b)
@@ -353,7 +389,7 @@ for b in cfg.get("buttons", []):
     else:
         e["d"] = path(contour(m), b.get("corners", False))
         show(m, (200, 0, 200))
-    for k in ("label", "icon", "color"):
+    for k in ("label", "icon", "mark", "color"):
         if k in b:
             e[k] = b[k]
     buttons.append(e)
@@ -379,6 +415,15 @@ out["buttons"] = buttons
 
 panels = []
 for p in cfg.get("panels", []):
+    if "d" in p:
+        # An outline taken as it is, in source pixels: only its numbers move to the grid.
+        n = iter(re.findall(r"-?[\d.]+", p["d"]))
+        xy = [(float(x) * T["s"] + T["dx"], float(y) * T["s"] + T["dy"]) for x, y in zip(n, n)]
+        at = iter(f"{x:.2f} {y:.2f}" for x, y in xy)
+        panels.append({"style": p["style"], "d": re.sub(r"-?[\d.]+ -?[\d.]+", lambda _: next(at), p["d"])})
+        for x, y in re.findall(r"(-?[\d.]+) (-?[\d.]+)", p["d"]):
+            cv2.circle(overlay, (int(float(x)), int(float(y))), 2, (0, 120, 120), -1)
+        continue
     if "circle" in p:
         x, y, r = p["circle"]
         m = np.zeros_like(ink)
