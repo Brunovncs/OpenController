@@ -16,7 +16,7 @@
 //! a DualSense before it makes them, which takes a moment over Bluetooth. A controller hidden
 //! then is watched for a while, and each event node is grabbed as it appears.
 
-use super::devnode::{event_nodes, hidraw_nodes, instance_id, js_nodes};
+use super::devnode::{event_nodes, hidraw_nodes, instance_id, js_nodes, siblings};
 use crate::oc_log;
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions, Permissions};
@@ -284,12 +284,16 @@ impl Cloak {
     }
 }
 
-/// For a report: the nodes of the controller SDL opened at `path`, with who owns each, its mode
+/// For a report: the nodes of the controller SDL opened at `path`, and those of the other gamepad
+/// its USB device may be listed as, with who owns each, its mode
 /// and the programs that have it open. A game that still sees a hidden controller shows up here
 /// with the node it reads.
 pub fn node_states(path: &str) -> Vec<String> {
     let nodes: Vec<PathBuf> = match instance_id(path) {
-        Some(id) => hidraw_nodes(&id).into_iter().chain(event_nodes(&id)).chain(js_nodes(&id)).collect(),
+        Some(id) => std::iter::once(id.clone())
+            .chain(siblings(&id))
+            .flat_map(|d| hidraw_nodes(&d).into_iter().chain(event_nodes(&d)).chain(js_nodes(&d)))
+            .collect(),
         None if path.starts_with("/dev/") => vec![PathBuf::from(path)],
         None => return Vec::new(),
     };

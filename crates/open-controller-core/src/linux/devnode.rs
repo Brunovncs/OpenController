@@ -85,6 +85,52 @@ pub fn usb_product_name(_: u16, _: u16) -> Option<String> {
     None
 }
 
+/// Where a node's device is in sysfs: the HID device of a `hidraw` node, the input device of an
+/// event node.
+fn device_dir(path: &str) -> Option<PathBuf> {
+    let class = if let Some(n) = node(path, "hidraw") {
+        format!("/sys/class/hidraw/{n}/device")
+    } else {
+        format!("/sys/class/input/{}/device", node(path, "event")?)
+    };
+    std::fs::canonicalize(class).ok()
+}
+
+/// The USB device something in sysfs belongs to: the nearest folder above it with a vendor id.
+fn usb_parent(dir: &Path) -> Option<&Path> {
+    dir.ancestors().find(|d| d.join("idVendor").is_file())
+}
+
+/// Whether two nodes are of one USB device. `None` when that cannot be told.
+pub fn same_usb_device(a: &str, b: &str) -> Option<bool> {
+    let (a, b) = (device_dir(a)?, device_dir(b)?);
+    Some(usb_parent(&a)? == usb_parent(&b)?)
+}
+
+/// What to hide for a gamepad read through its event node: the device the kernel made the node
+/// for, such as the USB interface `xpad` drives. Not for a controller SDL reads there, as the
+/// grab would take it from SDL too; only for a second listing of one read another way.
+pub fn event_instance(path: &str) -> Option<String> {
+    node(path, "event")?;
+    let input = device_dir(path)?;
+    Some(input.parent()?.parent()?.to_string_lossy().into_owned())
+}
+
+/// The other devices of the USB device a HID device belongs to that have input nodes, for a
+/// report: the gamepad `xpad` makes of another interface, beside the HID device.
+pub fn siblings(hid_device: &str) -> Vec<String> {
+    let own = Path::new(hid_device);
+    let Some(entries) = usb_parent(own).and_then(|usb| std::fs::read_dir(usb).ok()) else { return Vec::new() };
+    let mut out: Vec<String> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.join("input").is_dir() && !own.starts_with(p))
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    out.sort();
+    out
+}
+
 /// Not looked up on Linux: a report reads only the interface SDL opened.
 pub fn usb_device(_: &str) -> Option<String> {
     None
@@ -113,5 +159,27 @@ mod tests {
         assert_eq!(node("/dev/input/event12", "event").as_deref(), Some("event12"));
         assert_eq!(node("/dev/input/event12", "hidraw"), None);
         assert_eq!(instance_id("/dev/input/event12"), None);
+        assert_eq!(event_instance("/dev/hidraw3"), None);
+    }
+
+    #[test]
+    fn a_pads_interfaces_are_found_by_their_usb_device() {
+        // As a Vader 5 Pro's receiver shows up: xpad on interface 0, its own reports on 1.
+        let root = std::env::temp_dir().join(format!("open-controller-usb-{}", std::process::id()));
+        let usb = root.join("1-2");
+        let hid = usb.join("1-2:1.1/0003:37D7:2401.0005");
+        let xpad = usb.join("1-2:1.0");
+        std::fs::create_dir_all(&hid).unwrap();
+        std::fs::create_dir_all(xpad.join("input/input33/event26")).unwrap();
+        std::fs::create_dir_all(xpad.join("input/input33/js0")).unwrap();
+        std::fs::write(usb.join("idVendor"), "37d7\n").unwrap();
+
+        assert_eq!(usb_parent(&hid), Some(usb.as_path()));
+        assert_eq!(usb_parent(&xpad.join("input/input33")), Some(usb.as_path()));
+        let xpad = xpad.to_string_lossy().into_owned();
+        assert_eq!(siblings(&hid.to_string_lossy()), std::slice::from_ref(&xpad));
+        assert_eq!(event_nodes(&xpad), [PathBuf::from("/dev/input/event26")]);
+        assert_eq!(js_nodes(&xpad), [PathBuf::from("/dev/input/js0")]);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

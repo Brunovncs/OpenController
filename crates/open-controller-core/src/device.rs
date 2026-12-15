@@ -189,6 +189,11 @@ pub fn is_xinput_path(path: &str) -> bool {
     path.starts_with("XInput#") || path.to_ascii_uppercase().contains("&IG_")
 }
 
+/// A gamepad read through its event node on Linux, as the kernel's driver gives it.
+pub fn is_event_path(path: &str) -> bool {
+    path.starts_with("/dev/input/")
+}
+
 /// The XInput slot in an `XInput#<slot>` path.
 pub fn xinput_slot(path: &str) -> Option<u8> {
     path.strip_prefix("XInput#")?.parse().ok()
@@ -280,6 +285,7 @@ mod tests {
         assert!(is_xinput_path("XInput#2"));
         assert!(is_xinput_path(r"\\?\HID#VID_045E&PID_028E&IG_00#3&1"));
         assert!(!is_xinput_path(USB_DS4));
+        assert!(is_event_path("/dev/input/event26") && !is_event_path("/dev/hidraw24") && !is_event_path("XInput#2"));
         assert_eq!(xinput_slot("XInput#3"), Some(3));
         assert_eq!(xinput_slot(USB_DS4), None);
     }

@@ -24,7 +24,7 @@ pub use pipe::{Pipe, Reader, is_disconnect, remove_socket};
 
 /// The version of these messages. Raised whenever either side would misread the other's, so a
 /// window from one release meeting a resident process from another can tell.
-pub const PROTO: u32 = 10;
+pub const PROTO: u32 = 11;
 
 /// What the resident process tells the window.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -140,6 +140,10 @@ pub enum ToTray {
     },
     /// Takes away the mapping its owner made for a GUID: the joystick is unmapped again.
     Unmap(String),
+    /// Sets aside the layout a GUID has, its owner's or SDL's, while they map it again.
+    SetAside(String),
+    /// Gives the layout set aside back: the mapping was given up.
+    PutBack(String),
     /// Tells a Flydigi pad in its 360 mode to switch to its Android mode.
     FlydigiAndroidMode(PadKey),
     Quit,

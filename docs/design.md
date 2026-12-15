@@ -437,6 +437,11 @@ tuning gives. The exception is a Flydigi's XInput listing beside the pad SDL rea
 own driver: it is hidden all the same, as its XInput slot held a silent controller, or one stuck
 with buttons down, before; an empty slot is no worse for player 1.
 
+On Linux the same pad has an event node the kernel's `xpad` makes of its XInput interface, beside the
+`hidraw` node SDL reads. An owner's games got presses of eight buttons at once from it, so it is
+grabbed and closed to games while the pad's own reports come, its input is ignored, and it plays
+alone, in the same slot, when they stop.
+
 ## Keeping a controller native
 
 A controller can be kept native from its page: games read it as it is, which is what a game with

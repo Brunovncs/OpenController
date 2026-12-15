@@ -27,10 +27,12 @@ pub struct Learn {
 }
 
 /// A controller whose page should open once it shows up under another key: a gamepad once
-/// mapped, or unmapped again to be mapped anew.
+/// mapped, or unmapped again.
 pub struct Follow {
     guid: String,
     unmapped: bool,
+    /// Whether it is mapped anew at once.
+    learn: bool,
     since: Instant,
 }
 
@@ -51,15 +53,46 @@ impl MainView {
 
     fn save_learning(&mut self, cx: &mut Context<Self>) {
         let Some(l) = self.page.learn.take().filter(|l| l.learning.any()) else { return };
-        self.follow = Some(Follow { guid: l.guid.clone(), unmapped: false, since: Instant::now() });
+        self.follow_as(&l.guid, false, false);
         self.send(ToTray::Map { guid: l.guid, name: l.name, fields: l.learning.fields() }, cx);
+        // Of use when it was mapped just as before, which changes nothing.
+        self.put_back(cx);
         cx.notify();
     }
 
-    /// Takes away the mapping its owner made, and maps it again once it is unmapped.
+    /// Sets the controller's layout aside and maps it again. The layout comes back unless a mapping
+    /// is saved.
     pub fn map_again(&mut self, pad: &PadView, cx: &mut Context<Self>) {
-        self.follow = Some(Follow { guid: pad.guid.clone(), unmapped: true, since: Instant::now() });
+        self.follow_as(&pad.guid, true, true);
+        self.aside = Some(pad.guid.clone());
+        self.send(ToTray::SetAside(pad.guid.clone()), cx);
+    }
+
+    /// Takes away the mapping its owner made.
+    pub fn unmap(&mut self, pad: &PadView, cx: &mut Context<Self>) {
+        self.follow_as(&pad.guid, true, false);
         self.send(ToTray::Unmap(pad.guid.clone()), cx);
+    }
+
+    /// Gives a layout set aside back, if one is.
+    pub fn put_back(&mut self, cx: &mut Context<Self>) {
+        if let Some(guid) = self.aside.take() {
+            self.send(ToTray::PutBack(guid), cx);
+        }
+    }
+
+    fn follow_as(&mut self, guid: &str, unmapped: bool, learn: bool) {
+        self.follow = Some(Follow { guid: guid.to_string(), unmapped, learn, since: Instant::now() });
+    }
+
+    /// Gives up mapping: the page goes back to the controller as it was.
+    fn stop_learning(&mut self, cx: &mut Context<Self>) {
+        self.page.learn = None;
+        if let Some(guid) = self.aside.clone() {
+            self.follow_as(&guid, false, false);
+            self.put_back(cx);
+        }
+        cx.notify();
     }
 
     /// Opens the page of the controller being followed once it shows up. Whether the screen is
@@ -70,11 +103,12 @@ impl MainView {
         let Some(pad) = snap.pads.iter().find(|p| p.guid == f.guid && (p.role == Role::Unmapped) == f.unmapped) else {
             if f.since.elapsed() > FOLLOW_WAIT {
                 self.follow = None;
+                self.put_back(cx);
                 return false;
             }
             return true;
         };
-        let again = f.unmapped;
+        let again = f.learn;
         self.follow = None;
         self.open(pad.key, cx);
         if again {
@@ -184,12 +218,9 @@ impl MainView {
                     })))
                 });
         }
-        let actions = actions.child(div().flex_1()).child(button("learn-cancel", text.learn_cancel, Kind::Subtle, &t).on_click(
-            cx.listener(|this, _, _, cx| {
-                this.page.learn = None;
-                cx.notify();
-            }),
-        ));
+        let actions = actions.child(div().flex_1()).child(
+            button("learn-cancel", text.learn_cancel, Kind::Subtle, &t).on_click(cx.listener(|this, _, _, cx| this.stop_learning(cx))),
+        );
         shell
             .child(
                 div()

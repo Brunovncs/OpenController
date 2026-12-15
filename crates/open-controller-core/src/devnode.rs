@@ -179,6 +179,16 @@ fn model_part(id: &str) -> String {
     id.splitn(3, '\\').take(2).collect::<Vec<_>>().join("\\")
 }
 
+/// Only Linux needs it, to match a gamepad's event node to its `hidraw` node.
+pub fn same_usb_device(_: &str, _: &str) -> Option<bool> {
+    None
+}
+
+/// Only Linux reads gamepads through event nodes.
+pub fn event_instance(_: &str) -> Option<String> {
+    None
+}
+
 /// The USB device an interface path belongs to (`USB\VID_04B4&PID_2411\<instance>`), above the
 /// interface it is on (`&MI_02`): what tells the interfaces of one controller or receiver from
 /// another unit's with the same ids.

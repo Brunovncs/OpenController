@@ -449,6 +449,7 @@ pub const ZH: Text = Text {
     learn_info: "按键布局",
     learn_own: "自定义映射",
     learn_redo: "重新映射",
+    learn_remove: "移除",
     learn_listed: "来自 SDL 的手柄列表",
     learn_yourself: "自己映射",
     native_left_as_is: "飞行摇杆、油门和方向盘默认如此。",

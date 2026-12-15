@@ -1639,6 +1639,13 @@ impl MainView {
                                 this.map_again(&pad, cx);
                             }
                         })))
+                        .when(pad.own_mapping, |d| {
+                            d.child(button("unmap", text.learn_remove, Kind::Subtle, &t).on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(pad) = this.pad(key, cx) {
+                                    this.unmap(&pad, cx);
+                                }
+                            })))
+                        })
                         .into_any_element(),
                 ))
             })

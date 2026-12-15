@@ -26,6 +26,7 @@ struct Spec {
     serial: Option<String>,
     /// Its device path; `fake/<id>` when left out.
     path: String,
+    guid: String,
     /// SDL takes it for an Xbox controller.
     xbox: bool,
     /// It has a light bar.
@@ -42,6 +43,7 @@ impl Default for Spec {
             product: 0x5678,
             serial: None,
             path: String::new(),
+            guid: String::new(),
             xbox: false,
             light_bar: false,
             state: PadState::default(),
@@ -116,8 +118,8 @@ impl InputSource for FakeInput {
     fn joystick_path(&self, id: u32) -> String {
         self.0.borrow().pads.get(&id).map_or_else(String::new, |(s, _)| s.path.clone())
     }
-    fn joystick_guid(&self, _: u32) -> String {
-        String::new()
+    fn joystick_guid(&self, id: u32) -> String {
+        self.0.borrow().pads.get(&id).map_or_else(String::new, |(s, _)| s.guid.clone())
     }
     fn open_joystick(&self, _: u32) -> Option<Box<dyn Stick>> {
         None
@@ -276,6 +278,7 @@ impl Replay {
                 let mut w = self.world.borrow_mut();
                 w.pads.remove(&id);
                 w.events.push_back(Event::GamepadRemoved(id));
+                w.events.push_back(Event::JoystickRemoved(id));
                 drop(w);
                 self.pass();
             }
@@ -474,6 +477,77 @@ fn the_flydigi_xinput_listing_shares_the_pads_slot_and_never_takes_it_over() {
     r.play(r#"[{"Disconnect": 1}, {"Wait": 20}]"#);
     assert_eq!(r.core.roster.source(s), Some(2));
     assert_eq!(r.plugged(), [serial]);
+}
+
+/// A Vader 5 Pro as Linux lists it, from an owner's report: `xpad`'s event node and its own reports.
+#[cfg(not(target_os = "macos"))]
+const VADER_NODE: &str = r#"{"Connect": {"id": 1, "pad": {"name": "Generic X-Box pad", "vendor": 14295, "product": 9473,
+    "path": "/dev/input/event26", "guid": "03008665d73700000124000001000000"}}}"#;
+#[cfg(not(target_os = "macos"))]
+const VADER_PAD: &str = r#"{"Connect": {"id": 2, "pad": {"name": "Flydigi Vader 5 Pro", "vendor": 14295, "product": 9473,
+    "path": "/dev/hidraw24", "guid": "0300ec2ed73700000124000001006815"}}}"#;
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn presses_from_the_flydigis_event_node_never_reach_games_beside_its_own_reports() {
+    for order in [[VADER_NODE, VADER_PAD], [VADER_PAD, VADER_NODE]] {
+        let mut r = Replay::new();
+        r.play(&format!(r#"[{}, {{"Wait": 50}}, {}, {{"Wait": 50}}]"#, order[0], order[1]));
+        let s = r.slot_of(2).expect("a slot");
+        assert_eq!(r.slot_of(1), Some(s), "one slot for the one pad");
+        assert_eq!(r.core.roster.source(s), Some(2), "its own reports drive it");
+        let serial = r.serial(s).expect("a virtual controller");
+        assert_eq!(r.plugged(), [serial], "no second player");
+        // ABXY and the bumpers at once, as the owner's desktop showed.
+        r.play(r#"[{"Hold": {"id": 1, "buttons": 1551}}, {"Wait": 20}]"#);
+        assert_eq!(r.shows(serial), Some(holding(0)));
+        assert_eq!(r.core.roster.source(s), Some(2));
+        r.play(r#"[{"Hold": {"id": 2, "buttons": 2}}]"#);
+        assert_eq!(r.shows(serial), Some(holding(2)));
+        assert_eq!(r.snapshot().pads.len(), 1);
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_flydigi_keeps_its_player_as_its_own_reports_come_and_go() {
+    // Flydigi's app lets OpenController in, takes the pad back, and lets it in again.
+    let mut r = Replay::new();
+    r.play(&format!(r#"[{VADER_NODE}, {{"Wait": 50}}, {{"Hold": {{"id": 1, "buttons": 1}}}}]"#));
+    let serial = r.serial(r.slot_of(1).unwrap()).expect("a virtual controller");
+    assert_eq!(r.shows(serial), Some(holding(1)), "the node plays while it is all there is");
+    for _ in 0..2 {
+        r.play(&format!(r#"[{{"Hold": {{"id": 1, "buttons": 0}}}}, {VADER_PAD}, {{"Wait": 50}}, {{"Hold": {{"id": 2, "buttons": 2}}}}]"#));
+        assert_eq!((r.plugged(), r.shows(serial)), (vec![serial], Some(holding(2))), "the same virtual controller");
+        r.play(r#"[{"Disconnect": 2}, {"Wait": 20}, {"Hold": {"id": 1, "buttons": 1}}]"#);
+        assert_eq!((r.plugged(), r.shows(serial)), (vec![serial], Some(holding(1))), "and back on the node");
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_layout_set_aside_comes_back_when_mapping_is_given_up() {
+    const GUID: &str = "03008665d73700000124000001000000";
+    let aside = |r: &mut Replay| {
+        r.core.command(Command::SetAside(GUID.into()), r.now);
+        r.pass();
+        assert!(r.snapshot().pads.iter().any(|p| p.role == Role::Unmapped));
+    };
+    let mut r = Replay::new();
+    r.play(&format!(r#"[{VADER_NODE}, {{"Wait": 50}}]"#));
+    // Cancelled on its page.
+    aside(&mut r);
+    r.core.command(Command::PutBack(GUID.into()), r.now);
+    r.wait(Duration::from_millis(50));
+    assert!(r.slot_of(1).is_some(), "a controller again");
+    // Unplugged halfway: before, it stayed without a layout until OpenController was restarted.
+    aside(&mut r);
+    r.play(&format!(r#"[{{"Disconnect": 1}}, {{"Wait": 50}}, {VADER_NODE}, {{"Wait": 50}}]"#));
+    assert!(r.slot_of(1).is_some(), "a controller again");
+    // Put back with nothing set aside.
+    r.core.command(Command::PutBack(GUID.into()), r.now);
+    r.pass();
+    assert_eq!(r.snapshot().pads.len(), 1);
 }
 
 #[cfg(not(target_os = "macos"))]

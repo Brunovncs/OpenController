@@ -3,14 +3,19 @@
 Each release's section here is its release notes on GitHub. It says what changed for someone who
 plays with OpenController, and whether settings carry over.
 
-## Unreleased
+## 1.0.6
 
 - Windows: installing the requirements, checking for updates and sending a report work again on PCs whose Windows comes with curl 8.8.0. They failed with "the connection failed" even with the internet working. If that is your case, download this version from the site, since the update inside the app fails too.
+- Linux: games no longer get button presses nobody made from a Flydigi Vader 5 Pro or Apex 5. The system lists these controllers a second time, as a generic Xbox controller, and that one is now closed to games. OpenController may ask for your password once to update its device rule.
+- Linux: a Vader 5 Pro or Apex 5 keeps its player when Flydigi Space Station lets OpenController in or takes the controller back.
+- Map it yourself and Map again: giving up halfway, closing the window or reconnecting the controller brings its layout back. Before, it stayed without one until OpenController was restarted. A layout you made now has its own Remove button.
 - New drawings: 29 controllers now show as themselves instead of a similar one. Steam Deck, both Steam Controllers, ROG Ally and Ally X, Legion Go, Xbox One S, Xbox Elite Series 2, Switch 2 Pro, GameCube, Nintendo 64, Super Nintendo, 8BitDo Pro 3, SN30 Pro and M30, GameSir Super Nova and Tarantula Pro, Flydigi Direwolf 4 and Apex 6, Google Stadia, Amazon Luna, NVIDIA SHIELD, HORIPAD for Steam and for Switch, PowerA for Xbox and for Switch, ROG Raikiri II, Razer Wolverine V2 and arcade sticks.
 - Redrawn: 30 controllers, most of them from their maker's own manual or pictures. They have the symbols printed on their buttons and the name on their front, and triggers that no longer float above the body.
 - 75 more models are known by name.
 - GameSir G7 Pro: L5 and R5 are drawn as buttons of their own.
 - Names printed on buttons that are not round, like the back buttons, now sit in the middle of the button.
+
+Settings carry over.
 
 ## 1.0.5
 

@@ -109,7 +109,7 @@ fn main() {
         check(true, &format!("pressed, it no longer waits ({role:?}; no ViGEmBus here)"));
     }
 
-    engine.send(Command::Forget(guid.clone()));
+    engine.send(Command::SetAside(guid.clone()));
     wait_for("the port unmapped", || ours(&engine).into_iter().find(|p| p.role == Role::Unmapped));
     // Its virtual controller is kept a while, as for any controller that goes away.
     let kept = slot(&engine).map(|p| p.role);

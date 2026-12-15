@@ -137,6 +137,14 @@ pub mod devnode {
         None
     }
 
+    pub fn same_usb_device(_: &str, _: &str) -> Option<bool> {
+        None
+    }
+
+    pub fn event_instance(_: &str) -> Option<String> {
+        None
+    }
+
     pub fn usb_product_name(_: u16, _: u16) -> Option<String> {
         None
     }

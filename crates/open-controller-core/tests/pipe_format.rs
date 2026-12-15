@@ -85,6 +85,8 @@ impl Message {
                 ToTray::Focused(_) => "ToTray::Focused",
                 ToTray::Map { .. } => "ToTray::Map",
                 ToTray::Unmap(_) => "ToTray::Unmap",
+                ToTray::SetAside(_) => "ToTray::SetAside",
+                ToTray::PutBack(_) => "ToTray::PutBack",
                 ToTray::FlydigiAndroidMode(_) => "ToTray::FlydigiAndroidMode",
                 ToTray::Quit => "ToTray::Quit",
             },
@@ -92,7 +94,7 @@ impl Message {
     }
 }
 
-const ALL: [&str; 20] = [
+const ALL: [&str; 22] = [
     "ToWindow::Snapshot",
     "ToWindow::Live",
     "ToWindow::Prefs",
@@ -111,6 +113,8 @@ const ALL: [&str; 20] = [
     "ToTray::Focused",
     "ToTray::Map",
     "ToTray::Unmap",
+    "ToTray::SetAside",
+    "ToTray::PutBack",
     "ToTray::FlydigiAndroidMode",
     "ToTray::Quit",
 ];
@@ -263,6 +267,8 @@ fn samples() -> Vec<String> {
         ToTray::Focused(false),
         ToTray::Map { guid: "030003c5632500005505000000000000".into(), name: "Twin USB Joystick".into(), fields: "a:b2,b:b1,".into() },
         ToTray::Unmap("030003c5632500005505000000000000".into()),
+        ToTray::SetAside("030003c5632500005505000000000000".into()),
+        ToTray::PutBack("030003c5632500005505000000000000".into()),
         ToTray::FlydigiAndroidMode(PadKey::Slot(1)),
         ToTray::Quit,
     ];

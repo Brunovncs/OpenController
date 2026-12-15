@@ -11,6 +11,7 @@
 //! hiding, so once a known controller is connected the rule is offered for this user too. It goes
 //! to `/etc` under the same name, which udev reads instead of the packaged one.
 
+use crate::flydigi::V2_VENDOR;
 use crate::models::{self, MODELS, WHOLE_VENDORS};
 use std::collections::BTreeSet;
 use std::io::Write;
@@ -64,6 +65,11 @@ fn rule_for(owner: Option<libc::uid_t>) -> String {
                 "SUBSYSTEM==\"input\", KERNEL==\"event*|js*\", ENV{{ID_INPUT_JOYSTICK}}==\"1\", KERNELS==\"{d}\",{owner_key} TAG+=\"uaccess\"\n"
             );
         }
+        // A newer Flydigi's other gamepad node is not beside its `hidraw` node: `xpad` makes it of
+        // another USB interface, with no HID device to tell it by.
+        out += &format!(
+            "SUBSYSTEM==\"input\", KERNEL==\"event*|js*\", ENV{{ID_INPUT_JOYSTICK}}==\"1\", ATTRS{{idVendor}}==\"{V2_VENDOR:04x}\",{owner_key} TAG+=\"uaccess\"\n"
+        );
     }
     out
 }
@@ -104,6 +110,23 @@ fn is_current(rule: &str, uid: libc::uid_t) -> bool {
 /// Whether a known controller is connected whose `hidraw` node is not this user's: then this
 /// user may not be able to read it, and cannot close it to games while it is hidden.
 fn uncovered(uid: libc::uid_t) -> bool {
+    hidraw_uncovered(uid) || flydigi_uncovered(uid)
+}
+
+/// The same for the gamepad node `xpad` makes for a newer Flydigi, which rules from before 1.0.6
+/// left out.
+fn flydigi_uncovered(uid: libc::uid_t) -> bool {
+    let Ok(nodes) = std::fs::read_dir("/sys/class/input") else { return false };
+    nodes.flatten().filter(|n| n.file_name().to_string_lossy().starts_with("event")).any(|n| {
+        let input = n.path().join("device");
+        let vendor = std::fs::read_to_string(input.join("id/vendor")).unwrap_or_default();
+        u16::from_str_radix(vendor.trim(), 16) == Ok(V2_VENDOR)
+            && std::fs::read_link(input.join("device/driver")).is_ok_and(|d| d.ends_with("xpad"))
+            && std::fs::metadata(Path::new("/dev/input").join(n.file_name())).is_ok_and(|m| m.uid() != uid)
+    })
+}
+
+fn hidraw_uncovered(uid: libc::uid_t) -> bool {
     let Ok(nodes) = std::fs::read_dir("/sys/class/hidraw") else { return false };
     nodes.flatten().any(|n| {
         let uevent = std::fs::read_to_string(n.path().join("device/uevent")).unwrap_or_default();
@@ -208,7 +231,8 @@ mod tests {
         assert!(!r.contains("MODE="), "no node is opened to everyone");
         // Gamepad nodes of the same controllers, and no keyboard's or sensor's.
         let gamepads: Vec<&str> = r.lines().filter(|l| l.contains("KERNEL==\"event*|js*\"")).collect();
-        assert_eq!(gamepads.len(), r.lines().filter(|l| l.contains("hidraw")).count());
+        assert_eq!(gamepads.len(), r.lines().filter(|l| l.contains("hidraw")).count() + 1);
+        assert!(gamepads.last().unwrap().contains("ATTRS{idVendor}==\"37d7\""), "a Flydigi's node from xpad");
         assert!(gamepads.iter().all(|l| l.contains("ENV{ID_INPUT_JOYSTICK}==\"1\"") && l.contains("OWNER=\"1000\"")));
         assert!(r.contains("KERNEL==\"event*|js*\", ENV{ID_INPUT_JOYSTICK}==\"1\", KERNELS==\"*:0F0D:00C1.*\""));
         let packaged = packaged_rule();

@@ -180,9 +180,12 @@ pub enum Command {
     /// Replaces the gamepad mappings owners made, by GUID. A joystick whose mapping is new
     /// becomes a gamepad; one whose mapping was taken away is a joystick without a layout again.
     SetMappings(BTreeMap<String, String>),
-    /// Sets aside the layout SDL's own list gives the joysticks with this GUID, so their owner can
-    /// map them: they are joysticks without a layout until a mapping is made, or the next start.
-    Forget(String),
+    /// Sets aside the layout of the joysticks with this GUID, so their owner can map them: they are
+    /// joysticks without a layout until a mapping is made, the layout is put back, they connect
+    /// again or the window closes.
+    SetAside(String),
+    /// Gives the joysticks with this GUID the layout set aside back.
+    PutBack(String),
     /// Tells a Flydigi pad in its 360 mode to switch to its Android mode (`flydigi::ANDROID_KNOCK`).
     FlydigiAndroidMode(PadKey),
 }
@@ -710,6 +713,8 @@ struct Core {
     /// running: SDL cannot forget a mapping, so joysticks with one are kept as unmapped here.
     mappings: BTreeMap<String, String>,
     forgotten: HashSet<String>,
+    /// The GUIDs whose layout is out of the way while their owner maps them.
+    aside: HashSet<String>,
     /// Controllers SDL could not open: when to try again, and the interval after that.
     unopened: Vec<(DeviceId, Instant, Duration)>,
     /// Each slot of the roster's controller and virtual controller.
@@ -841,6 +846,10 @@ fn run(config: Config, rx: Receiver<Msg>, shared: Arc<Mutex<Published>>, on_chan
                     if !on {
                         core.raw_watch = None;
                         core.hid_tap = None;
+                        // Nobody is left to map them.
+                        for guid in core.aside.clone() {
+                            core.put_back(&guid);
+                        }
                     }
                     focused = true;
                     core.changed = true;
@@ -916,6 +925,7 @@ impl Core {
             unmapped: HashMap::new(),
             mappings: config.mappings,
             forgotten: HashSet::new(),
+            aside: HashSet::new(),
             unopened: Vec::new(),
             slots: HashMap::new(),
             feedback_tx,
@@ -1224,11 +1234,12 @@ impl Core {
                 self.sdl.split_joycons(on);
             }
             Command::SetMappings(mappings) => self.set_mappings(mappings, now),
-            Command::Forget(guid) => {
+            Command::SetAside(guid) => {
                 self.note(format!("layout set aside for {guid}"));
-                self.forgotten.insert(guid);
+                self.aside.insert(guid);
                 self.unmap_forgotten(now);
             }
+            Command::PutBack(guid) => self.put_back(&guid),
         }
         self.changed = true;
     }
@@ -1239,6 +1250,7 @@ impl Core {
             self.mappings.iter().filter(|(g, line)| before.get(*g) != Some(*line)).map(|(g, l)| (g.clone(), l.clone())).collect();
         for (guid, line) in new {
             self.forgotten.remove(&guid);
+            self.aside.remove(&guid);
             let took = self.sdl.add_mapping(&line);
             // The layout itself, so a report still tells it once the mapping is taken away.
             let fields = line.splitn(3, ',').nth(2).unwrap_or_default();
@@ -1263,10 +1275,33 @@ impl Core {
         self.unmap_forgotten(now);
     }
 
+    /// Whether the joysticks with this GUID are kept without the layout SDL has for them.
+    fn without_layout(&self, guid: &str) -> bool {
+        self.forgotten.contains(guid) || self.aside.contains(guid)
+    }
+
+    /// Gives a layout set aside back, unless its owner's mapping took its place or it was taken
+    /// away meanwhile.
+    fn put_back(&mut self, guid: &str) {
+        if !self.aside.remove(guid) {
+            return;
+        }
+        self.note(format!("layout put back for {guid}"));
+        if self.forgotten.contains(guid) {
+            return;
+        }
+        let ids: Vec<DeviceId> =
+            self.unmapped.iter().filter(|(id, u)| u.guid == guid && self.sdl.is_gamepad(**id)).map(|(&id, _)| id).collect();
+        for id in ids {
+            self.added(id);
+        }
+        self.changed = true;
+    }
+
     /// Takes the controllers whose layout was taken away or set aside back to joysticks without
     /// one, shown to games as they are.
     fn unmap_forgotten(&mut self, now: Instant) {
-        let gone: Vec<DeviceId> = self.phys.iter().filter(|(_, p)| self.forgotten.contains(&p.model.guid)).map(|(&id, _)| id).collect();
+        let gone: Vec<DeviceId> = self.phys.iter().filter(|(_, p)| self.without_layout(&p.model.guid)).map(|(&id, _)| id).collect();
         for id in gone {
             let instances = self.phys[&id].instances.clone();
             self.removed(id, now);
@@ -1729,13 +1764,16 @@ impl Core {
                     }
                 }
                 Event::JoystickAdded(id) => {
-                    if !self.sdl.is_gamepad(id) || self.forgotten.contains(&self.sdl.joystick_guid(id)) {
+                    if !self.sdl.is_gamepad(id) || self.without_layout(&self.sdl.joystick_guid(id)) {
                         self.add_unmapped(id);
                     }
                 }
                 Event::JoystickRemoved(id) => {
                     self.unopened.retain(|u| u.0 != id);
-                    self.changed |= self.unmapped.remove(&id).is_some();
+                    if let Some(u) = self.unmapped.remove(&id) {
+                        self.aside.remove(&u.guid);
+                        self.changed = true;
+                    }
                 }
                 Event::Other => {}
             }
@@ -1751,7 +1789,13 @@ impl Core {
         let (name, vendor, product) = self.sdl.joystick_info(id);
         let form = self.sdl.joystick_form(id);
         let guid = self.sdl.joystick_guid(id);
-        let why = if self.sdl.is_gamepad(id) { "whose mapping was taken away" } else { "without a gamepad mapping" };
+        let why = if self.aside.contains(&guid) {
+            "whose layout is set aside"
+        } else if self.sdl.is_gamepad(id) {
+            "whose mapping was taken away"
+        } else {
+            "without a gamepad mapping"
+        };
         self.note(format!("joystick {why} {vendor:04x}:{product:04x} \"{name}\" ({form:?})"));
         let (js, path) = (self.sdl.open_joystick(id), self.sdl.joystick_path(id));
         let mut raw = RawInput::default();
@@ -1767,7 +1811,7 @@ impl Core {
         if self.phys.contains_key(&id) {
             return;
         }
-        if self.forgotten.contains(&self.sdl.joystick_guid(id)) {
+        if self.without_layout(&self.sdl.joystick_guid(id)) {
             return self.add_unmapped(id);
         }
         self.unmapped.remove(&id);
@@ -1839,13 +1883,19 @@ impl Core {
         // the pad itself otherwise. It shares the pad's slot and is hidden with it, so games never
         // read a button XInput left held from before. Only with one such pad: XInput tells not
         // which of two the listing is.
+        // On Linux the kernel's `xpad` makes that listing, an event node of the same USB device. It
+        // is not silent there: an owner's games got presses of ABXY, the bumpers and the triggers
+        // all at once from it.
         let xinput = device::is_xinput_path(&path);
-        if vendor == flydigi::V2_VENDOR && xinput && twin_of.is_none() {
-            let mut pads = self
-                .phys
-                .iter()
-                .filter(|(_, p)| (p.model.vendor, p.model.product) == (vendor, product) && !device::is_xinput_path(&p.path));
-            let found = devnode::xinput_instances(vendor, product);
+        let listing = is_flydigi_listing(vendor, &path);
+        if listing && twin_of.is_none() {
+            let mut pads = self.phys.iter().filter(|(_, p)| {
+                (p.model.vendor, p.model.product) == (vendor, product)
+                    && !is_flydigi_listing(vendor, &p.path)
+                    && devnode::same_usb_device(&p.path, &path) != Some(false)
+            });
+            let found =
+                if xinput { devnode::xinput_instances(vendor, product) } else { devnode::event_instance(&path).into_iter().collect() };
             if let (Some((&first_id, first)), None) = (pads.next(), pads.next())
                 && !first.flydigi.twin
                 && found.len() <= 1
@@ -1942,8 +1992,8 @@ impl Core {
             model.extras = extras::HANDHELD[..m.buttons.len()].to_vec();
             model.store = format!("handheld:{}", m.name);
         }
-        // XInput gives the Flydigi's other listing no name of its own: it goes by the pad's.
-        if xinput && let Some(first) = twin_of.and_then(|f| self.phys.get(&f)) {
+        // The Flydigi's other listing has no name of its own: it goes by the pad's.
+        if listing && let Some(first) = twin_of.and_then(|f| self.phys.get(&f)) {
             model.name = first.model.name.clone();
             model.family = first.model.family;
             model.art = first.model.art;
@@ -1980,16 +2030,29 @@ impl Core {
         };
         p.read_pad(Instant::now());
         p.woke |= mapping::significant(&PadState::default(), &p.state);
+        let early = self.early_listing(vendor, product, &p.path);
         p.tools.runtime.output = p.state;
         let xbox = matches!(p.pad.pad_type(), device::PadType::Xbox360 | device::PadType::XboxOne);
         p.kind = if devnode::is_virtual(&p.path) {
             Kind::Own
         } else if xinput && !p.flydigi.twin {
             self.classify_xinput(&p.path).unwrap_or(Kind::Pending)
-        } else if !VIRTUAL_PADS || devnode::is_native(&p.path, xbox) {
+        } else if !VIRTUAL_PADS || devnode::is_native(&p.path, xbox) && !p.flydigi.twin {
             Kind::Native
         } else {
             self.hand_over(&p.identity, &p.model);
+            // The event node that plays for a Flydigi until its own reports come: the pad takes its
+            // player over, and the node joins it below.
+            if let Some(d) = early.filter(|d| device::is_event_path(&self.phys[d].path)) {
+                let left = self.phys[&d].kind;
+                self.removed(d, Instant::now());
+                if let Kind::Slot(s) = left
+                    && self.roster.get(s).is_some_and(|x| x.identity != p.identity)
+                    && !(self.fits(&p.model, s) && self.roster.hand_over(s, p.identity.clone()))
+                {
+                    self.forget(s);
+                }
+            }
             match self.roster.attach(id, p.identity.clone()) {
                 Attached::New(s) | Attached::Rejoined(s) => Kind::Slot(s),
             }
@@ -2042,16 +2105,9 @@ impl Core {
         }
         // The Flydigi's XInput listing came first, as a controller of its own, or stayed when this
         // one left before: it joins this one.
-        if vendor == flydigi::V2_VENDOR && !xinput {
-            let early = self.phys.iter().find(|(_, q)| {
-                (q.model.vendor, q.model.product) == (vendor, product)
-                    && device::is_xinput_path(&q.path)
-                    && (matches!(q.kind, Kind::Native | Kind::Pending) || matches!(q.kind, Kind::Slot(_)) && !q.flydigi.twin)
-            });
-            if let Some((&d, _)) = early {
-                self.removed(d, Instant::now());
-                self.added(d);
-            }
+        if let Some(d) = early {
+            self.removed(d, Instant::now());
+            self.added(d);
         }
         self.sync_gyro();
         self.changed = true;
@@ -2083,12 +2139,6 @@ impl Core {
     /// takes over is unplugged at once, as its controller will not come back. A slot is only
     /// taken over when its virtual controller is what the newcomer's profile asks for.
     fn hand_over(&mut self, identity: &Identity, model: &Model) {
-        let fits = |c: &Core, s: SlotId| {
-            c.slots.get(&s).is_some_and(|x| {
-                x.native(&c.profiles, &c.foreground, &c.running) == native(&c.profiles, &model.store, model.form, &c.foreground, &c.running)
-                    && c.output_of(&x.model.store) == c.output_of(&model.store)
-            })
-        };
         let away = |c: &Core, test: &dyn Fn(&Core, SlotId) -> bool| -> Vec<SlotId> {
             c.roster.slots().iter().filter(|s| s.devices.is_empty() && test(c, s.id)).map(|s| s.id).collect()
         };
@@ -2102,13 +2152,38 @@ impl Core {
         };
         let mut kept = false;
         for s in slots {
-            if !kept && fits(self, s) && self.roster.hand_over(s, identity.clone()) {
+            if !kept && self.fits(model, s) && self.roster.hand_over(s, identity.clone()) {
                 kept = true;
                 self.note(format!("slot {} handed over to \"{}\"", s.0, model.name));
             } else {
                 self.forget(s);
             }
         }
+    }
+
+    /// Whether a slot's virtual controller, or its absence, is what this controller's profile asks
+    /// for.
+    fn fits(&self, model: &Model, s: SlotId) -> bool {
+        self.slots.get(&s).is_some_and(|x| {
+            x.native(&self.profiles, &self.foreground, &self.running)
+                == native(&self.profiles, &model.store, model.form, &self.foreground, &self.running)
+                && self.output_of(&x.model.store) == self.output_of(&model.store)
+        })
+    }
+
+    /// The other listing of a newer Flydigi SDL reads with its own driver at `path`, connected
+    /// already as a controller of its own.
+    fn early_listing(&self, vendor: u16, product: u16, path: &str) -> Option<DeviceId> {
+        if vendor != flydigi::V2_VENDOR || is_flydigi_listing(vendor, path) {
+            return None;
+        }
+        let early = self.phys.iter().find(|(_, q)| {
+            (q.model.vendor, q.model.product) == (vendor, product)
+                && is_flydigi_listing(vendor, &q.path)
+                && devnode::same_usb_device(&q.path, path) != Some(false)
+                && (matches!(q.kind, Kind::Native | Kind::Pending) || matches!(q.kind, Kind::Slot(_)) && !q.flydigi.twin)
+        });
+        early.map(|(&d, _)| d)
     }
 
     fn shares_link(&self, identity: &Identity, link: Link) -> bool {
@@ -2145,6 +2220,10 @@ impl Core {
             self.gone_halves.retain(|(_, _, at)| now.duration_since(*at) < HALVES_WAIT);
             self.gone_halves.push((p.pad.pad_type() == device::PadType::JoyConRight, p.path.clone(), now));
         }
+        // The event node of a pad that comes back is another one under the same name.
+        if device::is_event_path(&p.path) && !p.instances.is_empty() {
+            self.hider.reveal(std::mem::take(&mut p.instances));
+        }
         self.updated.retain(|&d| d != id);
         self.desktop.send(id, Default::default());
         if p.tools.last_effect.is_some() {
@@ -2164,6 +2243,10 @@ impl Core {
                 && let Some(o) = self.phys.get_mut(&other)
             {
                 o.flydigi.twin = false;
+                // SDL reads this one through the very node that was hidden.
+                if device::is_event_path(&o.path) {
+                    self.hider.reveal(std::mem::take(&mut o.instances));
+                }
             }
             let empty = self.roster.get(s).is_some_and(|slot| slot.devices.is_empty());
             let turned_off = self.turning_off.iter().any(|&(x, at)| x == id && now.duration_since(at) < TURN_OFF_WAIT);
@@ -2550,6 +2633,10 @@ impl Core {
             let Some(p) = self.phys.get_mut(&id) else { continue };
             // One of our own virtual controllers, reporting back what was just sent to it.
             if p.kind == Kind::Own {
+                continue;
+            }
+            // Nor the event node beside a Flydigi's own reports, whose presses nobody made.
+            if p.flydigi.twin && device::is_event_path(&p.path) {
                 continue;
             }
             p.flydigi.takes_report = !p.flydigi.twin || driving;
@@ -3465,6 +3552,12 @@ fn slot_role(native: bool, remaining: Option<Duration>, target: Option<Option<u8
 /// port reports a pad at rest whether one is plugged in or not.
 fn starts_awake(family: Family) -> bool {
     family != Family::Ps2Adapter
+}
+
+/// Whether `path` is where a newer Flydigi is listed as a plain Xbox controller: XInput on Windows,
+/// the kernel's event node on Linux. Its own reports come through HID.
+fn is_flydigi_listing(vendor: u16, path: &str) -> bool {
+    vendor == flydigi::V2_VENDOR && (device::is_xinput_path(path) || device::is_event_path(path))
 }
 
 /// Whether a joystick with this GUID gets its layout from SDL's list of controllers, rather than

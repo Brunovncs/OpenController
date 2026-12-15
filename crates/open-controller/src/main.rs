@@ -334,15 +334,12 @@ impl Control {
                 });
             }
             ToTray::Unmap(guid) => {
-                // A layout from SDL's list rather than one its owner made: set aside until mapped.
-                let own = self.settings.lock().is_ok_and(|s| s.mappings.contains_key(&guid));
-                if !own {
-                    return self.engine.send(Command::Forget(guid));
-                }
                 return self.edit_mappings(|m| {
                     m.remove(&guid);
                 });
             }
+            ToTray::SetAside(guid) => return self.engine.send(Command::SetAside(guid)),
+            ToTray::PutBack(guid) => return self.engine.send(Command::PutBack(guid)),
             ToTray::Quit => return self.post(Msg::Quit),
             ToTray::Diagnose(key) => {
                 let d = self.engine.diagnose(key).map(Box::new);

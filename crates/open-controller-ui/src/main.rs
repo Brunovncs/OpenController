@@ -212,10 +212,10 @@ impl Model {
             }
         }
         if self.demo
-            && let ToTray::Map { guid, .. } | ToTray::Unmap(guid) = &req
+            && let ToTray::Map { guid, .. } | ToTray::Unmap(guid) | ToTray::SetAside(guid) | ToTray::PutBack(guid) = &req
         {
             match req {
-                ToTray::Map { .. } => self.demo_mapped.push(guid.clone()),
+                ToTray::Map { .. } | ToTray::PutBack(_) => self.demo_mapped.push(guid.clone()),
                 _ => self.demo_mapped.retain(|g| g != guid),
             }
             return self.refresh_demo(cx);
