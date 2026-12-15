@@ -7,6 +7,7 @@ plays with OpenController, and whether settings carry over.
 
 - New drawings: 29 controllers now show as themselves instead of a similar one. Steam Deck, both Steam Controllers, ROG Ally and Ally X, Legion Go, Xbox One S, Xbox Elite Series 2, Switch 2 Pro, GameCube, Nintendo 64, Super Nintendo, 8BitDo Pro 3, SN30 Pro and M30, GameSir Super Nova and Tarantula Pro, Flydigi Direwolf 4 and Apex 6, Google Stadia, Amazon Luna, NVIDIA SHIELD, HORIPAD for Steam and for Switch, PowerA for Xbox and for Switch, ROG Raikiri II, Razer Wolverine V2 and arcade sticks.
 - Redrawn: 30 controllers, most of them from their maker's own manual or pictures. They have the symbols printed on their buttons and the name on their front, and triggers that no longer float above the body.
+- 75 more models are known by name.
 - GameSir G7 Pro: L5 and R5 are drawn as buttons of their own.
 - Names printed on buttons that are not round, like the back buttons, now sit in the middle of the button.
 

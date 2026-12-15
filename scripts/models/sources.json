@@ -6890,6 +6890,1504 @@
    ]
   },
   {
+   "id": "0e6f:0258",
+   "name": "Victrix Pro BFG Reloaded for PC",
+   "family": "Xbox",
+   "models": [
+    "Victrix Pro BFG Reloaded for PC"
+   ],
+   "reported": [],
+   "modes": [
+    "xinput"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/issues/1355",
+    "https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/issues/3804"
+   ]
+  },
+  {
+   "id": "0e6f:02d7",
+   "name": "PDP Wired Controller for Xbox Series X|S",
+   "family": "Xbox",
+   "models": [
+    "PDP Wired Controller for Xbox Series X|S"
+   ],
+   "reported": [],
+   "modes": [
+    "GIP, cable; one id per colour"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://raw.githubusercontent.com/mdqinc/SDL_GameControllerDB/master/gamecontrollerdb.txt",
+    "https://linux-hardware.org/?view=search&vendorid=0e6f"
+   ]
+  },
+  {
+   "id": "0e6f:02d8",
+   "name": "PDP Wired Controller for Xbox Series X|S",
+   "family": "Xbox",
+   "models": [
+    "PDP Wired Controller for Xbox Series X|S"
+   ],
+   "reported": [],
+   "modes": [
+    "GIP, cable; one id per colour"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://raw.githubusercontent.com/mdqinc/SDL_GameControllerDB/master/gamecontrollerdb.txt",
+    "https://linux-hardware.org/?view=search&vendorid=0e6f"
+   ]
+  },
+  {
+   "id": "0e6f:02d9",
+   "name": "PDP Wired Controller for Xbox Series X|S",
+   "family": "Xbox",
+   "models": [
+    "PDP Wired Controller for Xbox Series X|S"
+   ],
+   "reported": [],
+   "modes": [
+    "GIP, cable; one id per colour"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://raw.githubusercontent.com/libsdl-org/SDL/main/src/joystick/controller_list.h",
+    "https://linux-hardware.org/?view=search&vendorid=0e6f"
+   ]
+  },
+  {
+   "id": "0e6f:02ef",
+   "name": "PDP Wired Controller for Xbox Series X|S",
+   "family": "Xbox",
+   "models": [
+    "PDP Wired Controller for Xbox Series X|S"
+   ],
+   "reported": [],
+   "modes": [
+    "GIP, cable; one id per colour"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://raw.githubusercontent.com/mdqinc/SDL_GameControllerDB/master/gamecontrollerdb.txt",
+    "https://linux-hardware.org/?view=search&vendorid=0e6f"
+   ]
+  },
+  {
+   "id": "0e6f:02f0",
+   "name": "PDP Wired Controller for Xbox Series X|S",
+   "family": "Xbox",
+   "models": [
+    "PDP Wired Controller for Xbox Series X|S"
+   ],
+   "reported": [],
+   "modes": [
+    "GIP, cable; one id per colour"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://linux-hardware.org/?view=search&vendorid=0e6f",
+    "https://github.com/Droid-Deck/DroidDeck/pull/692"
+   ]
+  },
+  {
+   "id": "0f0d:011e",
+   "name": "HORI Fighting Stick alpha",
+   "family": "Xbox",
+   "models": [
+    "HORI Fighting Stick alpha"
+   ],
+   "reported": [],
+   "modes": [
+    "xinput (older revision)"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://raw.githubusercontent.com/libsdl-org/SDL/main/src/joystick/controller_list.h",
+    "https://raw.githubusercontent.com/ValveSoftware/steam-devices/master/60-steam-input.rules",
+    "https://linux-hardware.org/?view=search&vendorid=0f0d",
+    "https://github.com/aaronding/padbench"
+   ]
+  },
+  {
+   "id": "0f0d:01b1",
+   "name": "HORI Taiko Controller DX",
+   "family": "Xbox",
+   "models": [
+    "HORI Taiko Controller DX"
+   ],
+   "reported": [],
+   "modes": [
+    "xinput"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://raw.githubusercontent.com/libsdl-org/SDL/main/src/joystick/controller_list.h",
+    "https://raw.githubusercontent.com/torvalds/linux/master/drivers/input/joystick/xpad.c"
+   ]
+  },
+  {
+   "id": "0f0d:0202",
+   "name": "HORI Horipad O for Nintendo Switch 2",
+   "family": "Other",
+   "models": [
+    "HORI Horipad O for Nintendo Switch 2"
+   ],
+   "reported": [],
+   "modes": [
+    "hid on PC"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://raw.githubusercontent.com/mdqinc/SDL_GameControllerDB/master/gamecontrollerdb.txt",
+    "https://github.com/jfedor2/hid-remapper/pull/276"
+   ]
+  },
+  {
+   "id": "10f5:7024",
+   "name": "Turtle Beach REACT-R",
+   "family": "Xbox",
+   "models": [
+    "Turtle Beach REACT-R"
+   ],
+   "reported": [],
+   "modes": [
+    "GIP, cable; one id per colour"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://linux-hardware.org/?view=search&vendorid=10f5",
+    "https://github.com/seedds/nxnative/pull/2436"
+   ]
+  },
+  {
+   "id": "1532:0a5a",
+   "name": "Razer Wolverine V3 Tournament Edition 8K PC",
+   "family": "Xbox",
+   "models": [
+    "Razer Wolverine V3 Tournament Edition 8K PC"
+   ],
+   "reported": [],
+   "modes": [
+    "xinput, cable"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://github.com/openrazer/openrazer/issues/2636",
+    "https://github.com/openrazer/openrazer/issues/2854"
+   ]
+  },
+  {
+   "id": "1532:1025",
+   "name": "Razer Raiju V3 Pro",
+   "family": "Xbox",
+   "layout": "PlayStation",
+   "models": [
+    "Razer Raiju V3 Pro"
+   ],
+   "reported": [],
+   "modes": [
+    "xinput, cable (PC mode)"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://github.com/schmaldeo/DS4Windows/issues/108",
+    "https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/issues/2606"
+   ]
+  },
+  {
+   "id": "20bc:5127",
+   "name": "BEITONG Kunpeng 20/40",
+   "family": "Xbox",
+   "models": [
+    "BEITONG Kunpeng 20/40 (KP20A/KP40A)"
+   ],
+   "reported": [],
+   "modes": [
+    "xinput, cable or 2.4G dongle"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://github.com/675076143/xpad-beitong-dkms",
+    "https://github.com/evren-oct/vigil-watt",
+    "https://github.com/wushuai0802/myfinder-device-battery",
+    "https://github.com/ferloom/Wireless-Device-Battery-Monitor",
+    "https://github.com/ferloom/Wireless-Device-Battery-Monitor/issues/1227"
+   ]
+  },
+  {
+   "id": "20bc:5128",
+   "name": "BEITONG Kunpeng 20",
+   "family": "Xbox",
+   "models": [
+    "BEITONG Kunpeng 20 (KP20A)"
+   ],
+   "reported": [],
+   "modes": [
+    "xinput, cable or 2.4G dongle"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://github.com/675076143/xpad-beitong-dkms",
+    "https://github.com/evren-oct/vigil-watt",
+    "https://github.com/wushuai0802/myfinder-device-battery",
+    "https://github.com/ferloom/Wireless-Device-Battery-Monitor",
+    "https://github.com/ferloom/Wireless-Device-Battery-Monitor/issues/931"
+   ]
+  },
+  {
+   "id": "20bc:5130",
+   "name": "BEITONG Kunpeng 70",
+   "family": "Xbox",
+   "models": [
+    "BEITONG Kunpeng 70 (KP70A)"
+   ],
+   "reported": [],
+   "modes": [
+    "xinput, 2.4G dongle"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://github.com/675076143/xpad-beitong-dkms",
+    "https://github.com/evren-oct/vigil-watt",
+    "https://github.com/wushuai0802/myfinder-device-battery",
+    "https://github.com/ferloom/Wireless-Device-Battery-Monitor",
+    "https://github.com/battery-hub/battery-hub/issues/458"
+   ]
+  },
+  {
+   "id": "20bc:5145",
+   "name": "BEITONG Kunpeng 40",
+   "family": "Xbox",
+   "models": [
+    "BEITONG Kunpeng 40 (KP40A/KP40B)"
+   ],
+   "reported": [],
+   "modes": [
+    "xinput, cable"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://github.com/675076143/xpad-beitong-dkms",
+    "https://github.com/evren-oct/vigil-watt",
+    "https://github.com/wushuai0802/myfinder-device-battery",
+    "https://github.com/HeyOkay/HaloBattery/issues/501"
+   ]
+  },
+  {
+   "id": "20bc:5146",
+   "name": "BEITONG Kunpeng 40",
+   "family": "Xbox",
+   "models": [
+    "BEITONG Kunpeng 40 (KP40A/KP40B)"
+   ],
+   "reported": [],
+   "modes": [
+    "xinput, 2.4G dongle"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://github.com/675076143/xpad-beitong-dkms",
+    "https://github.com/evren-oct/vigil-watt",
+    "https://github.com/wushuai0802/myfinder-device-battery",
+    "https://github.com/HeyOkay/HaloBattery/issues/501"
+   ]
+  },
+  {
+   "id": "20bc:5159",
+   "name": "BEITONG Kunpeng 20",
+   "family": "Xbox",
+   "models": [
+    "BEITONG Kunpeng 20 (KP20D)"
+   ],
+   "reported": [],
+   "modes": [
+    "xinput, 2.4G dongle"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://github.com/675076143/xpad-beitong-dkms",
+    "https://github.com/evren-oct/vigil-watt",
+    "https://github.com/wushuai0802/myfinder-device-battery",
+    "https://github.com/ferloom/Wireless-Device-Battery-Monitor",
+    "https://github.com/ferloom/Wireless-Device-Battery-Monitor/issues/931"
+   ]
+  },
+  {
+   "id": "20bc:515b",
+   "name": "BEITONG Kunpeng 40",
+   "family": "Xbox",
+   "models": [
+    "BEITONG Kunpeng 40 (KP40D white)"
+   ],
+   "reported": [],
+   "modes": [
+    "xinput, cable"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://github.com/675076143/xpad-beitong-dkms",
+    "https://github.com/evren-oct/vigil-watt",
+    "https://github.com/wushuai0802/myfinder-device-battery",
+    "https://github.com/h0cheung/GKI_KernelSU_SUSFS/pull/5"
+   ]
+  },
+  {
+   "id": "20bc:515c",
+   "name": "BEITONG Kunpeng 40",
+   "family": "Xbox",
+   "models": [
+    "BEITONG Kunpeng 40 (KP40D white)"
+   ],
+   "reported": [],
+   "modes": [
+    "xinput, 2.4G dongle"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://github.com/675076143/xpad-beitong-dkms",
+    "https://github.com/evren-oct/vigil-watt",
+    "https://github.com/wushuai0802/myfinder-device-battery",
+    "https://github.com/ferloom/Wireless-Device-Battery-Monitor",
+    "https://github.com/HeyOkay/HaloBattery/issues/501",
+    "https://github.com/ahmedkhursheed23/HaloBattery/pull/51",
+    "https://github.com/ferloom/Wireless-Device-Battery-Monitor/issues/1227",
+    "https://github.com/ferloom/Wireless-Device-Battery-Monitor/issues/931"
+   ]
+  },
+  {
+   "id": "20bc:5169",
+   "name": "BEITONG Kunpeng 40",
+   "family": "Xbox",
+   "models": [
+    "BEITONG Kunpeng 40 (KP40F black)"
+   ],
+   "reported": [],
+   "modes": [
+    "xinput, cable or 2.4G dongle"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://github.com/675076143/xpad-beitong-dkms",
+    "https://github.com/evren-oct/vigil-watt",
+    "https://github.com/wushuai0802/myfinder-device-battery",
+    "https://github.com/ferloom/Wireless-Device-Battery-Monitor/issues/1227"
+   ]
+  },
+  {
+   "id": "20bc:516a",
+   "name": "BEITONG Kunpeng 40",
+   "family": "Xbox",
+   "models": [
+    "BEITONG Kunpeng 40 (KP40F black)"
+   ],
+   "reported": [],
+   "modes": [
+    "xinput, 2.4G dongle"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://github.com/675076143/xpad-beitong-dkms",
+    "https://github.com/evren-oct/vigil-watt",
+    "https://github.com/wushuai0802/myfinder-device-battery",
+    "https://github.com/ferloom/Wireless-Device-Battery-Monitor/issues/1227"
+   ]
+  },
+  {
+   "id": "20bc:5174",
+   "name": "BEITONG Kunpeng 70",
+   "family": "Xbox",
+   "models": [
+    "BEITONG Kunpeng 70 (KP70C)"
+   ],
+   "reported": [],
+   "modes": [
+    "xinput, 2.4G dongle"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/issues/4439",
+    "https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/issues/3947"
+   ]
+  },
+  {
+   "id": "20bc:5191",
+   "name": "BEITONG Kunpeng 20 Elite",
+   "family": "Xbox",
+   "models": [
+    "BEITONG Kunpeng 20 Elite (KP20EB)"
+   ],
+   "reported": [],
+   "modes": [
+    "xinput, 2.4G dongle"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://github.com/evren-oct/vigil-watt",
+    "https://github.com/wushuai0802/myfinder-device-battery/issues/2765",
+    "https://github.com/wushuai0802/myfinder-device-battery/issues/2667"
+   ]
+  },
+  {
+   "id": "20bc:5656",
+   "name": "GameSir T4w",
+   "family": "Other",
+   "models": [
+    "GameSir T4w"
+   ],
+   "reported": [],
+   "modes": [
+    "dinput"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://raw.githubusercontent.com/mdqinc/SDL_GameControllerDB/master/gamecontrollerdb.txt",
+    "https://linux-hardware.org/?view=search&vendorid=20bc"
+   ]
+  },
+  {
+   "id": "20d6:2003",
+   "name": "PowerA Enhanced Wired Controller for Xbox Series X|S",
+   "family": "Xbox",
+   "models": [
+    "PowerA Enhanced Wired Controller for Xbox Series X|S"
+   ],
+   "reported": [],
+   "modes": [
+    "GIP, cable; one id per colour"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://raw.githubusercontent.com/libsdl-org/SDL/main/src/joystick/controller_list.h",
+    "https://linux-hardware.org/?view=search&vendorid=20d6",
+    "https://github.com/aaronding/padbench"
+   ]
+  },
+  {
+   "id": "20d6:2004",
+   "name": "PowerA Enhanced Wired Controller for Xbox Series X|S",
+   "family": "Xbox",
+   "models": [
+    "PowerA Enhanced Wired Controller for Xbox Series X|S"
+   ],
+   "reported": [],
+   "modes": [
+    "GIP, cable; one id per colour"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://raw.githubusercontent.com/libsdl-org/SDL/main/src/joystick/controller_list.h",
+    "https://linux-hardware.org/?view=search&vendorid=20d6",
+    "https://github.com/aaronding/padbench"
+   ]
+  },
+  {
+   "id": "20d6:200a",
+   "name": "PowerA Enhanced Wired Controller for Xbox Series X|S",
+   "family": "Xbox",
+   "models": [
+    "PowerA Enhanced Wired Controller for Xbox Series X|S"
+   ],
+   "reported": [],
+   "modes": [
+    "GIP, cable; one id per colour"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://raw.githubusercontent.com/libsdl-org/SDL/main/src/joystick/controller_list.h",
+    "https://linux-hardware.org/?view=search&vendorid=20d6",
+    "https://github.com/aaronding/padbench"
+   ]
+  },
+  {
+   "id": "20d6:200b",
+   "name": "PowerA Enhanced Wired Controller for Xbox Series X|S",
+   "family": "Xbox",
+   "models": [
+    "PowerA Enhanced Wired Controller for Xbox Series X|S"
+   ],
+   "reported": [],
+   "modes": [
+    "GIP, cable; one id per colour"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://raw.githubusercontent.com/libsdl-org/SDL/main/src/joystick/controller_list.h",
+    "https://raw.githubusercontent.com/mdqinc/SDL_GameControllerDB/master/gamecontrollerdb.txt",
+    "https://linux-hardware.org/?view=search&vendorid=20d6",
+    "https://github.com/aaronding/padbench"
+   ]
+  },
+  {
+   "id": "20d6:200c",
+   "name": "PowerA Enhanced Wired Controller for Xbox Series X|S",
+   "family": "Xbox",
+   "models": [
+    "PowerA Enhanced Wired Controller for Xbox Series X|S"
+   ],
+   "reported": [],
+   "modes": [
+    "GIP, cable; one id per colour"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://raw.githubusercontent.com/libsdl-org/SDL/main/src/joystick/controller_list.h",
+    "https://linux-hardware.org/?view=search&vendorid=20d6",
+    "https://github.com/aaronding/padbench"
+   ]
+  },
+  {
+   "id": "20d6:200d",
+   "name": "PowerA Enhanced Wired Controller for Xbox Series X|S",
+   "family": "Xbox",
+   "models": [
+    "PowerA Enhanced Wired Controller for Xbox Series X|S"
+   ],
+   "reported": [],
+   "modes": [
+    "GIP, cable; one id per colour"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://raw.githubusercontent.com/libsdl-org/SDL/main/src/joystick/controller_list.h",
+    "https://linux-hardware.org/?view=search&vendorid=20d6",
+    "https://github.com/aaronding/padbench"
+   ]
+  },
+  {
+   "id": "20d6:200e",
+   "name": "PowerA Enhanced Wired Controller for Xbox Series X|S",
+   "family": "Xbox",
+   "models": [
+    "PowerA Enhanced Wired Controller for Xbox Series X|S"
+   ],
+   "reported": [],
+   "modes": [
+    "GIP, cable; one id per colour"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://raw.githubusercontent.com/libsdl-org/SDL/main/src/joystick/controller_list.h",
+    "https://linux-hardware.org/?view=search&vendorid=20d6",
+    "https://github.com/aaronding/padbench"
+   ]
+  },
+  {
+   "id": "20d6:200f",
+   "name": "PowerA Enhanced Wired Controller for Xbox Series X|S",
+   "family": "Xbox",
+   "models": [
+    "PowerA Enhanced Wired Controller for Xbox Series X|S"
+   ],
+   "reported": [],
+   "modes": [
+    "GIP, cable; one id per colour"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://raw.githubusercontent.com/libsdl-org/SDL/main/src/joystick/controller_list.h",
+    "https://raw.githubusercontent.com/mdqinc/SDL_GameControllerDB/master/gamecontrollerdb.txt",
+    "https://linux-hardware.org/?view=search&vendorid=20d6",
+    "https://github.com/aaronding/padbench"
+   ]
+  },
+  {
+   "id": "20d6:2011",
+   "name": "PowerA Enhanced Wired Controller for Xbox Series X|S",
+   "family": "Xbox",
+   "models": [
+    "PowerA Enhanced Wired Controller for Xbox Series X|S"
+   ],
+   "reported": [],
+   "modes": [
+    "GIP, cable; one id per colour"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://raw.githubusercontent.com/libsdl-org/SDL/main/src/joystick/controller_list.h",
+    "https://linux-hardware.org/?view=search&vendorid=20d6",
+    "https://github.com/aaronding/padbench"
+   ]
+  },
+  {
+   "id": "20d6:2012",
+   "name": "PowerA Enhanced Wired Controller for Xbox Series X|S",
+   "family": "Xbox",
+   "models": [
+    "PowerA Enhanced Wired Controller for Xbox Series X|S"
+   ],
+   "reported": [],
+   "modes": [
+    "GIP, cable; one id per colour"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://raw.githubusercontent.com/libsdl-org/SDL/main/src/joystick/controller_list.h",
+    "https://github.com/aaronding/padbench"
+   ]
+  },
+  {
+   "id": "20d6:2015",
+   "name": "PowerA Enhanced Wired Controller for Xbox Series X|S",
+   "family": "Xbox",
+   "models": [
+    "PowerA Enhanced Wired Controller for Xbox Series X|S"
+   ],
+   "reported": [],
+   "modes": [
+    "GIP, cable; one id per colour"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://raw.githubusercontent.com/libsdl-org/SDL/main/src/joystick/controller_list.h",
+    "https://linux-hardware.org/?view=search&vendorid=20d6",
+    "https://github.com/aaronding/padbench"
+   ]
+  },
+  {
+   "id": "20d6:2016",
+   "name": "PowerA Enhanced Wired Controller for Xbox Series X|S",
+   "family": "Xbox",
+   "models": [
+    "PowerA Enhanced Wired Controller for Xbox Series X|S"
+   ],
+   "reported": [],
+   "modes": [
+    "GIP, cable; one id per colour"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://raw.githubusercontent.com/libsdl-org/SDL/main/src/joystick/controller_list.h",
+    "https://linux-hardware.org/?view=search&vendorid=20d6",
+    "https://github.com/aaronding/padbench"
+   ]
+  },
+  {
+   "id": "20d6:2017",
+   "name": "PowerA Enhanced Wired Controller for Xbox Series X|S",
+   "family": "Xbox",
+   "models": [
+    "PowerA Enhanced Wired Controller for Xbox Series X|S"
+   ],
+   "reported": [],
+   "modes": [
+    "GIP, cable; one id per colour"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://raw.githubusercontent.com/libsdl-org/SDL/main/src/joystick/controller_list.h",
+    "https://linux-hardware.org/?view=search&vendorid=20d6",
+    "https://github.com/aaronding/padbench"
+   ]
+  },
+  {
+   "id": "20d6:2018",
+   "name": "PowerA Enhanced Wired Controller for Xbox Series X|S",
+   "family": "Xbox",
+   "models": [
+    "PowerA Enhanced Wired Controller for Xbox Series X|S"
+   ],
+   "reported": [],
+   "modes": [
+    "GIP, cable; one id per colour"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://raw.githubusercontent.com/libsdl-org/SDL/main/src/joystick/controller_list.h",
+    "https://linux-hardware.org/?view=search&vendorid=20d6",
+    "https://github.com/aaronding/padbench"
+   ]
+  },
+  {
+   "id": "20d6:2019",
+   "name": "PowerA Enhanced Wired Controller for Xbox Series X|S",
+   "family": "Xbox",
+   "models": [
+    "PowerA Enhanced Wired Controller for Xbox Series X|S"
+   ],
+   "reported": [],
+   "modes": [
+    "GIP, cable; one id per colour"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://raw.githubusercontent.com/libsdl-org/SDL/main/src/joystick/controller_list.h",
+    "https://linux-hardware.org/?view=search&vendorid=20d6",
+    "https://github.com/aaronding/padbench"
+   ]
+  },
+  {
+   "id": "20d6:201a",
+   "name": "PowerA Enhanced Wired Controller for Xbox Series X|S",
+   "family": "Xbox",
+   "models": [
+    "PowerA Enhanced Wired Controller for Xbox Series X|S"
+   ],
+   "reported": [],
+   "modes": [
+    "GIP, cable; one id per colour"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://raw.githubusercontent.com/libsdl-org/SDL/main/src/joystick/controller_list.h",
+    "https://linux-hardware.org/?view=search&vendorid=20d6",
+    "https://github.com/aaronding/padbench"
+   ]
+  },
+  {
+   "id": "20d6:2020",
+   "name": "PowerA Enhanced Wired Controller for Xbox Series X|S",
+   "family": "Xbox",
+   "models": [
+    "PowerA Enhanced Wired Controller for Xbox Series X|S"
+   ],
+   "reported": [],
+   "modes": [
+    "GIP, cable; one id per colour"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://linux-hardware.org/?view=search&vendorid=20d6",
+    "https://github.com/aaronding/padbench"
+   ]
+  },
+  {
+   "id": "20d6:2021",
+   "name": "PowerA Enhanced Wired Controller for Xbox Series X|S",
+   "family": "Xbox",
+   "models": [
+    "PowerA Enhanced Wired Controller for Xbox Series X|S"
+   ],
+   "reported": [],
+   "modes": [
+    "GIP, cable; one id per colour"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://linux-hardware.org/?view=search&vendorid=20d6",
+    "https://github.com/aaronding/padbench"
+   ]
+  },
+  {
+   "id": "20d6:2022",
+   "name": "PowerA Enhanced Wired Controller for Xbox Series X|S",
+   "family": "Xbox",
+   "models": [
+    "PowerA Enhanced Wired Controller for Xbox Series X|S"
+   ],
+   "reported": [],
+   "modes": [
+    "GIP, cable; one id per colour"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://linux-hardware.org/?view=search&vendorid=20d6",
+    "https://github.com/aaronding/padbench"
+   ]
+  },
+  {
+   "id": "20d6:2023",
+   "name": "PowerA Enhanced Wired Controller for Xbox Series X|S",
+   "family": "Xbox",
+   "models": [
+    "PowerA Enhanced Wired Controller for Xbox Series X|S"
+   ],
+   "reported": [],
+   "modes": [
+    "GIP, cable; one id per colour"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://linux-hardware.org/?view=search&vendorid=20d6",
+    "https://github.com/aaronding/padbench"
+   ]
+  },
+  {
+   "id": "20d6:2024",
+   "name": "PowerA Enhanced Wired Controller for Xbox Series X|S",
+   "family": "Xbox",
+   "models": [
+    "PowerA Enhanced Wired Controller for Xbox Series X|S"
+   ],
+   "reported": [],
+   "modes": [
+    "GIP, cable; one id per colour"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://linux-hardware.org/?view=search&vendorid=20d6",
+    "https://github.com/aaronding/padbench"
+   ]
+  },
+  {
+   "id": "20d6:2027",
+   "name": "PowerA Enhanced Wired Controller for Xbox Series X|S",
+   "family": "Xbox",
+   "models": [
+    "PowerA Enhanced Wired Controller for Xbox Series X|S"
+   ],
+   "reported": [],
+   "modes": [
+    "GIP, cable; one id per colour"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://linux-hardware.org/?view=search&vendorid=20d6",
+    "https://github.com/aaronding/padbench"
+   ]
+  },
+  {
+   "id": "20d6:2048",
+   "name": "PowerA Enhanced Wired Controller for Xbox Series X|S",
+   "family": "Xbox",
+   "models": [
+    "PowerA Enhanced Wired Controller for Xbox Series X|S"
+   ],
+   "reported": [],
+   "modes": [
+    "GIP, cable; one id per colour"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://linux-hardware.org/?view=search&vendorid=20d6",
+    "https://github.com/aaronding/padbench"
+   ]
+  },
+  {
+   "id": "20d6:2801",
+   "name": "PowerA Enhanced Wired for Xbox One",
+   "family": "Xbox",
+   "models": [
+    "PowerA Enhanced Wired for Xbox One"
+   ],
+   "reported": [],
+   "modes": [
+    "GIP, cable"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://linux-hardware.org/?view=search&vendorid=20d6",
+    "https://github.com/hazptr/openrb-instruments/pull/8"
+   ]
+  },
+  {
+   "id": "20d6:2802",
+   "name": "PowerA Wired for Xbox One",
+   "family": "Xbox",
+   "models": [
+    "PowerA Wired for Xbox One"
+   ],
+   "reported": [],
+   "modes": [
+    "GIP, cable"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://raw.githubusercontent.com/mdqinc/SDL_GameControllerDB/master/gamecontrollerdb.txt",
+    "https://linux-hardware.org/?view=search&vendorid=20d6",
+    "https://github.com/hajimehoshi/ebiten/pull/2587"
+   ]
+  },
+  {
+   "id": "20d6:4002",
+   "name": "PowerA Spectra Infinity for Xbox Series",
+   "family": "Xbox",
+   "models": [
+    "PowerA Spectra Infinity for Xbox Series"
+   ],
+   "reported": [],
+   "modes": [
+    "GIP, cable"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://raw.githubusercontent.com/libsdl-org/SDL/main/src/joystick/controller_list.h",
+    "https://raw.githubusercontent.com/mdqinc/SDL_GameControllerDB/master/gamecontrollerdb.txt",
+    "https://linux-hardware.org/?view=search&vendorid=20d6"
+   ]
+  },
+  {
+   "id": "20d6:4023",
+   "name": "PowerA Battle Dragon Wireless",
+   "family": "Other",
+   "models": [
+    "PowerA Battle Dragon Wireless"
+   ],
+   "reported": [],
+   "modes": [
+    "hid, bluetooth"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://github.com/atar-axis/xpadneo/issues/646",
+    "https://github.com/GiftSibiya/padlink/pull/4"
+   ]
+  },
+  {
+   "id": "20d6:4024",
+   "name": "PowerA Battle Dragon Wireless",
+   "family": "Xbox",
+   "models": [
+    "PowerA Battle Dragon Wireless"
+   ],
+   "reported": [],
+   "modes": [
+    "xinput, 2.4G adapter"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/issues/1744",
+    "https://github.com/PromethenDev/wwe13-recomp/issues/14"
+   ]
+  },
+  {
+   "id": "2345:e02f",
+   "name": "Machenike G5 Pro",
+   "family": "Xbox",
+   "models": [
+    "Machenike G5 Pro"
+   ],
+   "reported": [],
+   "modes": [
+    "xinput"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://github.com/Coz-0/smo-recomp/pull/52",
+    "https://github.com/ferloom/Wireless-Device-Battery-Monitor/issues/460",
+    "https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/issues/977"
+   ]
+  },
+  {
+   "id": "2345:e062",
+   "name": "EasySMX D10 (dongle)",
+   "family": "Xbox",
+   "models": [
+    "EasySMX D10 (receiver; also AJAZZ GP100)"
+   ],
+   "reported": [],
+   "modes": [
+    "xinput, 2.4G receiver"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://linux-hardware.org/?view=search&vendorid=2345",
+    "https://github.com/AmjadAAYD/Voltgeist",
+    "https://github.com/paroj/xpad/issues/344",
+    "https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/issues/4154",
+    "https://github.com/HeyOkay/HaloBattery/issues/673"
+   ]
+  },
+  {
+   "id": "2dc8:200a",
+   "name": "8BitDo M30 Wired for Xbox",
+   "family": "EightBitDo",
+   "layout": "Retro",
+   "models": [
+    "8BitDo M30 Wired for Xbox"
+   ],
+   "reported": [],
+   "modes": [
+    "GIP, cable"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://raw.githubusercontent.com/libsdl-org/SDL/main/src/joystick/controller_list.h",
+    "https://raw.githubusercontent.com/torvalds/linux/master/drivers/input/joystick/xpad.c",
+    "https://raw.githubusercontent.com/mdqinc/SDL_GameControllerDB/master/gamecontrollerdb.txt",
+    "https://linux-hardware.org/?view=search&vendorid=2dc8"
+   ]
+  },
+  {
+   "id": "2dc8:2069",
+   "name": "8BitDo Ultimate 3C+ (dongle)",
+   "family": "Xbox",
+   "models": [
+    "8BitDo Ultimate 3C+ Wireless"
+   ],
+   "reported": [],
+   "modes": [
+    "xinput, 2.4G receiver"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/issues/4647",
+    "https://github.com/ferloom/Wireless-Device-Battery-Monitor/issues/911",
+    "https://github.com/HeyOkay/HaloBattery"
+   ]
+  },
+  {
+   "id": "2dc8:3024",
+   "name": "8BitDo Ultimate 3E for Xbox (dongle)",
+   "family": "Xbox",
+   "models": [
+    "8BitDo Ultimate 3E for Xbox"
+   ],
+   "reported": [],
+   "modes": [
+    "xinput, 2.4G on Windows"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/issues/2626",
+    "https://github.com/ferloom/Wireless-Device-Battery-Monitor/issues/1234"
+   ]
+  },
+  {
+   "id": "2e24:0424",
+   "name": "Hyperkin DuchesS",
+   "family": "Xbox",
+   "models": [
+    "Hyperkin DuchesS"
+   ],
+   "reported": [],
+   "modes": [
+    "GIP, cable"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://linux-hardware.org/?view=search&vendorid=2e24",
+    "https://github.com/wiredopposite/OGX-Mini/issues/109"
+   ]
+  },
+  {
+   "id": "2e24:072e",
+   "name": "Hyperkin Xenon",
+   "family": "Xbox",
+   "models": [
+    "Hyperkin Xenon"
+   ],
+   "reported": [],
+   "modes": [
+    "GIP, cable; one id per colour"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://raw.githubusercontent.com/libsdl-org/SDL/main/src/joystick/controller_list.h",
+    "https://raw.githubusercontent.com/torvalds/linux/master/drivers/input/joystick/xpad.c",
+    "https://linux-hardware.org/?view=search&vendorid=2e24"
+   ]
+  },
+  {
+   "id": "3285:0c03",
+   "name": "Nacon GC-100",
+   "family": "Other",
+   "models": [
+    "Nacon GC-100"
+   ],
+   "reported": [],
+   "modes": [
+    "dinput"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://raw.githubusercontent.com/mdqinc/SDL_GameControllerDB/master/gamecontrollerdb.txt",
+    "https://raw.githubusercontent.com/libsdl-org/SDL/main/src/joystick/SDL_gamepad_db.h",
+    "https://linux-hardware.org/?view=search&vendorid=3285"
+   ]
+  },
+  {
+   "id": "3537:100e",
+   "name": "GameSir Super Nova",
+   "family": "Xbox",
+   "models": [
+    "GameSir Super Nova"
+   ],
+   "reported": [],
+   "modes": [
+    "cable; NVForever sees it as plain HID on Windows, check the protocol"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://github.com/broroeror/gamesir-linux-tools",
+    "https://github.com/ferloom/Wireless-Device-Battery-Monitor",
+    "https://github.com/s0ng1v/Octans",
+    "https://github.com/LootJunkieAzza/NVForever/issues/4660"
+   ]
+  },
+  {
+   "id": "3537:1014",
+   "name": "GameSir T4 Cyclone",
+   "family": "Xbox",
+   "models": [
+    "GameSir T4 Cyclone"
+   ],
+   "reported": [],
+   "modes": [
+    "xinput"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://linux-hardware.org/?view=search&vendorid=3537",
+    "https://github.com/paroj/xpad/issues/273"
+   ]
+  },
+  {
+   "id": "3537:1035",
+   "name": "GameSir G7 Pro 8K",
+   "family": "Xbox",
+   "models": [
+    "GameSir G7 Pro 8K (black)"
+   ],
+   "reported": [],
+   "modes": [
+    "xinput, 2.4G dongle"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://github.com/broroeror/gamesir-linux-tools",
+    "https://github.com/ferloom/Wireless-Device-Battery-Monitor",
+    "https://github.com/broroeror/gamesir-linux-tools/issues/46",
+    "https://github.com/ValveSoftware/SteamOS/issues/3055"
+   ]
+  },
+  {
+   "id": "3537:1046",
+   "name": "Anbernic RG P01",
+   "family": "Other",
+   "models": [
+    "Anbernic RG P01"
+   ],
+   "reported": [],
+   "modes": [
+    "hid, usb and bluetooth"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://raw.githubusercontent.com/mdqinc/SDL_GameControllerDB/master/gamecontrollerdb.txt",
+    "https://linux-hardware.org/?view=search&vendorid=3537"
+   ]
+  },
+  {
+   "id": "3537:1050",
+   "name": "GameSir Tarantula Pro",
+   "family": "Xbox",
+   "layout": "PlayStation",
+   "models": [
+    "GameSir Tarantula Pro"
+   ],
+   "reported": [],
+   "modes": [
+    "xinput, cable or receiver; the receiver may be shared with Super Nova"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://linux-hardware.org/?view=search&vendorid=3537",
+    "https://github.com/aaronding/padbench",
+    "https://github.com/ferloom/Wireless-Device-Battery-Monitor",
+    "https://github.com/DillanCidral/Joule/issues/326"
+   ]
+  },
+  {
+   "id": "3537:1086",
+   "name": "GameSir Kaleid (K1) for Xbox",
+   "family": "Xbox",
+   "models": [
+    "GameSir Kaleid (K1) for Xbox"
+   ],
+   "reported": [],
+   "modes": [
+    "xinput (M + Xbox cycles modes)"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://linux-hardware.org/?view=search&vendorid=3537",
+    "https://github.com/broroeror/gamesir-linux-tools"
+   ]
+  },
+  {
+   "id": "3537:10a0",
+   "name": "GameSir G7 SE / G7 HE",
+   "family": "Xbox",
+   "models": [
+    "GameSir G7 SE / G7 HE"
+   ],
+   "reported": [],
+   "modes": [
+    "xinput, first identity of firmware 6.64; both pads show it"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://github.com/broroeror/gamesir-linux-tools",
+    "https://github.com/broroeror/gamesir-linux-tools/issues/41",
+    "https://github.com/dlundqvist/xone/issues/209"
+   ]
+  },
+  {
+   "id": "3537:10a8",
+   "name": "GameSir G7 Pro",
+   "family": "Xbox",
+   "models": [
+    "GameSir G7 Pro (Wuchang)"
+   ],
+   "reported": [],
+   "modes": [
+    "2.4G dongle (cable 10a7 is in the table)"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://github.com/broroeror/gamesir-linux-tools",
+    "https://github.com/Rayekkk/G7InputBridge/pull/1"
+   ]
+  },
+  {
+   "id": "3537:10b7",
+   "name": "GameSir G7 Pro 8K",
+   "family": "Xbox",
+   "models": [
+    "GameSir G7 Pro 8K (Championship)"
+   ],
+   "reported": [],
+   "modes": [
+    "xinput, cable"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://github.com/aaronding/padbench",
+    "https://github.com/broroeror/gamesir-linux-tools"
+   ]
+  },
+  {
+   "id": "3537:10b9",
+   "name": "GameSir G7 Pro 8K",
+   "family": "Xbox",
+   "models": [
+    "GameSir G7 Pro 8K (Championship)"
+   ],
+   "reported": [],
+   "modes": [
+    "xinput, 2.4G dongle"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://github.com/broroeror/gamesir-linux-tools",
+    "https://github.com/ferloom/Wireless-Device-Battery-Monitor",
+    "https://github.com/wushuai0802/myfinder-device-battery",
+    "https://github.com/broroeror/gamesir-linux-tools/issues/23"
+   ]
+  },
+  {
+   "id": "3537:6700",
+   "name": "GameSir G7 Pro",
+   "family": "Xbox",
+   "models": [
+    "GameSir G7 Pro (XInputHID mode)"
+   ],
+   "reported": [],
+   "modes": [
+    "xinputhid on Windows"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://github.com/HeyOkay/HaloBattery",
+    "https://github.com/libsdl-org/SDL/pull/16605"
+   ]
+  },
+  {
+   "id": "3537:6701",
+   "name": "GameSir G7 Pro",
+   "family": "Xbox",
+   "models": [
+    "GameSir G7 Pro (XInputHID mode)"
+   ],
+   "reported": [],
+   "modes": [
+    "xinputhid on Windows, 2.4G dongle"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://github.com/HeyOkay/HaloBattery",
+    "https://github.com/s0ng1v/Octans",
+    "https://github.com/s0ng1v/Octans/issues/129"
+   ]
+  },
+  {
+   "id": "37d7:2601",
+   "name": "Flydigi Direwolf 4",
+   "family": "Flydigi",
+   "models": [
+    "Flydigi Direwolf 4"
+   ],
+   "reported": [],
+   "modes": [
+    "dinput (37d7:2414 is in the table)"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://github.com/ferloom/Wireless-Device-Battery-Monitor",
+    "https://github.com/MoFeng2223/BrimDeck",
+    "https://github.com/wushuai0802/myfinder-device-battery/pull/2236"
+   ]
+  },
+  {
+   "id": "37d7:2815",
+   "name": "Flydigi Vader 5S Pro",
+   "family": "Xbox",
+   "models": [
+    "Flydigi Vader 5S Pro"
+   ],
+   "reported": [],
+   "modes": [
+    "GIP, usb"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://github.com/ferloom/Wireless-Device-Battery-Monitor/issues/1190",
+    "https://github.com/fuyue521/Wireless-Device-Battery-Monitor-CN/issues/439"
+   ]
+  },
+  {
    "id": "0810:0001",
    "name": "Twin USB Joystick (generic PC pads, PS1/PS2 adapters)",
    "renamed": true
