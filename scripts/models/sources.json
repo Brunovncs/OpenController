@@ -7422,6 +7422,29 @@
    ]
   },
   {
+   "id": "20bc:5162",
+   "name": "BEITONG Pangu",
+   "family": "Xbox",
+   "models": [
+    "BEITONG Pangu (BTP-PG01A)"
+   ],
+   "reported": [
+    "BTP-PG01A XINPUT DONGLE"
+   ],
+   "modes": [
+    "xinput, 2.4G dongle"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://github.com/AbbieDoobie/PanguBridge",
+    "https://github.com/AnggaR96s/stable-queue/blob/a3ff465f7db78e0c4b841b82a334fad1a4bbcf91/releases/6.12.123/usb-core-quirks-skip-device-qualifier-for-beitong-btp-pg01a.patch",
+    "https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/issues/4698",
+    "https://github.com/wushuai0802/myfinder-device-battery/issues/3352"
+   ]
+  },
+  {
    "id": "20bc:5169",
    "name": "BEITONG Kunpeng 40",
    "family": "Xbox",

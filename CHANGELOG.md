@@ -8,6 +8,7 @@ plays with OpenController, and whether settings carry over.
 - A button that switches profiles now also switches back from a profile with native mode. Before, only the window or the tray icon could.
 - Report a problem now also says whether a game asked for rumble and which effects the triggers have, to find out why a controller does not shake.
 - SCUF Valor Pro Wireless: its buttons and sticks work over Bluetooth on Windows without mapping them yourself.
+- BEITONG Pangu: known by name on its receiver.
 - SCUF Omega in PS5 mode: known by name, with the cable or its receiver, and read like a DualSense.
 - Wii Remote and Wii U Pro Controller: connecting one over Bluetooth with OpenController already open now works. Before, on Windows and macOS, it only showed up if it was connected before the app started.
 

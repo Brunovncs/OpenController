@@ -1139,6 +1139,7 @@ const TABLE: &[Model] = &[
     m(0x20bc, 0x5159, Family::Xbox, "BEITONG Kunpeng 20"),
     m(0x20bc, 0x515b, Family::Xbox, "BEITONG Kunpeng 40"),
     m(0x20bc, 0x515c, Family::Xbox, "BEITONG Kunpeng 40"),
+    m(0x20bc, 0x5162, Family::Xbox, "BEITONG Pangu"),
     m(0x20bc, 0x5169, Family::Xbox, "BEITONG Kunpeng 40"),
     m(0x20bc, 0x516a, Family::Xbox, "BEITONG Kunpeng 40"),
     m(0x20bc, 0x5174, Family::Xbox, "BEITONG Kunpeng 70"),
