@@ -28,6 +28,7 @@ use open_controller_core::ipc::{Prefs, ToTray, ToWindow};
 use open_controller_core::oc_log;
 use open_controller_core::profile::{Edit, Profiles};
 use open_controller_core::report::Diagnosis;
+use open_controller_core::unlisted::Unlisted;
 use open_controller_core::{APP_ID, Command, Config, Engine, Live, PadKey, Snapshot, learn};
 use server::Notify;
 use settings::Settings;
@@ -205,6 +206,11 @@ impl Control {
         self.settings.lock().map(|s| s.prefs).unwrap_or_default()
     }
 
+    /// The controllers taken off the window's list.
+    pub fn unlisted(&self) -> Unlisted {
+        self.settings.lock().map(|s| s.unlisted.clone()).unwrap_or_default()
+    }
+
     pub fn lang(&self) -> Lang {
         self.prefs().language
     }
@@ -313,6 +319,10 @@ impl Control {
             }
             ToTray::SetAutostart(on) => {
                 autostart::set(on);
+            }
+            ToTray::Unlist { key, off } => {
+                self.update(|s| s.unlisted.set(key, off));
+                return self.notify.prefs();
             }
             ToTray::Focused(on) => return self.engine.send(Command::Focused(on)),
             ToTray::Identify(key) => return self.engine.send(Command::Identify(key)),

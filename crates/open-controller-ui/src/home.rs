@@ -20,6 +20,7 @@ use open_controller_core::extras::Family;
 use open_controller_core::i18n::{Text, fill};
 use open_controller_core::ipc::ToTray;
 use open_controller_core::profile::Output;
+use open_controller_core::unlisted::{self, Unlisted};
 use open_controller_core::{PadKey, PadView, Role};
 
 const TILE_MIN_W: f32 = 248.;
@@ -278,11 +279,69 @@ impl Render for DraggedPad {
     }
 }
 
+/// The controllers the first screen shows, by their place in the snapshot.
+#[derive(Debug, PartialEq)]
+struct Listing {
+    on: Vec<usize>,
+    /// The hidden ones, shown after the others when `open`.
+    off: Vec<usize>,
+    open: bool,
+    /// Whether the button that shows and hides them has anything to do.
+    toggle: bool,
+}
+
+fn listing(pads: &[PadView], unlisted: &Unlisted, asked: bool) -> Listing {
+    let (off, on): (Vec<usize>, Vec<usize>) = (0..pads.len()).partition(|&i| unlisted.has(&pads[i]));
+    // With every controller hidden by hand the screen would say none is connected: they show.
+    let forced = on.is_empty() && off.iter().any(|&i| !unlisted::starts_off(&pads[i]));
+    Listing { open: !off.is_empty() && (asked || forced), toggle: !off.is_empty() && !forced, on, off }
+}
+
+/// The eye on a tile: open on a controller in the list, closed on a hidden one.
+fn eye(i: usize, pad: &PadView, off: bool, text: &'static Text, t: &Theme, cx: &mut Context<MainView>) -> impl IntoElement + use<> {
+    let (glyph, label) = if off { (glyph::EYE_CLOSED, text.unlisted.show) } else { (glyph::EYE, text.unlisted.hide) };
+    let key = unlisted::key(pad);
+    let (hover, pressed) = (t.control, t.control_hover);
+    let d = div()
+        .id(("eye", i))
+        .debug_selector(|| format!("eye-{i}"))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(28.))
+        // In line with the name's first line and the battery below, without making the row taller.
+        .mt(px(-3.))
+        .mr(px(-6.))
+        .rounded(px(radius::CONTROL))
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .active(move |s| s.bg(pressed))
+        .reach(gpui::Role::Button, format!("{label}: {}", pad.name), t)
+        .child(icon(glyph, 16., t.text2));
+    with_tip(d, label, t).on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(cx.listener(
+        move |this, _, _, cx| {
+            cx.stop_propagation();
+            this.send(ToTray::Unlist { key: key.clone(), off: !off }, cx);
+        },
+    ))
+}
+
 impl MainView {
-    fn tile(&mut self, i: usize, pad: &PadView, seats: &[Seat], width: f32, text: &'static Text, cx: &mut Context<Self>) -> AnyElement {
+    #[allow(clippy::too_many_arguments)]
+    fn tile(
+        &mut self,
+        i: usize,
+        pad: &PadView,
+        off: bool,
+        seats: &[Seat],
+        width: f32,
+        text: &'static Text,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t = self.theme;
         let key = pad.key;
-        let away = matches!(pad.role, Role::Waiting { .. } | Role::Unmapped | Role::Unavailable | Role::Idle);
+        let away = matches!(pad.role, Role::Waiting { .. } | Role::Unmapped | Role::Unavailable | Role::Idle) || off;
         let n = player(&pad.role);
         let shown_status = status(pad, text);
         // So a button that does something else is not taken for a broken one.
@@ -385,7 +444,8 @@ impl MainView {
             .rounded(px(radius::TILE))
             .bg(t.layer)
             .border_1()
-            .border_color(t.stroke)
+            .border_color(if off { t.text3 } else { t.stroke })
+            .when(off, |d| d.border_2().border_dashed())
             .cursor_pointer()
             .hover(move |s| s.bg(t.layer_hover).border_color(t.stroke_strong))
             .reach(gpui::Role::Button, pad.name.clone(), &t)
@@ -412,7 +472,14 @@ impl MainView {
                     .px(px(16.))
                     .pt(px(12.))
                     .pb(px(14.))
-                    .child(title(pad.name.clone(), if away { t.text2 } else { t.text }).line_clamp(2))
+                    .child(
+                        div()
+                            .flex()
+                            .items_start()
+                            .gap(px(8.))
+                            .child(title(pad.name.clone(), if away { t.text2 } else { t.text }).flex_1().min_w(px(0.)).line_clamp(2))
+                            .child(eye(i, pad, off, text, &t, cx)),
+                    )
                     .child(
                         div()
                             .flex()
@@ -543,10 +610,25 @@ impl MainView {
         let tile_w = ((width - GAP * (cols - 1.)) / cols).floor();
         let mut grid = div().flex().flex_wrap().gap(px(GAP));
         let seats: Vec<Seat> = snap.pads.iter().filter_map(seat).collect();
-        for (i, pad) in snap.pads.iter().enumerate() {
-            grid = grid.child(self.tile(i, pad, &seats, tile_w, text, cx));
+        let list = listing(&snap.pads, &self.model.read(cx).unlisted, self.show_hidden);
+        for &i in &list.on {
+            grid = grid.child(self.tile(i, &snap.pads[i], false, &seats, tile_w, text, cx));
         }
-        let connect = BLUETOOTH_SETTINGS.filter(|_| !snap.pads.is_empty()).map(|url| {
+        for &i in list.off.iter().filter(|_| list.open) {
+            grid = grid.child(self.tile(i, &snap.pads[i], true, &seats, tile_w, text, cx));
+        }
+        let any = !list.on.is_empty() || list.open;
+        let hidden = list.toggle.then(|| {
+            let glyph = if list.open { glyph::EYE } else { glyph::EYE_CLOSED };
+            icon_label_button("hidden", glyph, fill(text.unlisted.hidden, list.off.len()), Kind::Subtle, &t)
+                .debug_selector(|| "hidden".into())
+                .aria_expanded(list.open)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.show_hidden = !this.show_hidden;
+                    cx.notify();
+                }))
+        });
+        let connect = BLUETOOTH_SETTINGS.filter(|_| any).map(|url| {
             icon_label_button("connect", glyph::ADD, text.connect_tile, Kind::Standard, &t).on_click(move |_, _, cx| cx.open_url(url))
         });
         let swap_hint = snap.pads.iter().filter(|p| matches!(p.key, PadKey::Slot(_)) && p.role != Role::KeptNative).count() >= 2;
@@ -556,7 +638,7 @@ impl MainView {
             .flex_col()
             .flex_1()
             // With nothing connected the middle of the page says it, under no title.
-            .when(!snap.pads.is_empty(), |d| {
+            .when(any || hidden.is_some(), |d| {
                 d.child(
                     div()
                         .flex()
@@ -570,27 +652,48 @@ impl MainView {
                                 .gap(px(12.))
                                 .flex_1()
                                 .min_w(px(0.))
-                                .child(display(text.controllers, t.text))
+                                .when(any, |d| d.child(display(text.controllers, t.text)))
                                 .when(swap_hint, |d| d.child(info_tip("swap-tip", text.swap_hint, &t).mb(px(7.)))),
                         )
+                        .children(hidden)
                         .children(connect),
                 )
             })
             .children(banner)
-            .when(snap.pads.is_empty(), |d| d.child(self.empty_state(text)))
-            .when(!snap.pads.is_empty(), |d| d.child(grid))
+            .when(!any, |d| d.child(self.empty_state(text)))
+            .when(any, |d| d.child(grid))
             .into_any_element()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Corner, corner, seat};
+    use super::{Corner, Listing, corner, listing, seat};
     use crate::demo::pad;
     use open_controller_core::device::Brand;
     use open_controller_core::extras::Family;
     use open_controller_core::profile::Output;
+    use open_controller_core::unlisted::{self, Unlisted};
     use open_controller_core::{PadKey, Role};
+
+    #[test]
+    fn hidden_controllers_go_to_the_end_and_never_leave_the_screen_empty() {
+        let a = pad(PadKey::Slot(1), "DualSense", Brand::PlayStation, Family::DualSense, (0x054C, 0x0CE6));
+        let b = pad(PadKey::Slot(2), "8BitDo", Brand::EightBitDo, Family::EightBitDoFour, (0x2DC8, 0x6012));
+        let mut touch = pad(PadKey::Device(3), "Virtual Multitouch Device", Brand::Other, Family::Other, (0x001F, 0xBA1C));
+        (touch.role, touch.store) = (Role::Unmapped, None);
+        let mut u = Unlisted::default();
+        let pads = [a.clone(), b.clone()];
+        assert_eq!(listing(&pads, &u, true), Listing { on: vec![0, 1], off: vec![], open: false, toggle: false }, "none hidden: no button");
+        u.set(unlisted::key(&a), true);
+        assert_eq!(listing(&pads, &u, false), Listing { on: vec![1], off: vec![0], open: false, toggle: true });
+        assert_eq!(listing(&pads, &u, true), Listing { on: vec![1], off: vec![0], open: true, toggle: true });
+        // The only one connected hidden: it shows, so it can be brought back.
+        assert_eq!(listing(&pads[..1], &u, false), Listing { on: vec![], off: vec![0], open: true, toggle: false });
+        // Only a device that is no controller: the screen says how to connect one.
+        assert_eq!(listing(&[touch.clone()], &u, false), Listing { on: vec![], off: vec![0], open: false, toggle: true });
+        assert_eq!(listing(&[touch, b], &u, false), Listing { on: vec![1], off: vec![0], open: false, toggle: true });
+    }
 
     #[test]
     fn only_a_numbered_virtual_xbox_controller_takes_a_seat() {

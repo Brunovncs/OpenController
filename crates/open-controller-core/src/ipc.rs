@@ -8,6 +8,7 @@ use crate::i18n::Lang;
 use crate::platform::VirtualDriver;
 use crate::profile::Edit;
 use crate::report::Diagnosis;
+use crate::unlisted::Unlisted;
 use crate::wire::{Live, PadKey, Snapshot};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -34,8 +35,13 @@ pub enum ToWindow {
     /// The live input of the controllers in the last snapshot, while the window watches.
     Live(Arc<Live>),
     /// The preferences, and whether OpenController starts with the system, which the system
-    /// keeps rather than the settings.
-    Prefs { prefs: Prefs, autostart: bool },
+    /// keeps rather than the settings. With them, the controllers taken off the window's list.
+    Prefs {
+        prefs: Prefs,
+        autostart: bool,
+        #[serde(default)]
+        unlisted: Unlisted,
+    },
     /// The answer to [`ToTray::Diagnose`]; `None` when the controller is gone.
     Diagnosis(PadKey, Option<Box<Diagnosis>>),
     /// The first message on a connection. Resident processes before it send none.
@@ -121,6 +127,12 @@ pub enum ToTray {
     Edit {
         store: String,
         edit: Edit,
+    },
+    /// Takes the controllers [`crate::unlisted::key`] gives this key off the window's list, or
+    /// puts them back.
+    Unlist {
+        key: String,
+        off: bool,
     },
     /// Two controllers trade players.
     SwapPlayers(PadKey, PadKey),
@@ -307,7 +319,7 @@ mod tests {
             turn_off_idle: 15,
             reinstalls: Reinstalls::default(),
         };
-        ToWindow::Prefs { prefs, autostart: true }
+        ToWindow::Prefs { prefs, autostart: true, unlisted: Default::default() }
     }
 
     fn live() -> ToWindow {

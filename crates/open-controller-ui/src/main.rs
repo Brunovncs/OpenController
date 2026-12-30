@@ -41,6 +41,7 @@ use open_controller_core::i18n::{self, Lang, Text};
 use open_controller_core::instance::{self, Instance};
 use open_controller_core::ipc::{PROTO, Pipe, Pref, Prefs, ToTray, ToWindow};
 use open_controller_core::profile::{Edit, Profiles};
+use open_controller_core::unlisted::Unlisted;
 use open_controller_core::{APP_ID, Live, PadKey, Snapshot};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -110,6 +111,8 @@ pub struct Model {
     /// defaults, which the window does not act on.
     pub prefs_known: bool,
     pub autostart: bool,
+    /// The controllers taken off the list of the first screen.
+    pub unlisted: Unlisted,
     /// `OPEN_CONTROLLER_LANG`: the language shown whatever was picked, for screenshots.
     forced_lang: Option<Lang>,
     pub connection: Connection,
@@ -138,6 +141,7 @@ impl Model {
             prefs: first.map(|f| f.0).unwrap_or_default(),
             prefs_known: first.is_some(),
             autostart: first.is_some_and(|f| f.1),
+            unlisted: if demo { demo::unlisted() } else { Unlisted::default() },
             forced_lang: forced_lang(),
             connection: if running { Connection::Connecting } else { Connection::Starting },
             other_version: None,
@@ -197,6 +201,14 @@ impl Model {
         {
             self.demo_swaps.push((a, b));
             return self.refresh_demo(cx);
+        }
+        // Shown at once too, and in the demo in this window only.
+        if let ToTray::Unlist { key, off } = &req {
+            self.unlisted.set(key.clone(), *off);
+            cx.notify();
+            if self.demo {
+                return;
+            }
         }
         // An edit is shown at once rather than when the resident process sends the controllers
         // back, so the next one, which may replace a whole group of settings, starts from it.
@@ -356,7 +368,7 @@ fn keep_linked(tx: async_channel::Sender<Event>, first_prefs: std::sync::mpsc::S
                 Ok(ToWindow::Bye) => break true,
                 Ok(msg) => {
                     hello |= matches!(msg, ToWindow::Hello { .. });
-                    if let ToWindow::Prefs { prefs, autostart } = &msg
+                    if let ToWindow::Prefs { prefs, autostart, .. } = &msg
                         && let Some(first) = first_prefs.take()
                     {
                         let _ = first.send((*prefs, *autostart));
@@ -506,10 +518,13 @@ fn main() {
                             m.diagnosis = Some((key, d));
                             cx.notify();
                         }),
-                        Event::FromTray(ToWindow::Prefs { prefs, autostart }) => model.update(cx, |m, cx| {
+                        Event::FromTray(ToWindow::Prefs { prefs, autostart, unlisted }) => model.update(cx, |m, cx| {
                             m.prefs = prefs;
                             m.prefs_known = true;
                             m.autostart = autostart;
+                            if !m.demo {
+                                m.unlisted = unlisted;
+                            }
                             cx.notify();
                         }),
                         Event::FromTray(ToWindow::Hello { proto, version }) => model.update(cx, |m, cx| {

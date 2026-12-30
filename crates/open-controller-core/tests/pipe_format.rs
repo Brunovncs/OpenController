@@ -14,6 +14,7 @@ use open_controller_core::mapping::{PadState, RawInput};
 use open_controller_core::platform::VirtualDriver;
 use open_controller_core::profile::{Edit, Profiles};
 use open_controller_core::report::{Diagnosis, Facts, GyroFacts, LightFacts, RumbleFacts};
+use open_controller_core::unlisted::Unlisted;
 use open_controller_core::{Driver, Live, LivePad, PadKey, PadView, Role, Snapshot};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -79,6 +80,7 @@ impl Message {
                 ToTray::Identify(_) => "ToTray::Identify",
                 ToTray::PowerOff(_) => "ToTray::PowerOff",
                 ToTray::Edit { .. } => "ToTray::Edit",
+                ToTray::Unlist { .. } => "ToTray::Unlist",
                 ToTray::SwapPlayers(..) => "ToTray::SwapPlayers",
                 ToTray::Diagnose(_) => "ToTray::Diagnose",
                 ToTray::RawInput(_) => "ToTray::RawInput",
@@ -94,7 +96,7 @@ impl Message {
     }
 }
 
-const ALL: [&str; 22] = [
+const ALL: [&str; 23] = [
     "ToWindow::Snapshot",
     "ToWindow::Live",
     "ToWindow::Prefs",
@@ -107,6 +109,7 @@ const ALL: [&str; 22] = [
     "ToTray::Identify",
     "ToTray::PowerOff",
     "ToTray::Edit",
+    "ToTray::Unlist",
     "ToTray::SwapPlayers",
     "ToTray::Diagnose",
     "ToTray::RawInput",
@@ -236,6 +239,8 @@ fn samples() -> Vec<String> {
         turn_off_idle: 15,
         reinstalls: Default::default(),
     };
+    let mut unlisted = Unlisted::default();
+    unlisted.set("model:045e:02ff".into(), true);
     let diagnosis = Diagnosis {
         facts: Facts { vendor: 0x054c, product: 0x0ce6, ..Facts::default() },
         log: vec!["     1.0s  added 054c:0ce6".into()],
@@ -250,7 +255,7 @@ fn samples() -> Vec<String> {
     let window = [
         ToWindow::Snapshot(Arc::new(snapshot)),
         ToWindow::Live(Arc::new(live)),
-        ToWindow::Prefs { prefs, autostart: true },
+        ToWindow::Prefs { prefs, autostart: true, unlisted },
         ToWindow::Diagnosis(PadKey::Slot(1), Some(Box::new(diagnosis))),
         ToWindow::Hello { proto: PROTO, version: "1.0.0".into() },
         ToWindow::Bye,
@@ -262,6 +267,7 @@ fn samples() -> Vec<String> {
         ToTray::Identify(PadKey::Slot(2)),
         ToTray::PowerOff(PadKey::Device(3)),
         ToTray::Edit { store: "model:054c:0ce6".into(), edit: Edit::Brightness(80) },
+        ToTray::Unlist { key: "model:045e:02ff".into(), off: true },
         ToTray::SwapPlayers(PadKey::Slot(1), PadKey::Slot(2)),
         ToTray::Diagnose(PadKey::Device(4)),
         ToTray::RawInput(Some(PadKey::Slot(1))),

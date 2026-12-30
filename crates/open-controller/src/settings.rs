@@ -3,6 +3,7 @@
 use open_controller_core::i18n::{Lang, locale};
 use open_controller_core::ipc::Prefs;
 use open_controller_core::profile::{Edit, Profiles, readable_fields};
+use open_controller_core::unlisted::Unlisted;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -26,6 +27,10 @@ pub struct Settings {
     pub controllers: BTreeMap<String, Profiles>,
     /// Gamepad mappings made in the window for joysticks SDL has no layout for, by GUID.
     pub mappings: BTreeMap<String, String>,
+    /// The controllers taken off the window's list. Left out of the file while there are none,
+    /// so a version without the field writes the same file.
+    #[serde(skip_serializing_if = "Unlisted::is_empty")]
+    pub unlisted: Unlisted,
     /// Fields a newer version wrote, kept as they were so saving here does not take them away.
     /// After `prefs`, which takes its own fields first.
     #[serde(flatten)]

@@ -7,6 +7,7 @@ use open_controller_core::extras::{self, Family, Features};
 use open_controller_core::mapping::{PadState, RawInput, axis, button};
 use open_controller_core::models;
 use open_controller_core::profile::{DpadStick, Edit, Gyro, GyroMode, Output, Pressure, Profiles};
+use open_controller_core::unlisted::Unlisted;
 use open_controller_core::{Driver, PadKey, PadView, Role, Snapshot};
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -70,6 +71,17 @@ fn eightbitdo_profiles() -> Profiles {
     p.apply(Edit::Add("Racing".into()));
     p.apply(Edit::Select(0));
     p
+}
+
+/// Two controllers off the list, for `OPEN_CONTROLLER_DEMO_HIDDEN`.
+pub fn unlisted() -> Unlisted {
+    let mut u = Unlisted::default();
+    if std::env::var_os("OPEN_CONTROLLER_DEMO_HIDDEN").is_some() {
+        for key in ["model:054c:0df2", "model:045e:0b13"] {
+            u.set(key.into(), true);
+        }
+    }
+    u
 }
 
 pub fn snapshot(real: &Snapshot, edits: &HashMap<String, Profiles>, swaps: &[(PadKey, PadKey)], mapped: &[String]) -> Snapshot {

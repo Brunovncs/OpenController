@@ -101,6 +101,7 @@ environment variables change what it shows:
 | `OPEN_CONTROLLER_SECTION` | With a page: `lab`, `motion`, `sticks`, `light` or `info`. |
 | `OPEN_CONTROLLER_DEMO_STICKS` | Adds flight sticks, a wheel and more example devices. |
 | `OPEN_CONTROLLER_DEMO_HINTS` | Adds two pads read through XInput, each with its hint. |
+| `OPEN_CONTROLLER_DEMO_HIDDEN` | Two example controllers hidden, and the hidden ones shown. |
 | `OPEN_CONTROLLER_DEMO_REST` | Every example controller at rest, for screenshots. |
 | `OPEN_CONTROLLER_DEMO_EMPTY` | No controllers: the first screen as it is with nothing connected. |
 | `OPEN_CONTROLLER_DEMO_NO_BUS` | Pretends ViGEmBus is missing. |

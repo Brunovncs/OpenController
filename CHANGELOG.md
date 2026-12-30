@@ -5,6 +5,7 @@ plays with OpenController, and whether settings carry over.
 
 ## Unreleased
 
+- Hide a controller from the window: click the eye on it. Hidden at the top shows it again, greyed out, to bring it back. Virtual touch screens that Windows lists as controllers start hidden.
 - A button that switches profiles now also switches back from a profile with native mode. Before, only the window or the tray icon could.
 - Report a problem now also says whether a game asked for rumble and which effects the triggers have, to find out why a controller does not shake.
 - SCUF Valor Pro Wireless: its buttons and sticks work over Bluetooth on Windows without mapping them yourself.

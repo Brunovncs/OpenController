@@ -60,6 +60,8 @@ pub mod icon {
     pub const BOLT: &str = "bolt";
     pub const BLUETOOTH: &str = "bluetooth";
     pub const PLUG: &str = "plug";
+    pub const EYE: &str = "eye";
+    pub const EYE_CLOSED: &str = "eye-closed";
     pub const CLOSE: &str = "close";
     pub const MINIMIZE: &str = "minimize";
     pub const MAXIMIZE: &str = "maximize";

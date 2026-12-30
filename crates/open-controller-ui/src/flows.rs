@@ -3,7 +3,7 @@
 
 use crate::ui::{MainView, Screen, Tab};
 use crate::{Model, text_field, ui};
-use gpui::{AppContext, Entity, FocusHandle, Focusable, Modifiers, TestAppContext, VisualTestContext};
+use gpui::{AppContext, Entity, FocusHandle, Focusable, Modifiers, TestAppContext, VisualTestContext, px, size};
 use open_controller_core::PadKey;
 use open_controller_core::binding::{Action, Chord, Step, modifier};
 use open_controller_core::extras::LEFT_PADDLE1;
@@ -172,4 +172,33 @@ fn tab_stays_in_the_report(cx: &mut TestAppContext) {
     assert!(seen.len() >= 3, "the report's fields and buttons take turns");
     cx.simulate_keystrokes("escape");
     assert!(view.read_with(cx, |v, _| v.report.is_none() && v.on_page(PAD)));
+}
+
+#[gpui::test]
+fn the_eye_hides_a_controller_and_brings_it_back(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    cx.simulate_resize(size(px(900.), px(1400.)));
+    let click = |selector: &'static str, cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        let at = cx.debug_bounds(selector).unwrap_or_else(|| panic!("no {selector} on the screen")).center();
+        cx.simulate_click(at, Modifiers::default());
+        cx.run_until_parked();
+    };
+    let hidden = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, cx| {
+            assert!(v.screen == Screen::Home, "the eye does not open the controller's page");
+            let m = v.model.read(cx);
+            m.snapshot.pads.iter().filter(|p| m.unlisted.has(p)).map(|p| p.key).collect::<Vec<_>>()
+        })
+    };
+    cx.run_until_parked();
+    let first = view.read_with(cx, |v, cx| v.model.read(cx).snapshot.pads[0].key);
+    assert!(cx.debug_bounds("hidden").is_none(), "no button while none is hidden");
+    click("eye-0", cx);
+    assert_eq!(hidden(cx), [first]);
+    assert!(cx.debug_bounds("eye-0").is_none(), "off the screen");
+    click("hidden", cx);
+    click("eye-0", cx);
+    assert_eq!(hidden(cx), []);
+    assert!(cx.debug_bounds("hidden").is_none());
 }

@@ -8,6 +8,7 @@ pub const ZH: Text = Text {
     drivers: &super::drivers::ZH,
     xinput: &super::xinput::ZH,
     players: &super::players::ZH,
+    unlisted: &super::unlisted::ZH,
     profiles: &super::profiles::ZH,
     tuning: &super::tuning::ZH,
     wheel: &super::wheel::ZH,

@@ -146,7 +146,11 @@ fn serve(pipe: &Pipe, control: &Control, notify: &Notify) {
             let what = notify.pending.swap(0, Ordering::AcqRel);
             let mut sent = Ok(());
             if what & PREFS != 0 {
-                sent = pipe.send(&ToWindow::Prefs { prefs: control.prefs(), autostart: crate::autostart::enabled() });
+                sent = pipe.send(&ToWindow::Prefs {
+                    prefs: control.prefs(),
+                    autostart: crate::autostart::enabled(),
+                    unlisted: control.unlisted(),
+                });
             }
             if sent.is_ok() && what & SNAPSHOT != 0 {
                 let (snapshot, live) = control.engine.published();

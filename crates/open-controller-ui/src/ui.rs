@@ -306,6 +306,8 @@ pub struct MainView {
     pub installed: HashMap<Component, Option<String>>,
     /// A DualShock 3 is plugged in that Windows cannot read without DsHidMini.
     pub ds3_unread: bool,
+    /// The first screen shows the hidden controllers too, after the others.
+    pub show_hidden: bool,
     /// Whether a newer version is out, and what is being done about it.
     pub update: crate::updates::Update,
     /// The report on a controller, while its dialog is open.
@@ -383,6 +385,7 @@ impl MainView {
             installs: HashMap::new(),
             installed: HashMap::new(),
             ds3_unread: false,
+            show_hidden: false,
             update: Default::default(),
             report: None,
             follow: None,
@@ -396,6 +399,7 @@ impl MainView {
             shown: (0, 0),
             _subscriptions: vec![observe, moved, theme_change, activation],
         };
+        view.show_hidden = view.model.read(cx).demo && std::env::var_os("OPEN_CONTROLLER_DEMO_HIDDEN").is_some();
         view.read_installed(cx);
         view.watch_ds3(cx);
         // `--demo` with `OPEN_CONTROLLER_PAGE` set: the first example controller's page, an extra

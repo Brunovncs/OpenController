@@ -55,6 +55,8 @@ fn shapes(name: &str) -> String {
         }
         "bluetooth" => r#"<path d="M7 7.5l10 9-5 4.5V3l5 4.5-10 9"/>"#,
         "plug" => r#"<path d="M9 3v4M15 3v4M6 7h12v4a6 6 0 0 1-12 0Z"/><path d="M12 17v4"/>"#,
+        "eye" => r#"<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/>"#,
+        "eye-closed" => r#"<path d="M3 10c2 3.4 5.2 5.2 9 5.2s7-1.8 9-5.2"/><path d="M12 15.2V19M6.6 13.8 4.6 17M17.4 13.8l2 3.2"/>"#,
         // A stick seen from above, pushed up and to the right in its ring.
         "sticks" => r#"<circle cx="12" cy="12" r="9"/><circle cx="14" cy="10" r="4"/>"#,
         "trigger" => r#"<path d="M4.5 5h10a4.5 4.5 0 0 1 4.5 4.5"/><path d="M8.5 9.5h3A7.5 7.5 0 0 1 19 17v3.5h-3.5a7 7 0 0 0-7-7Z"/>"#,
@@ -125,6 +127,8 @@ mod tests {
             "touchpad",
             "bluetooth",
             "plug",
+            "eye",
+            "eye-closed",
         ] {
             assert!(!shapes(name).contains(r#"r="2"/>"#) || name == "settings", "{name} has no drawing");
         }

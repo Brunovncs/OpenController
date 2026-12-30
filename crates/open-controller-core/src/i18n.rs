@@ -13,6 +13,7 @@ pub mod locale;
 pub mod players;
 pub mod profiles;
 pub mod tuning;
+pub mod unlisted;
 pub mod wheel;
 pub mod xinput;
 mod zh;
@@ -48,6 +49,7 @@ pub struct Text {
     pub drivers: &'static drivers::Text,
     pub xinput: &'static xinput::Text,
     pub players: &'static players::Text,
+    pub unlisted: &'static unlisted::Text,
     pub profiles: &'static profiles::Text,
     pub tuning: &'static tuning::Text,
     pub wheel: &'static wheel::Text,
@@ -522,6 +524,7 @@ pub const EN: Text = Text {
     drivers: &drivers::EN,
     xinput: &xinput::EN,
     players: &players::EN,
+    unlisted: &unlisted::EN,
     profiles: &profiles::EN,
     tuning: &tuning::EN,
     wheel: &wheel::EN,
@@ -1015,6 +1018,7 @@ pub const PT: Text = Text {
     drivers: &drivers::PT,
     xinput: &xinput::PT,
     players: &players::PT,
+    unlisted: &unlisted::PT,
     profiles: &profiles::PT,
     tuning: &tuning::PT,
     wheel: &wheel::PT,
