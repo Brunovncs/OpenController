@@ -15,7 +15,9 @@ plays with OpenController, and whether settings carry over.
 - Wii Remote and Wii U Pro Controller: connecting one over Bluetooth with OpenController already open now works. Before, on Windows and macOS, it only showed up if it was connected before the app started.
 - DualShock 4 over Bluetooth: when it connects with its own blue light and a touchpad that does nothing, OpenController now wakes it up by itself. Before, you had to change what games see it as and back.
 - ShanWan pads named Twin USB Joystick (2563:0555): the right stick is no longer turned a quarter.
-- Light brightness: 5 % and 10 % join the levels.
+- Light brightness is now a bar from 1 to 100 %, and the light follows as you drag it.
+- New: rumble strength, from 0 to 150 %, on the controller's page under Rumble. Try it shakes the controller at the strength picked. It does not apply in native mode.
+- New: 8BitDo Ultimate 2 Wireless: set the lights around the sticks, on the controller's page under Lighting. Pick a theme, paint them light by light and save your own themes, have them react to the stick, choose fire or turn them off, with a bar for brightness. Each of the 3 profiles in the controller has its own colours, and you can change profile there too. It is saved in the controller, and works on its receiver.
 
 Settings carry over.
 

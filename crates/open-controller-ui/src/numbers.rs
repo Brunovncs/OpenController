@@ -29,6 +29,16 @@ pub struct Custom {
     _events: Subscription,
 }
 
+impl Custom {
+    pub fn is(&self, s: &NumberSetting, side: usize) -> bool {
+        self.setting.id == s.id && self.side == side
+    }
+
+    pub fn field(&self) -> Entity<TextField> {
+        self.field.clone()
+    }
+}
+
 /// A setting's name, its unit after it, and why one would change it: written under the name for
 /// the settings most people change, behind an info mark for the rest.
 pub fn setting(label: impl Into<SharedString>, unit: &str, tip: &'static str, main: bool, t: &Theme) -> Div {
@@ -121,13 +131,13 @@ impl MainView {
     }
 
     /// Sets a number of the profile in use, held to what it takes.
-    fn set_number(&mut self, key: PadKey, s: &'static NumberSetting, side: usize, v: u16, cx: &mut Context<Self>) {
+    pub fn set_number(&mut self, key: PadKey, s: &'static NumberSetting, side: usize, v: u16, cx: &mut Context<Self>) {
         let Some(pad) = self.pad(key, cx) else { return };
         let edit = s.apply(pad.profiles.active(), side, v);
         self.edit_now(key, edit, cx);
     }
 
-    fn open_custom(&mut self, key: PadKey, s: &'static NumberSetting, side: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_custom(&mut self, key: PadKey, s: &'static NumberSetting, side: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pad) = self.pad(key, cx) else { return };
         let text = self.model.read(cx).text();
         let now = (s.get)(pad.profiles.active(), side);
@@ -173,7 +183,7 @@ impl MainView {
         let p = pad.profiles.active();
         let v = (s.get)(p, side);
         let presets = s.choices(p, side);
-        let open = self.page.custom.as_ref().filter(|c| c.setting.id == s.id && c.side == side);
+        let open = self.page.custom.as_ref().filter(|c| c.is(s, side));
         let other = !presets.contains(&v);
         let picked = if other || open.is_some() { OTHER } else { v };
         let choices = presets.iter().map(|&c| (c, s.label(c, text).into())).collect();

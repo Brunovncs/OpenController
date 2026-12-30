@@ -101,6 +101,9 @@ pub struct PadView {
     /// Its buttons are read through a mapping its owner made.
     #[serde(default)]
     pub own_mapping: bool,
+    /// The lights round its sticks, as its own memory has them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rings: Option<crate::rings::Rings>,
     pub profiles: Profiles,
     /// The profile in use right now: the chosen one, or one that names the program in front.
     pub in_use: usize,

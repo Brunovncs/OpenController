@@ -330,6 +330,8 @@ pub struct Profile {
     pub brightness: u8,
     /// Blink the light bar when the battery is nearly empty.
     pub low_battery_flash: bool,
+    /// How strongly games shake the controller, in percent of what they ask (see [`rumble`]).
+    pub rumble: u8,
     pub gyro: Gyro,
     pub sticks: Sticks,
     pub pressure: Pressure,
@@ -356,6 +358,7 @@ impl Default for Profile {
             light: Light::Player,
             brightness: 100,
             low_battery_flash: true,
+            rumble: 100,
             gyro: Gyro::default(),
             sticks: Sticks::default(),
             pressure: Pressure::default(),
@@ -492,6 +495,7 @@ pub enum Edit {
     Light(Light),
     Brightness(u8),
     LowBatteryFlash(bool),
+    Rumble(u8),
     Gyro(Gyro),
     Sticks(Sticks),
     Pressure(Pressure),
@@ -532,7 +536,14 @@ impl Edit {
         let at = match self {
             Edit::Bind { button, .. } => usize::from(*button),
             Edit::Rename(i, _) => *i,
-            Edit::Lab(_) | Edit::Light(_) | Edit::Brightness(_) | Edit::Gyro(_) | Edit::Sticks(_) | Edit::Pressure(_) | Edit::Name(_) => 0,
+            Edit::Lab(_)
+            | Edit::Light(_)
+            | Edit::Brightness(_)
+            | Edit::Rumble(_)
+            | Edit::Gyro(_)
+            | Edit::Sticks(_)
+            | Edit::Pressure(_)
+            | Edit::Name(_) => 0,
             _ => return None,
         };
         Some((std::mem::discriminant(self), at))
@@ -756,6 +767,7 @@ impl Profiles {
             Edit::Light(l) => self.active_mut().light = l,
             Edit::Brightness(b) => self.active_mut().brightness = b.clamp(MIN_BRIGHTNESS, 100),
             Edit::LowBatteryFlash(on) => self.active_mut().low_battery_flash = on,
+            Edit::Rumble(r) => self.active_mut().rumble = r.min(MAX_RUMBLE),
             Edit::Gyro(g) => self.active_mut().gyro = clean_gyro(g),
             // A stick cannot both press the d-pad and be moved by the d-pad, the triggers or L1
             // and R1: the one just chosen wins.
@@ -858,6 +870,7 @@ impl Profiles {
         for p in &mut self.list {
             p.name = clean_name(&p.name);
             p.brightness = p.brightness.clamp(MIN_BRIGHTNESS, 100);
+            p.rumble = p.rumble.min(MAX_RUMBLE);
             p.gyro = clean_gyro(p.gyro);
             p.sticks = clean_sticks(p.sticks);
             p.pressure = settle_pressure(Pressure::default(), clean_pressure(p.pressure));
@@ -970,7 +983,18 @@ fn clean_pressure(p: Pressure) -> Pressure {
 }
 
 /// The dimmest a light goes, in percent.
-const MIN_BRIGHTNESS: u8 = 5;
+pub const MIN_BRIGHTNESS: u8 = 1;
+/// The strongest rumble gets, in percent of what a game asks.
+pub const MAX_RUMBLE: u8 = 150;
+
+/// A motor's strength from a game, 0 to 255, at `percent` of it. Weak rumble stays felt however
+/// low the percent, unless it is 0, and past 100 what is already at full stays there.
+pub fn rumble(motor: u8, percent: u8) -> u8 {
+    if motor == 0 || percent == 0 {
+        return 0;
+    }
+    (u16::from(motor) * u16::from(percent) / 100).clamp(1, 255) as u8
+}
 
 /// The colour a light bar shows for `light`, with the player's colours SDL and the consoles use.
 pub fn light_color(light: Light, brightness: u8, player: Option<u8>, battery: Option<u8>) -> [u8; 3] {
@@ -1543,10 +1567,21 @@ mod tests {
         assert_eq!(light_color(Light::Player, 100, Some(1), None), [0x40, 0, 0]);
         assert_eq!(light_color(Light::Color([200, 100, 0]), 50, None, None), [100, 50, 0]);
         assert_eq!(light_color(Light::Color([200, 10, 0]), 5, None, None), [10, 1, 0]);
-        assert_eq!(light_color(Light::Color([200, 100, 0]), 0, None, None), [10, 5, 0], "never under 5 %");
+        assert_eq!(light_color(Light::Color([200, 100, 0]), 0, None, None), [2, 1, 0], "never under 1 %");
         assert_eq!(light_color(Light::Battery, 100, None, Some(10)), [255, 0, 0]);
         assert_eq!(light_color(Light::Battery, 100, None, Some(100)), [0, 255, 0]);
         assert_eq!(light_color(Light::Off, 100, Some(0), Some(50)), [0, 0, 0]);
+    }
+
+    #[test]
+    fn rumble_strength() {
+        assert_eq!([0, 1, 90, 200, 255].map(|m| rumble(m, 100)), [0, 1, 90, 200, 255], "as the game asks");
+        assert_eq!([0, 1, 90, 200, 255].map(|m| rumble(m, 150)), [0, 1, 135, 255, 255]);
+        assert_eq!([0, 1, 90, 255].map(|m| rumble(m, 1)), [0, 1, 1, 2]);
+        assert_eq!([1, 255].map(|m| rumble(m, 0)), [0, 0]);
+        let mut p = Profiles::default();
+        p.apply(Edit::Rumble(255));
+        assert_eq!(p.active().rumble, MAX_RUMBLE);
     }
 
     #[test]

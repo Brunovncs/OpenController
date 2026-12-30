@@ -98,7 +98,7 @@ environment variables change what it shows:
 | `OPEN_CONTROLLER_LANG` | `en`, `pt` or `zh-cn`: the language. |
 | `OPEN_CONTROLLER_THEME` | `light` or `dark`. |
 | `OPEN_CONTROLLER_PAGE` | With `--demo`: `1` opens the first controller with a back button picked, another slot's number or `d10` (a device) its page, `settings` the settings. |
-| `OPEN_CONTROLLER_SECTION` | With a page: `lab`, `motion`, `sticks`, `light` or `info`. |
+| `OPEN_CONTROLLER_SECTION` | With a page: `lab`, `motion`, `sticks`, `rumble`, `light` or `info`. |
 | `OPEN_CONTROLLER_DEMO_STICKS` | Adds flight sticks, a wheel and more example devices. |
 | `OPEN_CONTROLLER_DEMO_HINTS` | Adds two pads read through XInput, each with its hint. |
 | `OPEN_CONTROLLER_DEMO_HIDDEN` | Two example controllers hidden, and the hidden ones shown. |

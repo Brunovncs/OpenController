@@ -41,6 +41,8 @@ pub enum ToWindow {
         autostart: bool,
         #[serde(default)]
         unlisted: Unlisted,
+        #[serde(default)]
+        light_themes: crate::rings::Themes,
     },
     /// The answer to [`ToTray::Diagnose`]; `None` when the controller is gone.
     Diagnosis(PadKey, Option<Box<Diagnosis>>),
@@ -122,11 +124,23 @@ pub enum ToTray {
     SetPref(Pref),
     SetAutostart(bool),
     Identify(PadKey),
+    /// Shakes the controller as strongly as its profile has games do.
+    TryRumble(PadKey),
+    /// Changes the lights round its sticks, in the controller's own memory.
+    StickLights(PadKey, u8, crate::rings::Lights),
+    /// Puts another of its own profiles in use, from 0; an empty one is first made a copy of the
+    /// one in use.
+    OwnProfile(PadKey, u8),
     PowerOff(PadKey),
     /// Changes the profiles of the controllers whose settings are kept under `store`.
     Edit {
         store: String,
         edit: Edit,
+    },
+    /// Keeps the look of these stick lights as a theme, or lets go of it.
+    LightTheme {
+        look: crate::rings::Lights,
+        keep: bool,
     },
     /// Takes the controllers [`crate::unlisted::key`] gives this key off the window's list, or
     /// puts them back.
@@ -319,7 +333,7 @@ mod tests {
             turn_off_idle: 15,
             reinstalls: Reinstalls::default(),
         };
-        ToWindow::Prefs { prefs, autostart: true, unlisted: Default::default() }
+        ToWindow::Prefs { prefs, autostart: true, unlisted: Default::default(), light_themes: Default::default() }
     }
 
     fn live() -> ToWindow {

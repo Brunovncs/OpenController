@@ -737,8 +737,38 @@ pub static WHEEL_TOUCH: NumberSetting = NumberSetting {
     edit: lab_edit,
 };
 
+pub static BRIGHTNESS: NumberSetting = NumberSetting {
+    id: "brightness",
+    label: |t| t.brightness,
+    tip: |t| t.lab.brightness_tip,
+    unit: Unit::Percent,
+    range: |_, _| (u16::from(crate::profile::MIN_BRIGHTNESS), 100),
+    presets: &[25, 50, 75, 100],
+    names: &[],
+    advanced: false,
+    get: |p, _| u16::from(p.brightness),
+    set: |p, _, v| p.brightness = v as u8,
+    edit: |p| Edit::Brightness(p.brightness),
+};
+
+pub static GAME_RUMBLE: NumberSetting = NumberSetting {
+    id: "game-rumble",
+    label: |t| t.lab.game_rumble,
+    tip: |t| t.lab.game_rumble_tip,
+    unit: Unit::Percent,
+    range: |_, _| (0, u16::from(crate::profile::MAX_RUMBLE)),
+    presets: &[0, 50, 100, 150],
+    names: &[],
+    advanced: false,
+    get: |p, _| u16::from(p.rumble),
+    set: |p, _, v| p.rumble = v as u8,
+    edit: |p| Edit::Rumble(p.rumble),
+};
+
 /// Every setting, for the checks below and anyone who lists them.
-pub static ALL: [&NumberSetting; 38] = [
+pub static ALL: [&NumberSetting; 40] = [
+    &BRIGHTNESS,
+    &GAME_RUMBLE,
     &DEADZONE,
     &ANTI_DEADZONE,
     &FULL_TILT,

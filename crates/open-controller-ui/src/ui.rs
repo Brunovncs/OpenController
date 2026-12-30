@@ -142,6 +142,7 @@ pub enum Section {
     Sticks,
     Triggers,
     Touchpad,
+    Rumble,
     Light,
     Info,
 }
@@ -255,6 +256,10 @@ pub struct DevicePage {
     pub measuring: Option<crate::sticks::Measuring>,
     pub color_input: Option<crate::detail::ColorInput>,
     pub palette: Option<crate::palette::Palette>,
+    /// The bar being dragged, or the last one moved.
+    pub slide: Option<crate::slider::Slide>,
+    /// The lights round its sticks being changed.
+    pub rings: crate::rings::Editing,
 }
 
 impl DevicePage {
@@ -267,6 +272,7 @@ impl DevicePage {
             gyro_advanced: self.gyro_advanced,
             learn: self.learn.take(),
             history: self.history.take(),
+            rings: self.rings.carried(),
             ..DevicePage::default()
         };
     }
@@ -405,7 +411,7 @@ impl MainView {
         // `--demo` with `OPEN_CONTROLLER_PAGE` set: the first example controller's page, an extra
         // button picked, for the screenshot of a controller's page. A slot's number or `d` and a
         // device's opens that controller's page instead, `settings` the settings, and
-        // `OPEN_CONTROLLER_SECTION` (motion, sticks, triggers, touchpad, light, info) one of the
+        // `OPEN_CONTROLLER_SECTION` (motion, sticks, triggers, touchpad, rumble, light, info) one of the
         // page's sections.
         let page = std::env::var("OPEN_CONTROLLER_PAGE").ok().filter(|_| view.model.read(cx).demo);
         if page.as_deref() == Some("settings") {
@@ -432,6 +438,7 @@ impl MainView {
             Ok("triggers") => Some(Section::Triggers),
             Ok("touchpad") => Some(Section::Touchpad),
             Ok("sticks") => Some(Section::Sticks),
+            Ok("rumble") => Some(Section::Rumble),
             Ok("light") => Some(Section::Light),
             Ok("info") => Some(Section::Info),
             _ => None,
@@ -487,6 +494,8 @@ impl MainView {
             || self.listening()
             || typing(window)
             || p.palette.as_ref().is_some_and(|p| p.dragging())
+            || p.slide.as_ref().is_some_and(|s| s.dragging())
+            || p.rings.dragging()
             || p.measuring.is_some()
     }
 
@@ -520,7 +529,8 @@ impl MainView {
             self.put_back(cx);
         }
         self.screen = Screen::Device(PadId { key, store: pad.and_then(|p| p.store.clone()) });
-        self.page = DevicePage { held: pad.map(|p| p.input.buttons).unwrap_or(0), ..DevicePage::default() };
+        let rings = self.page.rings.carried();
+        self.page = DevicePage { held: pad.map(|p| p.input.buttons).unwrap_or(0), rings, ..DevicePage::default() };
         self.shown.0 += 1;
         cx.notify();
     }
@@ -540,7 +550,7 @@ impl MainView {
     fn leave(&mut self, screen: Screen, cx: &mut Context<Self>) {
         self.put_back(cx);
         self.screen = screen;
-        self.page = DevicePage::default();
+        self.page = DevicePage { rings: self.page.rings.carried(), ..DevicePage::default() };
         self.follow = None;
         self.turn_off_field = None;
         self.shown.0 += 1;
@@ -1081,7 +1091,11 @@ impl Render for MainView {
             .on_action(cx.listener(|this, _: &FocusPrev, window, cx| this.tab(true, window, cx)))
             .on_action(cx.listener(|this, _: &Undo, window, cx| {
                 // A text box keeps its own Ctrl+Z.
-                if !typing(window) {
+                let lights = match &this.screen {
+                    Screen::Device(id) if this.page.section == Section::Light => Some(id.key),
+                    _ => None,
+                };
+                if !typing(window) && !lights.is_some_and(|key| this.undo_rings(key, cx)) {
                     this.undo(cx);
                 }
             }))

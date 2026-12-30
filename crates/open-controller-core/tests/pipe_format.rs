@@ -14,6 +14,7 @@ use open_controller_core::mapping::{PadState, RawInput};
 use open_controller_core::platform::VirtualDriver;
 use open_controller_core::profile::{Edit, Profiles};
 use open_controller_core::report::{Diagnosis, Facts, GyroFacts, LightFacts, RumbleFacts};
+use open_controller_core::rings::{Effect, Lights, Rings, Themes};
 use open_controller_core::unlisted::Unlisted;
 use open_controller_core::{Driver, Live, LivePad, PadKey, PadView, Role, Snapshot};
 use std::path::PathBuf;
@@ -78,8 +79,12 @@ impl Message {
                 ToTray::SetPref(_) => "ToTray::SetPref",
                 ToTray::SetAutostart(_) => "ToTray::SetAutostart",
                 ToTray::Identify(_) => "ToTray::Identify",
+                ToTray::TryRumble(_) => "ToTray::TryRumble",
+                ToTray::StickLights(..) => "ToTray::StickLights",
+                ToTray::OwnProfile(..) => "ToTray::OwnProfile",
                 ToTray::PowerOff(_) => "ToTray::PowerOff",
                 ToTray::Edit { .. } => "ToTray::Edit",
+                ToTray::LightTheme { .. } => "ToTray::LightTheme",
                 ToTray::Unlist { .. } => "ToTray::Unlist",
                 ToTray::SwapPlayers(..) => "ToTray::SwapPlayers",
                 ToTray::Diagnose(_) => "ToTray::Diagnose",
@@ -96,7 +101,7 @@ impl Message {
     }
 }
 
-const ALL: [&str; 23] = [
+const ALL: [&str; 27] = [
     "ToWindow::Snapshot",
     "ToWindow::Live",
     "ToWindow::Prefs",
@@ -107,8 +112,12 @@ const ALL: [&str; 23] = [
     "ToTray::SetPref",
     "ToTray::SetAutostart",
     "ToTray::Identify",
+    "ToTray::TryRumble",
+    "ToTray::StickLights",
+    "ToTray::OwnProfile",
     "ToTray::PowerOff",
     "ToTray::Edit",
+    "ToTray::LightTheme",
     "ToTray::Unlist",
     "ToTray::SwapPlayers",
     "ToTray::Diagnose",
@@ -194,6 +203,13 @@ fn samples() -> Vec<String> {
         guid: "050000004c050000e60c000000810000".into(),
         listed_mapping: false,
         own_mapping: true,
+        rings: Some(Rings {
+            lights: Lights { effect: Effect::Reactive, ..Lights::default() },
+            refused: false,
+            set: 1,
+            kept: [true, true, false],
+            changing: false,
+        }),
         profiles,
         in_use: 0,
     };
@@ -239,6 +255,8 @@ fn samples() -> Vec<String> {
         turn_off_idle: 15,
         reinstalls: Default::default(),
     };
+    let mut light_themes = Themes::default();
+    light_themes.set(&Lights { effect: Effect::Reactive, reactive: [[255, 0, 0], [0, 0, 255]], ..Lights::default() }, true);
     let mut unlisted = Unlisted::default();
     unlisted.set("model:045e:02ff".into(), true);
     let diagnosis = Diagnosis {
@@ -246,7 +264,14 @@ fn samples() -> Vec<String> {
         log: vec!["     1.0s  added 054c:0ce6".into()],
         gyro: Some(GyroFacts::default()),
         light: Some(LightFacts { last: Some([0, 0, 64]), first_after_ms: Some(400), sent: 1, ..LightFacts::default() }),
-        rumble: Some(RumbleFacts { ours: true, times: 2, last: Some((200, 80)), last_ago_ms: Some(1500), triggers: Some("none".into()) }),
+        rumble: Some(RumbleFacts {
+            ours: true,
+            times: 2,
+            last: Some((200, 80)),
+            last_ago_ms: Some(1500),
+            strength: 100,
+            triggers: Some("none".into()),
+        }),
         profile: Some("1 of 1, unnamed, picked".into()),
         programs: vec!["steam.exe".into()],
         hidhide_allowed: Some(vec!["open-controller.exe".into()]),
@@ -255,7 +280,7 @@ fn samples() -> Vec<String> {
     let window = [
         ToWindow::Snapshot(Arc::new(snapshot)),
         ToWindow::Live(Arc::new(live)),
-        ToWindow::Prefs { prefs, autostart: true, unlisted },
+        ToWindow::Prefs { prefs, autostart: true, unlisted, light_themes },
         ToWindow::Diagnosis(PadKey::Slot(1), Some(Box::new(diagnosis))),
         ToWindow::Hello { proto: PROTO, version: "1.0.0".into() },
         ToWindow::Bye,
@@ -265,8 +290,16 @@ fn samples() -> Vec<String> {
         ToTray::SetPref(Pref::Language(Lang::ZhCn)),
         ToTray::SetAutostart(true),
         ToTray::Identify(PadKey::Slot(2)),
+        ToTray::TryRumble(PadKey::Slot(2)),
+        ToTray::StickLights(
+            PadKey::Slot(1),
+            1,
+            Lights { effect: Effect::Fire, fire: [[255, 80, 0], [0, 0, 40]], fire_speed: 7, ..Lights::default() },
+        ),
+        ToTray::OwnProfile(PadKey::Slot(1), 2),
         ToTray::PowerOff(PadKey::Device(3)),
         ToTray::Edit { store: "model:054c:0ce6".into(), edit: Edit::Brightness(80) },
+        ToTray::LightTheme { look: Lights { fixed: [[255, 0, 0]; 24], ..Lights::default() }, keep: true },
         ToTray::Unlist { key: "model:045e:02ff".into(), off: true },
         ToTray::SwapPlayers(PadKey::Slot(1), PadKey::Slot(2)),
         ToTray::Diagnose(PadKey::Device(4)),

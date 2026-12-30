@@ -3,6 +3,7 @@
 use open_controller_core::i18n::{Lang, locale};
 use open_controller_core::ipc::Prefs;
 use open_controller_core::profile::{Edit, Profiles, readable_fields};
+use open_controller_core::rings::Themes;
 use open_controller_core::unlisted::Unlisted;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -31,6 +32,9 @@ pub struct Settings {
     /// so a version without the field writes the same file.
     #[serde(skip_serializing_if = "Unlisted::is_empty")]
     pub unlisted: Unlisted,
+    /// The themes kept for an Ultimate 2 Wireless's stick lights, left out in the same way.
+    #[serde(skip_serializing_if = "Themes::is_empty")]
+    pub light_themes: Themes,
     /// Fields a newer version wrote, kept as they were so saving here does not take them away.
     /// After `prefs`, which takes its own fields first.
     #[serde(flatten)]

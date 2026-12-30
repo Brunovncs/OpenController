@@ -55,6 +55,11 @@ pub mod icon {
     pub const SETTINGS: &str = "settings";
     pub const ADD: &str = "add";
     pub const LIGHT: &str = "light";
+    pub const RUMBLE: &str = "rumble";
+    pub const TURN: &str = "turn";
+    pub const UNDO: &str = "undo";
+    pub const MIRROR: &str = "mirror";
+    pub const DICE: &str = "dice";
     pub const BUTTONS: &str = "buttons";
     pub const CHECK: &str = "check";
     pub const BOLT: &str = "bolt";
@@ -96,6 +101,8 @@ pub struct Theme {
     pub critical: Hsla,
     pub success: Hsla,
     pub caution: Hsla,
+    /// A bar past what is usual.
+    pub over: Hsla,
     pub caution_layer: Hsla,
     /// The ring around what has the keyboard's focus, as Windows draws it: the text's colour, so
     /// it reads on every surface.
@@ -141,6 +148,7 @@ impl Theme {
                 critical: c(0xff99a4),
                 success: c(0x6ccb5f),
                 caution: c(0xfce100),
+                over: c(0xffd23f),
                 caution_layer: c(0x3a3220),
                 focus: c(0xffffff),
                 art_body_top: c(0x3d4048),
@@ -168,6 +176,7 @@ impl Theme {
                 critical: c(0xc42b1c),
                 success: c(0x0f7b0f),
                 caution: c(0x9d5d00),
+                over: c(0xf2b200),
                 caution_layer: c(0xfff4ce),
                 focus: ca(0x000000e4),
                 art_body_top: c(0xfdfdfe),

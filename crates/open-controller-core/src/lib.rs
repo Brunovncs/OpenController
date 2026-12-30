@@ -30,6 +30,7 @@ pub mod paths;
 pub mod profile;
 pub mod rating;
 pub mod report;
+pub mod rings;
 pub mod roster;
 pub mod trigger_effect;
 pub mod unlisted;

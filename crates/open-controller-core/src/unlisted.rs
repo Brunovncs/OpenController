@@ -90,6 +90,7 @@ mod tests {
             guid: String::new(),
             listed_mapping: false,
             own_mapping: false,
+            rings: None,
             profiles: Default::default(),
             in_use: 0,
         }

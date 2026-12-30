@@ -13,6 +13,7 @@ use open_controller_core::device::{Brand, Form};
 use open_controller_core::extras::{self, Art, Family};
 use open_controller_core::mapping::{PadState, axis, button};
 use open_controller_core::models;
+use open_controller_core::rings::{Rings, SETS};
 use open_controller_core::{PadKey, PadView};
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -459,6 +460,12 @@ fn ellipse(cx: f32, cy: f32, rx: f32, ry: f32) -> Ops {
 
 fn circle(cx: f32, cy: f32, r: f32) -> Ops {
     ellipse(cx, cy, r, r)
+}
+
+/// A stretch of a ring, from one of its lights to another.
+fn arc(cx: f32, cy: f32, r: f32, from: f32, to: f32) -> Ops {
+    let at = |(i, (x, y)): (usize, (f32, f32))| if i == 0 { Op::M(cx + x * r, cy + y * r) } else { Op::L(cx + x * r, cy + y * r) };
+    crate::rings::stretch(from, to).enumerate().map(at).collect()
 }
 
 fn rect(x: f32, y: f32, w: f32, h: f32, r: f32) -> Ops {
@@ -1060,6 +1067,8 @@ pub fn controller_side(
     let glyphs = glyphs(pad, look);
     let state: PadState = pad.input;
     let mic_muted = pad.microphone_muted == Some(true);
+    let own = pad.rings.map(|r| usize::from(r.set)).filter(|set| !back && *set < SETS);
+    let rings = pad.rings.filter(Rings::editable).map(|r| r.lights.vivid().0);
     let light = match pad.power {
         open_controller_core::device::Power::Battery(v) | open_controller_core::device::Power::Charging(v) => v,
         _ => None,
@@ -1135,8 +1144,13 @@ pub fn controller_side(
                     panel(&mut pen, style, ops, k, &ink);
                 }
             }
-            for &[x, y, r] in &g.dots {
-                pen.fill(&circle(x, y, r), ink.soft);
+            for (i, &[x, y, r]) in g.dots.iter().enumerate() {
+                // The last three stand for the controller's own profiles, on one that has them.
+                let on = own.is_some_and(|set| i + SETS == g.dots.len() + set);
+                if on {
+                    pen.fill(&circle(x, y, r * 2.2), ink.lit.opacity(0.3));
+                }
+                pen.fill(&circle(x, y, if on { r * 1.2 } else { r }), if on { ink.lit } else { ink.soft });
             }
             if let Some(tp) = &g.touchpad {
                 let b = Some(button::TOUCHPAD);
@@ -1206,7 +1220,14 @@ pub fn controller_side(
                 let clicked = st.grip.is_none() && on(click);
                 let active = if st.grip.is_some() { gripped } else { mx.hypot(my) > 0.2 || clicked };
                 if let Some([rr, w]) = st.ring {
-                    pen.stroke(&circle(st.x, st.y, rr), (w * k).max(1.), if active { ink.lit.opacity(0.75) } else { ink.soft });
+                    let lights = rings.map(|l| l.shown(i, (mx, my))).filter(|l| l.iter().any(|c| *c != [0; 3]));
+                    if let Some(lights) = lights {
+                        for (from, to, c) in crate::rings::band(&lights, ink.soft) {
+                            pen.stroke(&arc(st.x, st.y, rr, from, to), (w * k).max(1.5), c);
+                        }
+                    } else {
+                        pen.stroke(&circle(st.x, st.y, rr), (w * k).max(1.), if active { ink.lit.opacity(0.75) } else { ink.soft });
+                    }
                 }
                 pen.shape(&circle(st.x, st.y, st.well), ink.shade, if active { ink.lit.opacity(0.6) } else { ink.soft });
                 if st.grip.is_some() {

@@ -8,7 +8,6 @@ use gpui::{
     ParentElement, Pixels, Point, Styled, canvas, div, linear_color_stop, linear_gradient, px, rgb,
 };
 use open_controller_core::PadKey;
-use open_controller_core::profile::{Edit, Light};
 use std::time::{Duration, Instant};
 
 const WIDTH: f32 = 232.;
@@ -130,7 +129,7 @@ impl MainView {
         let Some(rgb) = p.pending.take() else { return };
         p.sent = Some(Instant::now());
         let key = p.key;
-        self.edit_now(key, Edit::Light(Light::Color(rgb)), cx);
+        self.pick_color(key, rgb, cx);
     }
 
     pub fn palette_view(&self, key: PadKey, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {

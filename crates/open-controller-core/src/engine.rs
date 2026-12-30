@@ -23,6 +23,7 @@ use crate::platform::{
 use crate::plug::Plugger;
 use crate::profile::{self, GyroMode, Output, Profile, Profiles};
 use crate::report::{Diagnosis, GyroFacts, LightFacts, RumbleFacts};
+use crate::rings;
 use crate::roster::{Attached, DeviceId, Roster, SlotId};
 use crate::rt;
 use crate::sdl::{Event, Sdl};
@@ -110,6 +111,8 @@ const DS4_LIGHT_GAP: Duration = Duration::from_millis(100);
 /// keeps its own blue light. Few times, as the same light sent without end stops its input (1.0.4).
 const DS4_WAKE_GAP: Duration = Duration::from_millis(1500);
 const DS4_WAKES: u8 = 3;
+/// The strength, before the profile's, of the rumble that tries it out.
+const TRY_RUMBLE: u8 = 168;
 /// A report the bus refused is sent again after this.
 const RESEND_PAUSE: Duration = Duration::from_millis(10);
 /// How long the bus may refuse the reports of a controller it took reports for before it is taken
@@ -151,6 +154,12 @@ pub enum Command {
     SetHiding(bool),
     /// Rumble a controller briefly, to tell which one is which.
     Identify(PadKey),
+    /// Rumble a controller as strongly as its profile has games do.
+    TryRumble(PadKey),
+    /// Changes the lights round its sticks, in the controller's own memory.
+    StickLights(PadKey, u8, crate::rings::Lights),
+    /// Put another of an Ultimate 2 Wireless's own profiles in use, from 0.
+    OwnProfile(PadKey, u8),
     /// Turn a Bluetooth controller off.
     PowerOff(PadKey),
     /// How long a Bluetooth controller may go unused before it is turned off, or never. Counted
@@ -431,6 +440,8 @@ struct Phys {
     flydigi: flydigi::side::Link,
     /// What OpenController reads and writes beside SDL, through a handle of its own.
     side: Option<Box<dyn SideReader>>,
+    /// The lights round its sticks, for one that may have them.
+    rings: Option<rings::Link>,
     /// It has shown it is there. False for a PlayStation 2 adapter's port and a SCUF Omega's
     /// receiver until a button or stick moves (see [`Role::Idle`]).
     woke: bool,
@@ -489,6 +500,15 @@ impl MotionState {
 /// Whether the controller can be turned off from here: connected over Bluetooth, with its address
 /// known, on a system that drops a link. Windows drops only classic links: for one over Bluetooth
 /// LE its radios answer that the device is not connected, so an LE controller stays on there.
+/// The lights round its sticks, which also tell an Ultimate 2 Wireless from the Pro 3 of the same
+/// ids.
+fn show_rings(view: &mut PadView, p: Option<&Phys>) {
+    view.rings = p.and_then(|p| p.rings.as_ref()?.seen());
+    if view.rings.is_some() && models::lookup(view.vendor, view.product).is_some_and(|m| m.3 == view.name) {
+        view.name = "8BitDo Ultimate 2 Wireless".into();
+    }
+}
+
 fn can_power_off(p: &Phys) -> bool {
     POWER_OFF && p.link == Link::Bluetooth && !device::is_bluetooth_le_path(&p.path) && device::bluetooth_address(&p.identity).is_some()
 }
@@ -549,6 +569,12 @@ impl Tools {
 }
 
 impl Phys {
+    /// A game's rumble, large and small motor, as strong as the profile in use has it.
+    fn strength(&self, (large, small): (u8, u8)) -> (u8, u8) {
+        let percent = self.resolved.profile.as_deref().map_or(100, |pr| pr.rumble);
+        (profile::rumble(large, percent), profile::rumble(small, percent))
+    }
+
     /// What its side reader is told of it.
     fn ctx(&self, tilt: bool) -> Ctx {
         Ctx {
@@ -773,6 +799,8 @@ struct Core {
     tool_ids: Vec<DeviceId>,
     /// Controllers coming and going, for reports: the last `LOG_LINES`.
     log: VecDeque<String>,
+    /// Someone has the window in front of them.
+    looking: bool,
     changed: bool,
     input_changed: bool,
     /// The controller a report is open on, whose joystick is read by its own numbering.
@@ -869,6 +897,7 @@ fn run(config: Config, rx: Receiver<Msg>, shared: Arc<Mutex<Published>>, on_chan
                 Msg::Command(c) => core.command(c, now),
             }
         }
+        core.looking = watching && focused;
         core.pass(now, watching);
 
         let waiting = core.roster.slots().iter().any(|s| s.lost_since.is_some());
@@ -969,6 +998,7 @@ impl Core {
             resend_due: Vec::with_capacity(8),
             tool_ids: Vec::with_capacity(16),
             log: VecDeque::new(),
+            looking: false,
             changed: true,
             input_changed: false,
             raw_watch: None,
@@ -1111,6 +1141,27 @@ impl Core {
                     self.identify.push((dev, now + Duration::from_millis(400)));
                 }
             }
+            Command::StickLights(key, set, lights) => {
+                if let Some(rings) = self.device_for(key).and_then(|d| self.phys.get(&d)?.rings.as_ref()) {
+                    rings.want(set, lights);
+                }
+            }
+            Command::OwnProfile(key, set) => {
+                if let Some(rings) = self.device_for(key).and_then(|d| self.phys.get(&d)?.rings.as_ref()) {
+                    rings.choose(set);
+                }
+            }
+            Command::TryRumble(key) => {
+                if let Some(dev) = self.device_for(key)
+                    && !self.roster.slot_of(dev).is_some_and(|s| self.is_native(s))
+                    && let Some(p) = self.phys.get(&dev)
+                {
+                    // Not at full, so more than 100 % is felt too.
+                    let (low, high) = p.strength((TRY_RUMBLE, TRY_RUMBLE));
+                    p.pad.rumble(mapping::motor(low), mapping::motor(high), 500);
+                    self.identify.push((dev, now + Duration::from_millis(500)));
+                }
+            }
             Command::FlydigiAndroidMode(key) => {
                 if let Some(dev) = self.device_for(key)
                     && let Some(p) = self.phys.get_mut(&dev)
@@ -1227,6 +1278,7 @@ impl Core {
                             times: p.rumbles,
                             last: p.rumbled.map(|(r, _)| r),
                             last_ago_ms: p.rumbled.map(|(_, at)| now.saturating_duration_since(at).as_millis() as u64),
+                            strength: profile.map_or(100, |pr| pr.rumble),
                             triggers: (f.force_triggers || f.trigger_rumble)
                                 .then(|| profile.map_or("no profile".into(), |pr| pr.lab.describe_triggers())),
                         });
@@ -2035,6 +2087,7 @@ impl Core {
             identity,
             instances,
             power: device::power(pad.power(), xinput),
+            rings: rings::Link::of(vendor, product, &path),
             path,
             kind: Kind::Pending,
             state: PadState::default(),
@@ -2595,7 +2648,7 @@ impl Core {
                 && !self.identify.iter().any(|&(d, _)| d == id)
             {
                 // The slot's rumble is this controller's only while it is the one rumbling.
-                let (low, high) = target(s).filter(|t| t.rumble_to == Some(id)).map_or((0, 0), |t| t.rumble);
+                let (low, high) = p.strength(target(s).filter(|t| t.rumble_to == Some(id)).map_or((0, 0), |t| t.rumble));
                 p.pad.set_ds4_light(color, mapping::motor(low), mapping::motor(high));
                 p.ds4_light = Some((color, now));
                 if wake {
@@ -3003,7 +3056,8 @@ impl Core {
         let source = self.roster.source(s);
         let Some(t) = self.slots.get_mut(&s).and_then(|x| x.target.as_mut()) else { return };
         if let Some(p) = source.and_then(|d| self.phys.get(&d)) {
-            p.pad.rumble(mapping::motor(t.rumble.0), mapping::motor(t.rumble.1), RUMBLE_MS);
+            let (low, high) = p.strength(t.rumble);
+            p.pad.rumble(mapping::motor(low), mapping::motor(high), RUMBLE_MS);
             t.rumble_to = source;
         }
     }
@@ -3047,6 +3101,13 @@ impl Core {
             }
         }
         self.follow_hider();
+        let lit: Vec<u16> = self.phys.values().filter_map(|p| Some(p.rings.as_ref()?.product())).collect();
+        for p in self.phys.values_mut() {
+            if let Some(r) = p.rings.as_mut() {
+                r.watch(self.looking);
+                self.changed |= r.poll(now, lit.iter().filter(|x| **x == r.product()).count() == 1);
+            }
+        }
         flydigi::let_go();
         self.turn_off_unused(now);
         self.plug_missing(now);
@@ -3333,6 +3394,7 @@ impl Core {
             view.lab_status = source.map(|p| self.lab_status(p)).unwrap_or_default();
             view.set_live(&self.slot_live(view.key, source));
             view.can_power_off = source.is_some_and(can_power_off);
+            show_rings(&mut view, any);
             pads.push(view);
         }
         let mut native: Vec<(&DeviceId, &Phys)> = self.phys.iter().filter(|(_, p)| p.kind == Kind::Native).collect();
@@ -3348,6 +3410,7 @@ impl Core {
             view.role = Role::Native { player };
             view.lab_status = self.lab_status(p);
             view.set_live(&self.native_live(view.key, p));
+            show_rings(&mut view, Some(p));
             pads.push(view);
         }
         // In player order, whoever holds the slot: games number them that way. The sort is
@@ -3489,6 +3552,7 @@ impl Core {
             art: model.map(|m| m.art).unwrap_or(Art::Offset),
             form: model.map(|m| m.form).unwrap_or_default(),
             raw: None,
+            rings: None,
             extras: model.filter(|_| assignable).map(|m| m.extras.clone()).unwrap_or_default(),
             features: model.map(|m| m.features).unwrap_or_default(),
             hint: model

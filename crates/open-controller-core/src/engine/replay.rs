@@ -83,6 +83,8 @@ enum Step {
 struct World {
     events: VecDeque<Event>,
     pads: HashMap<u32, (Spec, Option<i32>)>,
+    /// The rumble sent to controllers, large and small motor, in order.
+    rumbles: Vec<(u32, u8, u8)>,
     /// The lights sent to DualShock 4s with the rumble, by controller, in order.
     ds4_lights: Vec<(u32, [u8; 3])>,
 }
@@ -198,7 +200,9 @@ impl Pad for FakePad {
     fn gyro_enabled(&self) -> bool {
         false
     }
-    fn rumble(&self, _: u16, _: u16, _: u32) {}
+    fn rumble(&self, low: u16, high: u16, _: u32) {
+        self.world.borrow_mut().rumbles.push((self.id, (low >> 8) as u8, (high >> 8) as u8));
+    }
     fn rumble_triggers(&self, _: u16, _: u16, _: u32) {}
     fn set_player(&self, index: i32) {
         if let Some((_, player)) = self.world.borrow_mut().pads.get_mut(&self.id) {
@@ -639,6 +643,28 @@ fn a_report_tells_whether_a_game_asked_for_rumble() {
     assert!((950..1100).contains(&f.last_ago_ms.unwrap()), "{:?}", f.last_ago_ms);
     r.play(r#"[{"Native": {"id": 1, "on": true}}, {"Wait": 50}]"#);
     assert!(!facts(&mut r).ours, "games reach the controller themselves");
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_profile_says_how_strongly_games_shake_the_controller() {
+    use crate::profile::Edit;
+    let mut r = Replay::new();
+    r.play(r#"[{"Connect": {"id": 1, "pad": {"serial": "aa:bb:cc:dd:ee:31"}}}, {"Wait": 50}]"#);
+    let s = r.slot_of(1).expect("a slot");
+    let serial = r.serial(s).expect("a virtual controller");
+    let store = r.core.phys[&1].model.store.clone();
+    for (percent, sent) in [(100, (90, 200)), (150, (135, 255)), (50, (45, 100)), (0, (0, 0))] {
+        let mut profiles = Profiles::default();
+        profiles.apply(Edit::Rumble(percent));
+        r.core.command(Command::SetProfiles(store.clone(), profiles), r.now);
+        r.core.feedback_tx.send(Feedback { serial, large_motor: 90, small_motor: 200 }).unwrap();
+        r.play(r#"[{"Wait": 50}]"#);
+        assert_eq!(r.world.borrow().rumbles.last(), Some(&(1, sent.0, sent.1)), "{percent} %");
+        r.core.feedback_tx.send(Feedback { serial, large_motor: 0, small_motor: 0 }).unwrap();
+        r.play(r#"[{"Wait": 50}]"#);
+        assert_eq!(r.world.borrow().rumbles.last(), Some(&(1, 0, 0)), "stopped");
+    }
 }
 
 #[cfg(not(target_os = "macos"))]

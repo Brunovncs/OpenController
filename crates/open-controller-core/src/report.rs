@@ -109,6 +109,8 @@ pub struct RumbleFacts {
     /// The last one, as the large and the small motor, and how long ago it was.
     pub last: Option<(u8, u8)>,
     pub last_ago_ms: Option<u64>,
+    /// How strongly the profile in use passes it on, in percent.
+    pub strength: u8,
     /// The effects the profile in use gives its triggers, `None` for one without such triggers.
     pub triggers: Option<String>,
 }

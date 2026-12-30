@@ -206,6 +206,11 @@ thread_local! {
     pub(super) static ON_WRITER: Cell<bool> = const { Cell::new(false) };
 }
 
+/// Marks the thread it runs on as one that never closes a device itself.
+pub(crate) fn on_writer() {
+    ON_WRITER.with(|w| w.set(true));
+}
+
 /// Handles writer threads let go of, for the input thread to close.
 static GRAVE: Mutex<Vec<Arc<super::Device>>> = Mutex::new(Vec::new());
 
@@ -222,7 +227,7 @@ pub(super) fn let_go() {
 }
 
 fn run(shared: &Shared, wire: Wire) {
-    ON_WRITER.with(|w| w.set(true));
+    on_writer();
     let mut s = lock(shared);
     let retry = loop {
         if let Some(retry) = s.close {

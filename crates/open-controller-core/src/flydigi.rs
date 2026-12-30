@@ -503,8 +503,13 @@ impl Port {
         unsafe { SDL_hid_write(self.0.0, report.as_ptr(), report.len()) >= 0 }
     }
 
-    fn read(&self, buf: &mut [u8]) -> i32 {
-        unsafe { SDL_hid_read_timeout(self.0.0, buf.as_mut_ptr(), buf.len(), 0) }
+    pub(crate) fn read(&self, buf: &mut [u8]) -> i32 {
+        self.read_within(buf, 0)
+    }
+
+    /// Waits up to `ms` for a report: not on the input thread.
+    pub(crate) fn read_within(&self, buf: &mut [u8], ms: i32) -> i32 {
+        unsafe { SDL_hid_read_timeout(self.0.0, buf.as_mut_ptr(), buf.len(), ms) }
     }
 
     /// Whether both are the same handle on the device.

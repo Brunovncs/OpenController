@@ -7,6 +7,7 @@ use open_controller_core::extras::{self, Family, Features};
 use open_controller_core::mapping::{PadState, RawInput, axis, button};
 use open_controller_core::models;
 use open_controller_core::profile::{DpadStick, Edit, Gyro, GyroMode, Output, Pressure, Profiles};
+use open_controller_core::rings::{Lights, PER_STICK, Rings};
 use open_controller_core::unlisted::Unlisted;
 use open_controller_core::{Driver, PadKey, PadView, Role, Snapshot};
 use std::collections::HashMap;
@@ -48,6 +49,7 @@ pub(crate) fn pad(key: PadKey, name: &str, brand: Brand, family: Family, (vendor
         in_use: 0,
         guid: format!("03000000{:02x}{:02x}0000{:02x}{:02x}000000000000", vendor & 0xff, vendor >> 8, product & 0xff, product >> 8),
         own_mapping: false,
+        rings: None,
         listed_mapping: false,
     }
 }
@@ -93,6 +95,12 @@ pub fn snapshot(real: &Snapshot, edits: &HashMap<String, Profiles>, swaps: &[(Pa
     eightbitdo.extras = vec![extras::LEFT_PADDLE1, extras::RIGHT_PADDLE1, extras::LEFT_PADDLE2, extras::RIGHT_PADDLE2];
     eightbitdo.features = Features { motion: true, rumble: true, ..Features::default() };
     eightbitdo.profiles = eightbitdo_profiles();
+    let mut lights =
+        Lights { reactive: [[255, 60, 0], [0, 90, 255]], fire: [[255, 80, 0], [60, 0, 90]], fire_speed: 7, ..Lights::default() };
+    for (i, c) in lights.fixed.iter_mut().enumerate() {
+        *c = crate::palette::hsv_to_rgb([(i % PER_STICK) as f32 / PER_STICK as f32, 1., 1.]);
+    }
+    eightbitdo.rings = Some(Rings { lights, refused: false, set: 0, kept: [true, true, false], changing: false });
 
     let mut edge = pad(PadKey::Slot(2), "Flydigi Vader 4 Pro", Brand::Other, Family::Flydigi, (0x37D7, 0x2401));
     edge.links = vec![Link::Dongle];
@@ -467,6 +475,7 @@ pub fn diagnosis(p: &PadView) -> open_controller_core::report::Diagnosis {
             times: 12,
             last: Some((200, 80)),
             last_ago_ms: Some(3200),
+            strength: p.profile().rumble,
             triggers: p.features.force_triggers.then(|| p.profile().lab.describe_triggers()),
         }),
         profile: Some("1 of 1, unnamed, picked".into()),

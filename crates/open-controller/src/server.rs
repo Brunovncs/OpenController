@@ -150,6 +150,7 @@ fn serve(pipe: &Pipe, control: &Control, notify: &Notify) {
                     prefs: control.prefs(),
                     autostart: crate::autostart::enabled(),
                     unlisted: control.unlisted(),
+                    light_themes: control.light_themes(),
                 });
             }
             if sent.is_ok() && what & SNAPSHOT != 0 {

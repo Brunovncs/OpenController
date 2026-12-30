@@ -18,6 +18,7 @@
           "light": "Off",
           "brightness": 10,
           "low_battery_flash": true,
+          "rumble": 150,
           "gyro": {
             "mode": "Aiming",
             "sensitivity": 25,
@@ -198,6 +199,7 @@
           "light": "Battery",
           "brightness": 100,
           "low_battery_flash": false,
+          "rumble": 100,
           "gyro": {
             "mode": "Always",
             "sensitivity": 400,
@@ -416,6 +418,7 @@
           },
           "brightness": 60,
           "low_battery_flash": true,
+          "rumble": 0,
           "gyro": {
             "mode": {
               "Holding": 9
@@ -575,6 +578,7 @@
           "light": "Battery",
           "brightness": 100,
           "low_battery_flash": false,
+          "rumble": 60,
           "gyro": {
             "mode": "Always",
             "sensitivity": 400,
@@ -724,6 +728,7 @@
           "light": "Off",
           "brightness": 10,
           "low_battery_flash": true,
+          "rumble": 150,
           "gyro": {
             "mode": "Aiming",
             "sensitivity": 25,
@@ -872,6 +877,7 @@
           "light": "Player",
           "brightness": 10,
           "low_battery_flash": true,
+          "rumble": 100,
           "gyro": {
             "mode": "Off",
             "sensitivity": 25,
@@ -1031,5 +1037,157 @@
   "unlisted": {
     "model:001f:ba1c": false,
     "model:045e:02ff": true
-  }
+  },
+  "light_themes": [
+    {
+      "effect": "Fire",
+      "fixed": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "reactive": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "fire": [
+        [
+          255,
+          80,
+          0
+        ],
+        [
+          0,
+          0,
+          40
+        ]
+      ],
+      "fire_speed": 7
+    }
+  ]
 }

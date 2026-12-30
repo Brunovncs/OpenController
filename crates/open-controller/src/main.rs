@@ -206,6 +206,11 @@ impl Control {
         self.settings.lock().map(|s| s.prefs).unwrap_or_default()
     }
 
+    /// The themes kept for the stick lights.
+    pub fn light_themes(&self) -> open_controller_core::rings::Themes {
+        self.settings.lock().map(|s| s.light_themes.clone()).unwrap_or_default()
+    }
+
     /// The controllers taken off the window's list.
     pub fn unlisted(&self) -> Unlisted {
         self.settings.lock().map(|s| s.unlisted.clone()).unwrap_or_default()
@@ -320,12 +325,19 @@ impl Control {
             ToTray::SetAutostart(on) => {
                 autostart::set(on);
             }
+            ToTray::LightTheme { look, keep } => {
+                self.update(|s| s.light_themes.set(&look, keep));
+                return self.notify.prefs();
+            }
             ToTray::Unlist { key, off } => {
                 self.update(|s| s.unlisted.set(key, off));
                 return self.notify.prefs();
             }
             ToTray::Focused(on) => return self.engine.send(Command::Focused(on)),
             ToTray::Identify(key) => return self.engine.send(Command::Identify(key)),
+            ToTray::StickLights(key, set, lights) => return self.engine.send(Command::StickLights(key, set, lights)),
+            ToTray::OwnProfile(key, set) => return self.engine.send(Command::OwnProfile(key, set)),
+            ToTray::TryRumble(key) => return self.engine.send(Command::TryRumble(key)),
             ToTray::FlydigiAndroidMode(key) => return self.engine.send(Command::FlydigiAndroidMode(key)),
             ToTray::TriggerPreview(key, effects) => return self.engine.send(Command::TriggerPreview(key, effects)),
             ToTray::PowerOff(key) => return self.engine.send(Command::PowerOff(key)),

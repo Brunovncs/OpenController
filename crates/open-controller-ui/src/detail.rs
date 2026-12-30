@@ -13,8 +13,8 @@ use crate::theme::{Theme, icon as glyph, radius};
 use crate::ui::{MainView, Section, Tab, Undone};
 use crate::widgets::Reach;
 use crate::widgets::{
-    Kind, body, button, caption, card, chip, display, group, icon, icon_button, icon_label_button, keycap, labelled, row, segmented, stage,
-    strong, switch, title, with_tip,
+    Kind, body, button, caption, card, chip, display, group, icon, icon_button, keycap, labelled, row, segmented, stage, strong, switch,
+    title, with_tip,
 };
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -29,6 +29,7 @@ use open_controller_core::i18n::{Text, fill};
 use open_controller_core::ipc::ToTray;
 use open_controller_core::keyboard;
 use open_controller_core::models;
+use open_controller_core::number;
 use open_controller_core::profile::{self, Edit, Light, MAX_PROFILES, Output};
 use open_controller_core::rating::Rating;
 use open_controller_core::{Driver, PadKey, PadView, Role};
@@ -115,34 +116,36 @@ fn mode_hint(text: &Text, pad: &PadView) -> Option<&'static str> {
     pad.hint.filter(mode).map(|h| hint_text(text, h))
 }
 
-/// At the top of an XInput pad's page: what it cannot get here, its model's way out of XInput
-/// mode, and the website's page about it.
+/// At the top of an XInput pad's page, in one line: what it is and the website's page about it.
+/// What it cannot get here and its model's way out of XInput mode are behind the mark.
 fn xinput_notice(pad: &PadView, text: &'static Text, t: &Theme) -> Div {
     let url = text.xinput.help_url;
-    div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap(px(12.))
-        .mb(px(16.))
-        .px(px(14.))
-        .py(px(10.))
-        .rounded(px(radius::CARD))
-        .bg(t.accent_soft)
-        .child(icon(glyph::INFO, 14., t.accent))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .flex_1()
-                .min_w(px(240.))
-                .child(body(text.xinput.notice, t.text))
-                .children(mode_hint(text, pad).map(|h| caption(h, t.text2))),
-        )
-        .child(
-            icon_label_button("xinput-help", glyph::OPEN, text.xinput.help, Kind::Standard, t).on_click(move |_, _, cx| cx.open_url(url)),
-        )
+    let more = [Some(text.xinput.notice), mode_hint(text, pad)].into_iter().flatten().collect::<Vec<_>>().join(" ");
+    let hover = t.text;
+    div().flex().mb(px(12.)).child(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .min_w(px(0.))
+            .px(px(10.))
+            .py(px(4.))
+            .rounded(px(radius::CHIP))
+            .bg(t.accent_soft)
+            .child(with_tip(icon(glyph::INFO, 14., t.accent).id("xinput-more"), more, t))
+            .child(caption(text.xinput.short, t.text2).min_w(px(0.)))
+            .child(
+                caption(text.xinput.help, t.accent)
+                    .id("xinput-help")
+                    .flex_none()
+                    .px(px(4.))
+                    .rounded(px(radius::CHIP))
+                    .cursor_pointer()
+                    .hover(move |s| s.text_color(hover))
+                    .reach(gpui::Role::Link, text.xinput.help, t)
+                    .on_click(move |_, _, cx| cx.open_url(url)),
+            ),
+    )
 }
 
 /// Whether it was chosen to stay native, so games read it and nothing of its profiles applies.
@@ -653,7 +656,10 @@ impl MainView {
         if crate::lab::has(pad, crate::lab::Tool::TouchpadMouse) {
             sections.push((Section::Touchpad, glyph::TOUCHPAD, text.tuning.nav_touchpad));
         }
-        if pad.features.light_bar && pad.store.is_some() {
+        if pad.features.rumble && assignable && !native(pad) {
+            sections.push((Section::Rumble, glyph::RUMBLE, text.rumble));
+        }
+        if pad.features.light_bar && pad.store.is_some() || pad.rings.is_some() {
             sections.push((Section::Light, glyph::LIGHT, text.nav_light));
         }
         sections.push((Section::Info, glyph::INFO, text.nav_info));
@@ -684,6 +690,7 @@ impl MainView {
 
         let content = match current {
             Section::Buttons => self.buttons_section(pad, text, cx),
+            Section::Rumble => self.rumble_section(pad, text, cx),
             Section::Light => self.light_section(pad, text, cx),
             Section::Motion => self.motion_section(pad, text, cx),
             Section::Sticks => self.sticks_section(pad, text, cx),
@@ -1295,7 +1302,102 @@ impl MainView {
             .into_any_element()
     }
 
+    fn rumble_section(&mut self, pad: &PadView, text: &'static Text, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.theme;
+        let key = pad.key;
+        card(&t)
+            .p(px(20.))
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(20.))
+            .max_w(px(760.))
+            .child(self.slider(pad, &number::GAME_RUMBLE, 0, Some(100), text, cx).w_full())
+            .child(
+                button("try-rumble", text.lab.try_rumble, Kind::Standard, &t)
+                    .on_click(cx.listener(move |this, _, _, cx| this.send(ToTray::TryRumble(key), cx))),
+            )
+            .into_any_element()
+    }
+
+    /// Gives a colour to the light its page shows: the light bar, or the lights round the sticks.
+    pub(crate) fn pick_color(&mut self, key: PadKey, c: [u8; 3], cx: &mut Context<Self>) {
+        if self.pad(key, cx).is_some_and(|p| p.rings.is_some()) {
+            self.paint_rings(key, c, cx);
+        } else {
+            self.edit_now(key, Edit::Light(Light::Color(c)), cx);
+        }
+    }
+
+    /// A light's colour: the ones offered, any from the palette, or its code typed.
+    pub(crate) fn color_picker(&mut self, key: PadKey, current: Option<[u8; 3]>, text: &'static Text, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
+        if self.page.color_input.as_ref().is_none_or(|c| c.key != key) {
+            let field = cx.new(|cx| TextField::new(cx, false, 7).placeholder("#RRGGBB"));
+            let events = cx.subscribe(&field, move |this, field, _: &TextFieldEvent, cx| {
+                if this.on_page(key)
+                    && let Some(color) = parse_rgb(&field.read(cx).text())
+                {
+                    this.pick_color(key, color, cx);
+                }
+            });
+            self.page.color_input = Some(ColorInput { key, color: None, field, _events: events });
+        }
+        let input = self.page.color_input.as_mut().unwrap();
+        if input.color != current {
+            input.color = current;
+            let value = current.map(hex).unwrap_or_default();
+            input.field.update(cx, |f, cx| f.set_text(&value, cx));
+        }
+        let color_field = input.field.clone();
+        if let Some(c) = current {
+            self.follow_palette(key, c);
+        }
+        let mut swatches = div().flex().flex_wrap().gap(px(8.));
+        for (i, c) in SWATCHES.into_iter().enumerate() {
+            swatches = swatches.child(
+                swatch(("swatch", i), c, current == Some(c), &t).on_click(cx.listener(move |this, _, _, cx| this.pick_color(key, c, cx))),
+            );
+        }
+        let palette_open = self.palette_open(key);
+        let custom = current.is_some_and(|c| !SWATCHES.contains(&c));
+        let start = current.unwrap_or([255; 3]);
+        swatches = swatches.child(with_tip(
+            div()
+                .id("swatch-any")
+                .size(px(32.))
+                .rounded_full()
+                .p(px(3.))
+                .border_2()
+                .border_color(if palette_open || custom { t.text } else { gpui::transparent_black() })
+                .cursor_pointer()
+                .reach(gpui::Role::Button, text.more_colors, &t)
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_palette(key, start, cx)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size_full()
+                        .rounded_full()
+                        .bg(if custom { rgb(u32::from_be_bytes([0, start[0], start[1], start[2]])).into() } else { t.control })
+                        .border_1()
+                        .border_color(t.stroke_strong)
+                        .when(!custom, |d| d.child(icon(glyph::ADD, 14., t.text2))),
+                ),
+            text.more_colors,
+            &t,
+        ));
+        div().flex().flex_col().gap(px(10.)).child(swatches).children(
+            self.palette_view(key, &t, cx)
+                .map(|p| div().flex().flex_col().gap(px(10.)).child(p).child(div().w(px(140.)).child(color_field))),
+        )
+    }
+
     fn light_section(&mut self, pad: &PadView, text: &'static Text, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(rings) = self.rings_section(pad, text, cx) {
+            return rings;
+        }
         let t = self.theme;
         let key = pad.key;
         let p = pad.profiles.active();
@@ -1342,79 +1444,6 @@ impl MainView {
             Light::Color(c) => c,
             _ => SWATCHES[7],
         };
-        if self.page.color_input.as_ref().is_none_or(|c| c.key != key) {
-            let field = cx.new(|cx| TextField::new(cx, false, 7).placeholder("#RRGGBB"));
-            let events = cx.subscribe(&field, move |this, field, _: &TextFieldEvent, cx| {
-                if this.on_page(key)
-                    && let Some(color) = parse_rgb(&field.read(cx).text())
-                {
-                    this.edit_now(key, Edit::Light(Light::Color(color)), cx);
-                }
-            });
-            self.page.color_input = Some(ColorInput { key, color: None, field, _events: events });
-        }
-        let input = self.page.color_input.as_mut().unwrap();
-        if input.color != Some(current_color) {
-            input.color = Some(current_color);
-            let value = hex(current_color);
-            input.field.update(cx, |f, cx| f.set_text(&value, cx));
-        }
-        let color_field = input.field.clone();
-        self.follow_palette(key, current_color);
-        let mut swatches = div().flex().flex_wrap().gap(px(8.));
-        for (i, c) in SWATCHES.into_iter().enumerate() {
-            swatches = swatches.child(
-                swatch(("swatch", i), c, color_on && current_color == c, &t)
-                    .on_click(cx.listener(move |this, _, _, cx| this.edit_now(key, Edit::Light(Light::Color(c)), cx))),
-            );
-        }
-        let palette_open = self.palette_open(key);
-        let custom = color_on && !SWATCHES.contains(&current_color);
-        swatches = swatches.child(with_tip(
-            div()
-                .id("swatch-any")
-                .size(px(32.))
-                .rounded_full()
-                .p(px(3.))
-                .border_2()
-                .border_color(if palette_open || custom { t.text } else { gpui::transparent_black() })
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| this.toggle_palette(key, current_color, cx)))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size_full()
-                        .rounded_full()
-                        .bg(t.control)
-                        .border_1()
-                        .border_color(t.stroke_strong)
-                        .child(icon(glyph::ADD, 14., t.text2)),
-                ),
-            text.more_colors,
-            &t,
-        ));
-        let palette = self.palette_view(key, &t, cx);
-        let mut levels = div().flex().gap(px(4.)).p(px(3.)).rounded(px(radius::CONTROL)).bg(t.control);
-        for (i, level) in [5u8, 10, 25, 50, 75, 100].into_iter().enumerate() {
-            let on = p.brightness == level;
-            levels = levels.child(
-                div()
-                    .id(("level", i))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .w(px(48.))
-                    .h(px(28.))
-                    .rounded(px(radius::CHIP))
-                    .cursor_pointer()
-                    .when(on, |d| d.bg(t.layer).border_1().border_color(t.stroke_strong))
-                    .when(!on, |d| d.hover(move |s| s.bg(t.layer.opacity(0.5))))
-                    .child(caption(format!("{level} %"), if on { t.text } else { t.text2 }))
-                    .on_click(cx.listener(move |this, _, _, cx| this.edit_now(key, Edit::Brightness(level), cx))),
-            );
-        }
         let dims = matches!(p.light, Light::Color(_) | Light::Battery);
 
         let light = div()
@@ -1455,19 +1484,8 @@ impl MainView {
                     .child(option("light-player", text.light_player, None, p.light == Light::Player, Light::Player, cx))
                     .child(option("light-color", text.light_color, None, color_on, Light::Color(current_color), cx))
                     .when(color_on, |d| {
-                        d.child(crate::motion::enter(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(10.))
-                                .px(px(16.))
-                                .py(px(12.))
-                                .child(swatches)
-                                .children(palette)
-                                .child(caption(text.rgb_hex, t.text2))
-                                .child(div().w(px(140.)).child(color_field)),
-                            "colors",
-                        ))
+                        let colors = self.color_picker(key, Some(current_color), text, cx);
+                        d.child(crate::motion::enter(div().px(px(16.)).py(px(12.)).child(colors), "colors"))
                     })
                     .child(option(
                         "light-battery",
@@ -1478,19 +1496,7 @@ impl MainView {
                         cx,
                     ))
                     .child(option("light-off", text.light_off, None, p.light == Light::Off, Light::Off, cx))
-                    .when(dims, |d| {
-                        d.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .flex_wrap()
-                                .justify_between()
-                                .gap(px(12.))
-                                .pt(px(16.))
-                                .child(strong(text.brightness, t.text))
-                                .child(levels),
-                        )
-                    })
+                    .when(dims, |d| d.child(div().pt(px(16.)).child(self.slider(pad, &number::BRIGHTNESS, 0, None, text, cx))))
                     .child({
                         let on = p.low_battery_flash;
                         row(&t)

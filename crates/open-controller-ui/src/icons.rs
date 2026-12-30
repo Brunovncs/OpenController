@@ -39,6 +39,14 @@ fn shapes(name: &str) -> String {
         "light" => {
             r#"<path d="M9.5 17.5h5M10.5 20.5h3M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.4 1.1 2.2h5c0-.8.4-1.6 1.1-2.2A6 6 0 0 0 12 3Z"/>"#
         }
+        // Something that shakes, with its waves on both sides.
+        "rumble" => r#"<rect x="8" y="5" width="8" height="14" rx="2"/><path d="M5 8.5v7M19 8.5v7M2.2 10.5v3M21.8 10.5v3"/>"#,
+        "turn" => r#"<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 3.5v4.2h-4.2"/>"#,
+        "undo" => r#"<path d="M4.5 9.5h9.8a5 5 0 0 1 0 10H8.5M8.5 5.5l-4 4 4 4"/>"#,
+        "mirror" => r#"<path d="M12 4v16M8.5 7.5 3.5 16.5h5ZM15.5 7.5l5 9h-5Z"/>"#,
+        "dice" => {
+            r#"<rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M8.6 8.6v.1M15.4 8.6v.1M12 12v.1M8.6 15.4v.1M15.4 15.4v.1"/>"#
+        }
         "buttons" => {
             r#"<path d="M7 8h10a5 5 0 0 1 5 5v1a3.5 3.5 0 0 1-6.3 2.1L14.8 15H9.2l-.9 1.1A3.5 3.5 0 0 1 2 14v-1a5 5 0 0 1 5-5Z"/><path d="M7.5 10.5v4M5.5 12.5h4"/><circle cx="16" cy="11.5" r=".6"/><circle cx="18" cy="13.5" r=".6"/>"#
         }
@@ -113,6 +121,11 @@ mod tests {
             "settings",
             "add",
             "light",
+            "rumble",
+            "turn",
+            "undo",
+            "mirror",
+            "dice",
             "buttons",
             "check",
             "close",

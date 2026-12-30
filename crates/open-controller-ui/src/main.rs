@@ -23,7 +23,9 @@ mod palette;
 mod programs;
 mod report;
 mod requirements;
+mod rings;
 mod settings;
+mod slider;
 mod sticks;
 mod text_field;
 mod theme;
@@ -41,6 +43,7 @@ use open_controller_core::i18n::{self, Lang, Text};
 use open_controller_core::instance::{self, Instance};
 use open_controller_core::ipc::{PROTO, Pipe, Pref, Prefs, ToTray, ToWindow};
 use open_controller_core::profile::{Edit, Profiles};
+use open_controller_core::rings::Themes;
 use open_controller_core::unlisted::Unlisted;
 use open_controller_core::{APP_ID, Live, PadKey, Snapshot};
 use std::collections::HashMap;
@@ -113,6 +116,7 @@ pub struct Model {
     pub autostart: bool,
     /// The controllers taken off the list of the first screen.
     pub unlisted: Unlisted,
+    pub light_themes: Themes,
     /// `OPEN_CONTROLLER_LANG`: the language shown whatever was picked, for screenshots.
     forced_lang: Option<Lang>,
     pub connection: Connection,
@@ -127,6 +131,8 @@ pub struct Model {
     demo_swaps: Vec<(open_controller_core::PadKey, open_controller_core::PadKey)>,
     /// The GUIDs of the example joysticks mapped in the window.
     demo_mapped: Vec<String>,
+    demo_rings: Option<open_controller_core::rings::Lights>,
+    demo_set: u8,
     last_real: Snapshot,
 }
 
@@ -141,6 +147,7 @@ impl Model {
             prefs: first.map(|f| f.0).unwrap_or_default(),
             prefs_known: first.is_some(),
             autostart: first.is_some_and(|f| f.1),
+            light_themes: Themes::default(),
             unlisted: if demo { demo::unlisted() } else { Unlisted::default() },
             forced_lang: forced_lang(),
             connection: if running { Connection::Connecting } else { Connection::Starting },
@@ -150,6 +157,8 @@ impl Model {
             demo_profiles: HashMap::new(),
             demo_swaps: Vec::new(),
             demo_mapped: Vec::new(),
+            demo_rings: None,
+            demo_set: 0,
             last_real,
         }
     }
@@ -203,6 +212,13 @@ impl Model {
             return self.refresh_demo(cx);
         }
         // Shown at once too, and in the demo in this window only.
+        if let ToTray::LightTheme { look, keep } = &req {
+            self.light_themes.set(look, *keep);
+            cx.notify();
+            if self.demo {
+                return;
+            }
+        }
         if let ToTray::Unlist { key, off } = &req {
             self.unlisted.set(key.clone(), *off);
             cx.notify();
@@ -222,6 +238,29 @@ impl Model {
                 apply_edit(Arc::make_mut(&mut self.snapshot), store, edit);
                 cx.notify();
             }
+        }
+        if let ToTray::StickLights(key, _, lights) = req {
+            if self.demo {
+                self.demo_rings = Some(lights);
+                return self.refresh_demo(cx);
+            }
+            for r in Arc::make_mut(&mut self.snapshot).pads.iter_mut().filter(|p| p.key == key).filter_map(|p| p.rings.as_mut()) {
+                r.lights = lights;
+            }
+            cx.notify();
+        }
+        // The choice is shown at once; the lights of that set come from the controller.
+        if let ToTray::OwnProfile(key, set) = req {
+            if self.demo {
+                self.demo_set = set;
+                return self.refresh_demo(cx);
+            }
+            for r in Arc::make_mut(&mut self.snapshot).pads.iter_mut().filter(|p| p.key == key).filter_map(|p| p.rings.as_mut()) {
+                r.set = set;
+                r.kept[usize::from(set)] = true;
+                r.changing = true;
+            }
+            cx.notify();
         }
         if self.demo
             && let ToTray::Map { guid, .. } | ToTray::Unmap(guid) | ToTray::SetAside(guid) | ToTray::PutBack(guid) = &req
@@ -249,7 +288,15 @@ impl Model {
     }
 
     fn refresh_demo(&mut self, cx: &mut Context<Self>) {
-        self.snapshot = Arc::new(demo::snapshot(&self.last_real, &self.demo_profiles, &self.demo_swaps, &self.demo_mapped));
+        let mut snap = demo::snapshot(&self.last_real, &self.demo_profiles, &self.demo_swaps, &self.demo_mapped);
+        if let Some(l) = self.demo_rings {
+            snap.pads.iter_mut().filter_map(|p| p.rings.as_mut()).for_each(|r| r.lights = l);
+        }
+        for r in snap.pads.iter_mut().filter_map(|p| p.rings.as_mut()) {
+            r.set = self.demo_set;
+            r.kept[usize::from(self.demo_set)] = true;
+        }
+        self.snapshot = Arc::new(snap);
         cx.notify();
     }
 
@@ -518,12 +565,13 @@ fn main() {
                             m.diagnosis = Some((key, d));
                             cx.notify();
                         }),
-                        Event::FromTray(ToWindow::Prefs { prefs, autostart, unlisted }) => model.update(cx, |m, cx| {
+                        Event::FromTray(ToWindow::Prefs { prefs, autostart, unlisted, light_themes }) => model.update(cx, |m, cx| {
                             m.prefs = prefs;
                             m.prefs_known = true;
                             m.autostart = autostart;
                             if !m.demo {
                                 m.unlisted = unlisted;
+                                m.light_themes = light_themes;
                             }
                             cx.notify();
                         }),

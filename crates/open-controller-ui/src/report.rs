@@ -439,6 +439,9 @@ fn rumble_lines(r: &report::RumbleFacts) -> Vec<String> {
         ),
         None => "From games: none asked for since it arrived".to_string(),
     }];
+    if r.ours && r.strength != 100 {
+        out.push(format!("Strength: {} %", r.strength));
+    }
     if let Some(t) = &r.triggers {
         out.push(format!("Effects on the triggers: {t}"));
     }
@@ -519,6 +522,16 @@ pub fn compose(r: &Report, diagnosis: Option<&Diagnosis>, snapshot: &Snapshot, u
     }
     let _ = writeln!(s, "Extra buttons: {:?} · hint: {:?}", p.extras, p.hint);
     let _ = writeln!(s, "Features: {:?}", p.features);
+    if let Some(r) = &p.rings {
+        let _ = writeln!(
+            s,
+            "Stick lights: {:?} · last change {} · its own profile in use: {}, filled: {:?}",
+            r.lights.effect,
+            if r.refused { "refused" } else { "fine" },
+            r.in_use().map_or("none".to_string(), |s| (s + 1).to_string()),
+            (1..).zip(r.kept).filter(|k| k.1).map(|k| k.0).collect::<Vec<u8>>()
+        );
+    }
     let pr = p.profile();
     match p.role {
         // Nothing of a profile reaches games: they read the device itself.
@@ -1211,7 +1224,14 @@ mod tests {
 
     #[test]
     fn rumble_section_tells_a_silent_game_from_a_controller_that_does_not_shake() {
-        let r = report::RumbleFacts { ours: true, times: 3, last: Some((200, 80)), last_ago_ms: Some(1500), triggers: Some("none".into()) };
+        let r = report::RumbleFacts {
+            ours: true,
+            times: 3,
+            last: Some((200, 80)),
+            last_ago_ms: Some(1500),
+            strength: 100,
+            triggers: Some("none".into()),
+        };
         assert_eq!(
             rumble_lines(&r),
             vec![
@@ -1219,7 +1239,9 @@ mod tests {
                 "Effects on the triggers: none".into(),
             ]
         );
-        let none = report::RumbleFacts { ours: true, ..Default::default() };
+        let weak = report::RumbleFacts { strength: 0, ..r.clone() };
+        assert_eq!(rumble_lines(&weak)[1], "Strength: 0 %");
+        let none = report::RumbleFacts { ours: true, strength: 100, ..Default::default() };
         assert_eq!(rumble_lines(&none), vec!["From games: none asked for since it arrived".to_string()]);
         let native = report::RumbleFacts { ours: false, ..r };
         assert_eq!(rumble_lines(&native)[0], "From games: not through OpenController, no virtual controller");
