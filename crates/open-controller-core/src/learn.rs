@@ -318,6 +318,14 @@ mod tests {
         assert_eq!(detect(&rest, &raw(0, &[32767, 0], &[0]), Want::Push, &used), None);
     }
 
+    /// A pad whose L2 also sends A maps without a word, and L2 then presses both in games.
+    #[test]
+    fn a_press_that_sends_a_used_button_too_gets_the_free_one() {
+        let rest = raw(0, &[0, 0], &[0]);
+        let used = [Input::Button(2)];
+        assert_eq!(detect(&rest, &raw(1 << 2 | 1 << 4, &[0, 0], &[0]), Want::Press, &used), Some(Input::Button(4)));
+    }
+
     #[test]
     fn each_step_waits_for_the_last_one_to_be_let_go() {
         let rest = raw(0, &[0, 0, 0, 0], &[0]);

@@ -125,12 +125,19 @@ pub struct Report {
     pub raw_buttons: u64,
     pub raw_axes: Vec<(i16, i16)>,
     pub raw_hats: Vec<u8>,
+    /// The joystick's buttons as last read, and those that went down in one reading, as one press
+    /// of a faulty or odd controller does.
+    raw_held: u64,
+    raw_together: Vec<u64>,
     /// The controller's own HID reports, as the resident process last summed them up.
     pub hid: Option<HidBytes>,
     /// The text as last shown: when, from what, and the timer that shows it again.
     composed: Option<(Instant, (bool, bool, Lang), String)>,
     recompose: Option<Task<()>>,
 }
+
+/// How many sets of buttons that went down together a report lists.
+const MAX_TOGETHER: usize = 8;
 
 const COMPOSE_EVERY: Duration = Duration::from_millis(250);
 
@@ -161,6 +168,11 @@ impl Report {
             self.hid.clone_from(&raw.hid);
         }
         self.raw_buttons |= raw.buttons;
+        let down = raw.buttons & !self.raw_held;
+        self.raw_held = raw.buttons;
+        if down.count_ones() > 1 && self.raw_together.len() < MAX_TOGETHER && !self.raw_together.contains(&down) {
+            self.raw_together.push(down);
+        }
         for (i, &v) in raw.axes.iter().enumerate() {
             match self.raw_axes.get_mut(i) {
                 Some(r) => *r = (r.0.min(v), r.1.max(v)),
@@ -613,6 +625,10 @@ pub fn compose(r: &Report, diagnosis: Option<&Diagnosis>, snapshot: &Snapshot, u
             let _ = writeln!(s, "h{i}: directions seen {seen:#06b} (up 1, right 2, down 4, left 8)");
         }
     }
+    if !r.raw_together.is_empty() {
+        let sets: Vec<String> = r.raw_together.iter().map(|&b| raw_arrived(b, &[], &[]).join(" + ")).collect();
+        let _ = writeln!(s, "Went down at the same moment: {}", sets.join(", "));
+    }
     if p.features.pressure {
         let peaks: Vec<String> =
             mapping::PRESSURE.iter().zip(r.pressure_peak).map(|(&b, v)| format!("{} {v}", BUTTON_NAMES[b as usize])).collect();
@@ -742,6 +758,8 @@ impl MainView {
             raw_buttons: 0,
             raw_axes: Vec::new(),
             raw_hats: Vec::new(),
+            raw_held: 0,
+            raw_together: Vec::new(),
             hid: None,
             composed: None,
             recompose: None,

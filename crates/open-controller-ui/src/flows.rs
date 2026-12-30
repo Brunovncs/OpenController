@@ -8,6 +8,7 @@ use open_controller_core::PadKey;
 use open_controller_core::binding::{Action, Chord, Step, modifier};
 use open_controller_core::extras::LEFT_PADDLE1;
 use open_controller_core::ipc::ToTray;
+use open_controller_core::mapping::RawInput;
 use open_controller_core::unlisted;
 
 const PAD: PadKey = PadKey::Slot(1);
@@ -227,4 +228,22 @@ fn a_report_tells_the_other_controllers_and_which_are_hidden_in_the_window(cx: &
     assert!(text.contains("\nHidden in the window: yes, by the user\n"), "{text}");
     let xbox = text.lines().find(|l| l.starts_with("045e:0b13 ")).unwrap();
     assert!(xbox.ends_with("hidden from games: no · hidden in the window: yes, by the user"), "{xbox}");
+}
+
+#[gpui::test]
+fn a_report_tells_buttons_that_one_press_sends_together(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    view.update_in(cx, |v, window, cx| v.open_report(PAD, false, window, cx));
+    cx.run_until_parked();
+    let text = view.update(cx, |v, cx| {
+        let mut pad = v.report.as_ref().unwrap().pad.clone();
+        // b2 alone, then b4 joining it, then both let go and sent by one press, twice.
+        for buttons in [0, 1 << 2, 1 << 2 | 1 << 4, 0, 1 << 2 | 1 << 4, 0, 1 << 2 | 1 << 4] {
+            pad.raw = Some(RawInput { buttons, ..Default::default() });
+            v.report.as_mut().unwrap().observe(&pad);
+        }
+        v.report_text(cx)
+    });
+    let told: Vec<&str> = text.lines().filter(|l| l.starts_with("Went down at the same moment")).collect();
+    assert_eq!(told, ["Went down at the same moment: b2 + b4"], "once, and not two pressed one after the other");
 }
