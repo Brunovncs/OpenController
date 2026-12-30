@@ -106,6 +106,9 @@ fn combine(split_joycons: bool) -> &'static CStr {
 /// SDL, initialised for gamepads only. Not `Send`: it stays on the thread that created it.
 pub struct Sdl {
     _thread_bound: PhantomData<*const ()>,
+    /// Whether SDL was asked for events yet.
+    #[cfg(any(windows, target_os = "macos"))]
+    polled: std::cell::Cell<bool>,
 }
 
 impl Sdl {
@@ -161,10 +164,27 @@ impl Sdl {
             let io = SDL_IOFromConstMem(MAPPINGS.as_ptr().cast(), MAPPINGS.len());
             SDL_AddGamepadMappingsFromIO(io, true);
         }
-        Ok(Sdl { _thread_bound: PhantomData })
+        Ok(Sdl {
+            _thread_bound: PhantomData,
+            #[cfg(any(windows, target_os = "macos"))]
+            polled: std::cell::Cell::new(false),
+        })
     }
 
     pub fn poll(&self) -> Option<Event> {
+        // The virtual controllers' driver starts between SDL and the first look for events, and
+        // can take longer than SDL's Wii driver waits.
+        #[cfg(any(windows, target_os = "macos"))]
+        if !self.polled.replace(true) {
+            unsafe {
+                let mut n = 0;
+                let ids = SDL_GetJoysticks(&mut n);
+                for i in 0..if ids.is_null() { 0 } else { n as usize } {
+                    self.wake_wii((*ids.add(i)).0);
+                }
+                SDL_free(ids.cast());
+            }
+        }
         let mut ev = SDL_Event::default();
         if !unsafe { SDL_PollEvent(&mut ev) } {
             return None;
@@ -252,6 +272,8 @@ impl Sdl {
 
     /// A joystick SDL has no gamepad mapping for, opened to read what it sends.
     pub fn open_joystick(&self, id: u32) -> Option<Joystick> {
+        #[cfg(any(windows, target_os = "macos"))]
+        self.wake_wii(id);
         let js = unsafe { SDL_OpenJoystick(SDL_JoystickID(id)) };
         (!js.is_null()).then_some(Joystick { js })
     }
@@ -313,7 +335,45 @@ impl Sdl {
         }
     }
 
+    /// Asks a Wii controller for its status, for SDL not to drop it before it is opened. SDL's Wii
+    /// driver (3.4.22) drops one that sent nothing in the last 3 s, checks that before it opens
+    /// it, and counts from SDL's start: a Wii Remote connected later, which only talks when a
+    /// button moves, was dropped until it was turned off and on. Its answer reaches SDL's handle
+    /// too.
+    #[cfg(any(windows, target_os = "macos"))]
+    fn wake_wii(&self, id: u32) {
+        let id = SDL_JoystickID(id);
+        unsafe {
+            let ids = (SDL_GetJoystickVendorForID(id), SDL_GetJoystickProductForID(id));
+            if !read_by_wii_driver(ids.0, ids.1, &SDL_GetJoystickGUIDForID(id)) || !SDL_GetJoystickFromID(id).is_null() {
+                return;
+            }
+            let path = SDL_GetJoystickPathForID(id);
+            if path.is_null() || SDL_hid_init() != 0 {
+                return;
+            }
+            let dev = SDL_hid_open_path(path);
+            if !dev.is_null() {
+                let ask = [0x15, 0x00];
+                let until = Instant::now() + WII_ANSWER;
+                let mut buf = [0u8; 32];
+                if SDL_hid_write(dev, ask.as_ptr(), ask.len()) >= 0 {
+                    while Instant::now() < until {
+                        let n = SDL_hid_read_timeout(dev, buf.as_mut_ptr(), buf.len(), 20);
+                        if n < 0 || n > 0 && buf[0] == 0x20 {
+                            break;
+                        }
+                    }
+                }
+                SDL_hid_close(dev);
+            }
+            SDL_hid_exit();
+        }
+    }
+
     pub fn open(&self, id: u32) -> Option<Gamepad> {
+        #[cfg(any(windows, target_os = "macos"))]
+        self.wake_wii(id);
         let gp = unsafe { SDL_OpenGamepad(SDL_JoystickID(id)) };
         (!gp.is_null()).then(|| {
             let path = text(unsafe { SDL_GetGamepadPath(gp) }).unwrap_or_default();
@@ -321,6 +381,16 @@ impl Sdl {
             Gamepad { gp, rumbler: Rumbler::start(SDL_JoystickID(id), path), pressure }
         })
     }
+}
+
+/// How long a Wii controller has to answer before it is opened anyway.
+#[cfg(any(windows, target_os = "macos"))]
+const WII_ANSWER: Duration = Duration::from_millis(250);
+
+/// Whether SDL's own Wii driver (`h` in the GUID) reads this one.
+#[cfg(any(windows, target_os = "macos", test))]
+fn read_by_wii_driver(vendor: u16, product: u16, guid: &SDL_GUID) -> bool {
+    vendor == 0x057e && matches!(product, 0x0306 | 0x0330) && guid.data[14] == b'h'
 }
 
 #[derive(Default)]
@@ -991,6 +1061,21 @@ mod tests {
         assert_eq!(display_name("Twin USB Joystick".into()), "Twin USB Joystick");
         assert_eq!(display_name("(Only parentheses)".into()), "(Only parentheses)");
         assert_eq!(display_name("(Standard system devices) ".into()), "(Standard system devices) ");
+    }
+
+    #[test]
+    fn only_controllers_sdls_wii_driver_reads_are_woken() {
+        let guid = |driver: u8| {
+            let mut g = SDL_GUID::default();
+            g.data[14] = driver;
+            g
+        };
+        assert!(read_by_wii_driver(0x057e, 0x0306, &guid(b'h')));
+        assert!(read_by_wii_driver(0x057e, 0x0330, &guid(b'h')));
+        // Read some other way, another Nintendo controller, the DolphinBar's own ids.
+        assert!(!read_by_wii_driver(0x057e, 0x0306, &guid(0)));
+        assert!(!read_by_wii_driver(0x057e, 0x2009, &guid(b'h')));
+        assert!(!read_by_wii_driver(0x0079, 0x1803, &guid(b'h')));
     }
 
     #[test]
