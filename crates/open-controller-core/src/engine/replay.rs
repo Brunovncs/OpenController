@@ -772,6 +772,39 @@ fn an_empty_adapter_port_does_not_take_player_one() {
     assert_eq!(r.shows(serial), Some(holding(A)));
 }
 
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_receiver_listed_without_its_controller_does_not_take_player_one() {
+    // The SCUF Omega's receiver in PS5 mode is there with the controller off.
+    let mut r = Replay::new();
+    r.play(
+        r#"[
+            {"Connect": {"id": 1, "pad": {"name": "SCUF OMEGA WIRELESS RECEIVER", "vendor": 6940, "product": 14889}}},
+            {"Wait": 100},
+            {"Connect": {"id": 2, "pad": {"serial": "aa:bb:cc:dd:ee:02"}}},
+            {"Wait": 100}
+        ]"#,
+    );
+    let (scuf, other) = (r.slot_of(1).expect("a slot"), r.slot_of(2).expect("a slot"));
+    assert_eq!(r.role(scuf), Some(Role::Idle));
+    assert_eq!(r.role(other), Some(Role::Virtual { player: Some(0) }), "the pad in use is player 1");
+    // Turned on, its first press makes it the next player, and it stays one.
+    r.play(r#"[{"Hold": {"id": 1, "buttons": 1}}, {"Wait": 50}, {"Hold": {"id": 1, "buttons": 0}}, {"Wait": 5000}]"#);
+    assert_eq!(r.role(scuf), Some(Role::Virtual { player: Some(1) }));
+    // Unplugged before any press, it leaves no player waiting for it.
+    let mut r = Replay::new();
+    r.play(
+        r#"[
+            {"Connect": {"id": 1, "pad": {"vendor": 6940, "product": 14889}}},
+            {"Wait": 50}, {"Disconnect": 1}, {"Wait": 50},
+            {"Connect": {"id": 2, "pad": {"serial": "aa:bb:cc:dd:ee:02"}}},
+            {"Wait": 100}
+        ]"#,
+    );
+    let other = r.slot_of(2).expect("a slot");
+    assert_eq!(r.role(other), Some(Role::Virtual { player: Some(0) }));
+}
+
 #[cfg(windows)]
 #[test]
 fn an_xinput_controller_keeps_a_name_and_nothing_else() {

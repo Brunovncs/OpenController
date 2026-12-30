@@ -423,8 +423,8 @@ struct Phys {
     flydigi: flydigi::side::Link,
     /// What OpenController reads and writes beside SDL, through a handle of its own.
     side: Option<Box<dyn SideReader>>,
-    /// It has shown it is there. False for a PlayStation 2 adapter's port until a button or stick
-    /// moves (see [`Role::Idle`]).
+    /// It has shown it is there. False for a PlayStation 2 adapter's port and a SCUF Omega's
+    /// receiver until a button or stick moves (see [`Role::Idle`]).
     woke: bool,
     /// When a person last pressed a button, touched its pad or moved a stick past its noise,
     /// whether a game plays with it or not. Motion does not count: a controller left on a sofa
@@ -2038,7 +2038,7 @@ impl Core {
             flydigi: flydigi::side::Link { kind: fd_kind, twin: twin_of.is_some(), takes_report: true, ..Default::default() },
             // A handheld's own buttons go to its built-in controller.
             side: port.or_else(|| built_in.map(|_| Box::new(handheld::Buttons::new(self.handheld_held.clone())) as _)),
-            woke: starts_awake(family),
+            woke: starts_awake(family, vendor, product),
             touched: Instant::now(),
             pad,
         };
@@ -3582,10 +3582,11 @@ fn slot_role(native: bool, remaining: Option<Duration>, target: Option<Option<u8
     }
 }
 
-/// Whether a controller of `family` counts as there from the start. A PlayStation 2 adapter's
-/// port reports a pad at rest whether one is plugged in or not.
-fn starts_awake(family: Family) -> bool {
-    family != Family::Ps2Adapter
+/// Whether a controller counts as there from the start. A PlayStation 2 adapter's port reports a
+/// pad at rest whether one is plugged in or not, and the SCUF Omega's receiver in PS5 mode is said
+/// to stay listed with the controller off.
+fn starts_awake(family: Family, vendor: u16, product: u16) -> bool {
+    family != Family::Ps2Adapter && (vendor, product) != (0x1b1c, 0x3a29)
 }
 
 /// Whether `path` is where a newer Flydigi is listed as a plain Xbox controller: XInput on Windows,
@@ -3701,8 +3702,10 @@ mod tests {
     fn an_empty_adapter_port_waits_for_a_press_and_takes_no_player() {
         // A ShanWan Twin USB Joystick owner's report: the empty port got player 1, and Roblox,
         // which moves with player 1 only, ignored the pad in use.
-        assert!(!starts_awake(Family::Ps2Adapter));
-        assert!(starts_awake(Family::DualShock4) && starts_awake(Family::Other) && starts_awake(Family::Xbox));
+        assert!(!starts_awake(Family::Ps2Adapter, 0x0810, 0x0001));
+        assert!(starts_awake(Family::DualShock4, 0x054c, 0x0ba0) && starts_awake(Family::Other, 0, 0));
+        // The SCUF Omega's receiver waits too; on its cable it is there.
+        assert!(!starts_awake(Family::DualSense, 0x1b1c, 0x3a29) && starts_awake(Family::DualSense, 0x1b1c, 0x3a27));
         assert_eq!(slot_role(false, None, None, false), Role::Idle);
         // Once it has a virtual controller it keeps it, awake or not; native stays native.
         assert_eq!(slot_role(false, None, Some(Some(0)), false), Role::Virtual { player: Some(0) });

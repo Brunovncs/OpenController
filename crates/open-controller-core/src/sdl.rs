@@ -44,6 +44,12 @@ const WHEELS: &CStr = c"0x046d/0xc276";
 /// read even when they do not answer, without the touchpad and the motion.
 const PS5_PADS: &CStr = c"0x1b1c/0x3a27=PS5,0x1b1c/0x3a29=PS5";
 
+/// Whether SDL reads a pad of `PS5_PADS` without its answer, which would have given it a touchpad.
+/// It then takes the battery from the DualSense's own byte, where these pads have something else.
+fn ps5_battery_misread(vendor: u16, product: u16, touchpad: bool) -> bool {
+    !touchpad && matches!((vendor, product), (0x1b1c, 0x3a27 | 0x3a29))
+}
+
 fn text(p: *const c_char) -> Option<String> {
     (!p.is_null()).then(|| unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()).filter(|s| !s.is_empty())
 }
@@ -795,6 +801,9 @@ impl Gamepad {
     }
 
     pub fn power(&self) -> Power {
+        if ps5_battery_misread(self.vendor(), self.product(), unsafe { SDL_GetNumGamepadTouchpads(self.gp) } > 0) {
+            return Power::Unknown;
+        }
         let mut pct = -1;
         let state = unsafe { SDL_GetGamepadPowerInfo(self.gp, &mut pct) };
         let pct = (0..=100).contains(&pct).then_some(pct as u8);
@@ -1148,6 +1157,8 @@ mod tests {
             })
             .collect();
         assert_eq!(ids, [(0x1b1c, 0x3a27), (0x1b1c, 0x3a29)]);
+        assert!(ids.iter().all(|&(v, p)| ps5_battery_misread(v, p, false) && !ps5_battery_misread(v, p, true)));
+        assert!(!ps5_battery_misread(0x054c, 0x0ce6, false), "a DualSense's is where SDL looks");
         assert!(ids.iter().all(|&(v, p)| crate::models::lookup(v, p).is_some_and(|m| m.2 == crate::extras::Family::DualSense)));
     }
 
