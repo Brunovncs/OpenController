@@ -22,7 +22,7 @@ use crate::platform::{
 };
 use crate::plug::Plugger;
 use crate::profile::{self, GyroMode, Output, Profile, Profiles};
-use crate::report::{Diagnosis, GyroFacts, LightFacts};
+use crate::report::{Diagnosis, GyroFacts, LightFacts, RumbleFacts};
 use crate::roster::{Attached, DeviceId, Roster, SlotId};
 use crate::rt;
 use crate::sdl::{Event, Sdl};
@@ -410,6 +410,9 @@ struct Phys {
     arrived: Instant,
     led_first: Option<Instant>,
     led_sends: u32,
+    /// The rumble a game last had it make and when, and how many there were, for a report.
+    rumbled: Option<((u8, u8), Instant)>,
+    rumbles: u32,
     /// The colour last sent to a DualShock 4 with the rumble in one report, and when.
     ds4_light: Option<([u8; 3], Instant)>,
     motion: MotionState,
@@ -1210,7 +1213,16 @@ impl Core {
                             first_after_ms: p.led_first.map(|t| t.duration_since(p.arrived).as_millis() as u64),
                             sent: p.led_sends,
                         });
-                        let extra = Diagnosis { gyro, light, profile: self.profile_in_use(p), ..Diagnosis::default() };
+                        let f = p.model.features;
+                        let rumble = Some(RumbleFacts {
+                            ours: matches!(p.kind, Kind::Slot(s) if !self.is_native(s)),
+                            times: p.rumbles,
+                            last: p.rumbled.map(|(r, _)| r),
+                            last_ago_ms: p.rumbled.map(|(_, at)| now.saturating_duration_since(at).as_millis() as u64),
+                            triggers: (f.force_triggers || f.trigger_rumble)
+                                .then(|| profile.map_or("no profile".into(), |pr| pr.lab.describe_triggers())),
+                        });
+                        let extra = Diagnosis { gyro, light, rumble, profile: self.profile_in_use(p), ..Diagnosis::default() };
                         Some((p.pad.facts(), extra, p.path.clone()))
                     }
                     None => self.unmapped.get(&d).map(|u| (self.sdl.joystick_facts(d), Diagnosis::default(), u.path.clone())),
@@ -2017,6 +2029,8 @@ impl Core {
             arrived: Instant::now(),
             led_first: None,
             led_sends: 0,
+            rumbled: None,
+            rumbles: 0,
             ds4_light: None,
             motion: MotionState::default(),
             raw: RawInput::default(),
@@ -2944,6 +2958,12 @@ impl Core {
             t.rumble = rumble;
             t.rumble_sent = now;
             self.apply_rumble(s);
+            if rumble != (0, 0)
+                && let Some(p) = self.roster.source(s).and_then(|d| self.phys.get_mut(&d))
+            {
+                p.rumbled = Some((rumble, now));
+                p.rumbles = p.rumbles.saturating_add(1);
+            }
         }
         let stale: Vec<SlotId> = self
             .targets()

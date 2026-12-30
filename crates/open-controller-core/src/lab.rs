@@ -222,6 +222,17 @@ impl Config {
         self.wheel = self.wheel.clean();
         self
     }
+
+    /// The effects on the triggers, left and right, and what games' rumble does to them, for a
+    /// report.
+    pub fn describe_triggers(&self) -> String {
+        let one = |e: TriggerEffect| match e.mode {
+            EffectMode::Off => "none".to_string(),
+            mode => format!("{mode:?} at strength {}", e.strength),
+        };
+        let [left, right] = if self.adaptive_enabled { self.adaptive } else { Default::default() };
+        format!("left {}, right {} · with games' rumble: {:?}", one(left), one(right), self.trigger_rumble.mode)
+    }
 }
 impl TriggerEffect {
     pub fn clean(mut self) -> Self {
@@ -590,6 +601,16 @@ pub fn dynamic_color(cfg: DynamicLight, base: [u8; 3], brightness: u8, elapsed: 
 mod tests {
     use super::*;
     use crate::mapping::Touch;
+
+    #[test]
+    fn trigger_effects_are_described_only_while_they_are_on() {
+        let right = TriggerEffect { mode: EffectMode::Resistance, strength: 5, ..Default::default() };
+        let mut cfg = Config { adaptive: [TriggerEffect::default(), right], ..Default::default() };
+        assert_eq!(cfg.describe_triggers(), "left none, right none · with games' rumble: Off");
+        cfg.adaptive_enabled = true;
+        cfg.trigger_rumble.mode = TriggerRumbleMode::Always;
+        assert_eq!(cfg.describe_triggers(), "left none, right Resistance at strength 5 · with games' rumble: Always");
+    }
 
     #[test]
     fn game_rumble_reaches_each_trigger_from_its_own_motor() {

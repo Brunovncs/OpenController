@@ -67,6 +67,8 @@ pub struct Diagnosis {
     /// `None` for a controller without a light bar.
     #[serde(default)]
     pub light: Option<LightFacts>,
+    #[serde(default)]
+    pub rumble: Option<RumbleFacts>,
     /// Which of its profiles is in use and what put it there, `None` for one without profiles.
     #[serde(default)]
     pub profile: Option<String>,
@@ -93,6 +95,22 @@ pub struct LightFacts {
     pub last: Option<[u8; 3]>,
     pub first_after_ms: Option<u64>,
     pub sent: u32,
+}
+
+/// What games asked of a controller's rumble, to tell a game that asks for none from a controller
+/// that does not shake.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RumbleFacts {
+    /// Whether it comes through OpenController's virtual controller.
+    pub ours: bool,
+    /// How many times since the controller arrived a game's rumble was passed on to it, not
+    /// counting the stops.
+    pub times: u32,
+    /// The last one, as the large and the small motor, and how long ago it was.
+    pub last: Option<(u8, u8)>,
+    pub last_ago_ms: Option<u64>,
+    /// The effects the profile in use gives its triggers, `None` for one without such triggers.
+    pub triggers: Option<String>,
 }
 
 /// Programs that read controllers themselves, by file name as [`crate::proc::running`] matches

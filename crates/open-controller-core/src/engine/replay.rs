@@ -613,6 +613,32 @@ fn a_profile_kept_native_lets_go_of_the_controller_while_its_game_is_open() {
 
 #[cfg(not(target_os = "macos"))]
 #[test]
+fn a_report_tells_whether_a_game_asked_for_rumble() {
+    let mut r = Replay::new();
+    r.play(r#"[{"Connect": {"id": 1, "pad": {"serial": "aa:bb:cc:dd:ee:01"}}}, {"Wait": 50}]"#);
+    let s = r.slot_of(1).expect("a slot");
+    let serial = r.serial(s).expect("a virtual controller");
+    let facts = |r: &mut Replay| {
+        let (tx, rx) = unbounded();
+        r.core.command(Command::Diagnose(PadKey::Slot(s.0), tx), r.now);
+        rx.try_recv().unwrap().expect("the controller").0.rumble.expect("its rumble")
+    };
+    let f = facts(&mut r);
+    assert_eq!((f.ours, f.times, f.last, f.last_ago_ms, f.triggers), (true, 0, None, None, None));
+    // Set, changed and stopped, and one for a virtual controller that is gone.
+    for (serial, large_motor, small_motor) in [(serial, 90, 0), (serial, 200, 80), (serial, 0, 0), (serial + 9, 255, 255)] {
+        r.core.feedback_tx.send(Feedback { serial, large_motor, small_motor }).unwrap();
+    }
+    r.play(r#"[{"Wait": 1000}]"#);
+    let f = facts(&mut r);
+    assert_eq!((f.ours, f.times, f.last), (true, 2, Some((200, 80))), "stops are not counted");
+    assert!((950..1100).contains(&f.last_ago_ms.unwrap()), "{:?}", f.last_ago_ms);
+    r.play(r#"[{"Native": {"id": 1, "on": true}}, {"Wait": 50}]"#);
+    assert!(!facts(&mut r).ours, "games reach the controller themselves");
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
 fn a_button_switches_to_a_native_profile_and_back() {
     use crate::binding::{Action, Chord};
     use crate::profile::{Edit, take_switches};

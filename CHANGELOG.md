@@ -6,6 +6,7 @@ plays with OpenController, and whether settings carry over.
 ## Unreleased
 
 - A button that switches profiles now also switches back from a profile with native mode. Before, only the window or the tray icon could.
+- Report a problem now also says whether a game asked for rumble and which effects the triggers have, to find out why a controller does not shake.
 
 Settings carry over.
 

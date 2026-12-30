@@ -385,7 +385,7 @@ fn pressing() -> RawInput {
 
 /// What SDL might say about an example controller, for the report dialog in `--demo`.
 pub fn diagnosis(p: &PadView) -> open_controller_core::report::Diagnosis {
-    use open_controller_core::report::{Diagnosis, Facts, GyroFacts, LightFacts};
+    use open_controller_core::report::{Diagnosis, Facts, GyroFacts, LightFacts, RumbleFacts};
     let mode = p.profile().gyro.mode;
     if p.role == Role::Unmapped {
         return Diagnosis {
@@ -449,6 +449,13 @@ pub fn diagnosis(p: &PadView) -> open_controller_core::report::Diagnosis {
             last: Some([0, 0, 64]),
             first_after_ms: Some(40),
             sent: 1,
+        }),
+        rumble: Some(RumbleFacts {
+            ours: true,
+            times: 12,
+            last: Some((200, 80)),
+            last_ago_ms: Some(3200),
+            triggers: p.features.force_triggers.then(|| p.profile().lab.describe_triggers()),
         }),
         profile: Some("1 of 1, unnamed, picked".into()),
         programs: Vec::new(),

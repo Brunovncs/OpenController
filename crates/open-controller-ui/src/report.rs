@@ -414,6 +414,23 @@ fn light_lines(l: &report::LightFacts) -> Vec<String> {
     ]
 }
 
+/// What games asked of the controller's rumble, and the effects on its triggers.
+fn rumble_lines(r: &report::RumbleFacts) -> Vec<String> {
+    let mut out = vec![match r.last {
+        _ if !r.ours => "From games: not through OpenController, no virtual controller".to_string(),
+        Some((large, small)) => format!(
+            "From games: passed on {} times since it arrived · the last {:.1}s ago, large motor {large}, small motor {small} of 255",
+            r.times,
+            r.last_ago_ms.unwrap_or_default() as f32 / 1000.0
+        ),
+        None => "From games: none asked for since it arrived".to_string(),
+    }];
+    if let Some(t) = &r.triggers {
+        out.push(format!("Effects on the triggers: {t}"));
+    }
+    out
+}
+
 /// The programs that read controllers too, and those HidHide lets see hidden ones.
 fn program_lines(running: &[String], allowed: Option<&[String]>) -> Vec<String> {
     let list = |l: &[String]| if l.is_empty() { "none".to_string() } else { l.join(", ") };
@@ -598,6 +615,12 @@ pub fn compose(r: &Report, diagnosis: Option<&Diagnosis>, snapshot: &Snapshot, l
     if let Some(l) = diagnosis.and_then(|d| d.light.as_ref()) {
         let _ = writeln!(s, "\n== Light");
         for line in light_lines(l) {
+            let _ = writeln!(s, "{line}");
+        }
+    }
+    if let Some(r) = diagnosis.and_then(|d| d.rumble.as_ref()) {
+        let _ = writeln!(s, "\n== Rumble");
+        for line in rumble_lines(r) {
             let _ = writeln!(s, "{line}");
         }
     }
@@ -1125,6 +1148,22 @@ mod tests {
             vec!["Running that read controllers: steam.exe".to_string(), "Let past HidHide: open-controller.exe".into()]
         );
         assert_eq!(program_lines(&[], None), vec!["Running that read controllers: none".to_string()]);
+    }
+
+    #[test]
+    fn rumble_section_tells_a_silent_game_from_a_controller_that_does_not_shake() {
+        let r = report::RumbleFacts { ours: true, times: 3, last: Some((200, 80)), last_ago_ms: Some(1500), triggers: Some("none".into()) };
+        assert_eq!(
+            rumble_lines(&r),
+            vec![
+                "From games: passed on 3 times since it arrived · the last 1.5s ago, large motor 200, small motor 80 of 255".to_string(),
+                "Effects on the triggers: none".into(),
+            ]
+        );
+        let none = report::RumbleFacts { ours: true, ..Default::default() };
+        assert_eq!(rumble_lines(&none), vec!["From games: none asked for since it arrived".to_string()]);
+        let native = report::RumbleFacts { ours: false, ..r };
+        assert_eq!(rumble_lines(&native)[0], "From games: not through OpenController, no virtual controller");
     }
 
     #[test]
