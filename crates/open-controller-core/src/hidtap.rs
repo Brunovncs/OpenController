@@ -251,12 +251,16 @@ mod tests {
         let sdls = sdl_list();
         let ours = interfaces(0, 0).len();
         let after = sdl_list();
-        let hint = unsafe { SDL_GetHint(SDL_HINT_HIDAPI_ENUMERATE_ONLY_CONTROLLERS) };
+        let hint_is_reset = {
+            // Another test may be listing, with the hint at 0 meanwhile.
+            let _held = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+            unsafe { SDL_GetHint(SDL_HINT_HIDAPI_ENUMERATE_ONLY_CONTROLLERS) }.is_null()
+        };
         unsafe { SDL_hid_exit() };
         println!("SDL's list {sdls}, ours {ours}");
         assert!(ours >= sdls);
         assert_eq!(after, sdls, "SDL's list as before");
-        assert!(hint.is_null(), "the hint reset, not left at 0");
+        assert!(hint_is_reset, "the hint reset, not left at 0");
     }
 
     /// On this machine's own devices: every interface of a composite USB device (`&MI_`) is found
