@@ -48,9 +48,9 @@ It asks for your password once, for the rule that lets it make virtual controlle
 2.35 or newer, as in Ubuntu 22.04, Debian 12 and Fedora 36.
 
 **macOS.** Unzip `open-controller-<version>-macos-universal.zip` and move OpenController to
-Applications. It is not notarised, so open it once, then click Open Anyway in System Settings,
-Privacy & Security. Games on macOS already read most controllers, so there OpenController adds
-extra buttons, the light bar, battery levels and profiles.
+Applications. It needs macOS 13 or newer. It is not notarised, so open it once, then click Open
+Anyway in System Settings, Privacy & Security. Games on macOS already read most controllers, so
+there OpenController adds extra buttons, the light bar, battery levels and profiles.
 
 ## Building
 

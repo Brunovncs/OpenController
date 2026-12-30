@@ -4388,6 +4388,7 @@ dependencies = [
  "embed-resource",
  "ksni",
  "libc",
+ "objc2 0.6.5",
  "objc2-foundation 0.3.2",
  "objc2-service-management",
  "open-controller-core",

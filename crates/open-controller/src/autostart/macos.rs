@@ -2,8 +2,9 @@
 //! the resident process at sign-in. Login Items shows it under the app's name, and it follows the
 //! app wherever it is moved. Versions up to 0.8.8 wrote an agent with the executable's path into
 //! the user's library instead; that one is moved over, and stays the way for a copy outside an
-//! app bundle, as in development.
+//! app bundle, as in development, and on macOS 12, which has no SMAppService.
 
+use objc2::runtime::AnyClass;
 use objc2_foundation::NSString;
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 use std::path::PathBuf;
@@ -18,8 +19,11 @@ const AGENT: &str = "io.github.brunovncs.open-controller.agent";
 /// waits for the process to end.
 static PENDING_OFF: AtomicBool = AtomicBool::new(false);
 
-/// Calls `f` with the bundle's agent, when this executable runs from a bundle that has one.
+/// Calls `f` with the bundle's agent, when this executable runs from a bundle that has one and
+/// the system can register it (macOS 13 and newer).
 fn with_agent<T>(f: impl FnOnce(&SMAppService) -> T) -> Option<T> {
+    // Using a class the system does not have panics.
+    AnyClass::get(c"SMAppService")?;
     let exe = std::env::current_exe().ok()?;
     let plist = format!("{AGENT}.plist");
     if !exe.parent()?.parent()?.join("Library/LaunchAgents").join(&plist).is_file() {
