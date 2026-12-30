@@ -39,6 +39,11 @@ const LEAVE_WAIT: Duration = Duration::from_secs(1);
 /// Base for PlayStation/PC.
 const WHEELS: &CStr = c"0x046d/0xc276";
 
+/// Controllers with the DualSense's reports that SDL's list lacks: the SCUF Omega in PS5 mode, on
+/// its cable and its receiver. SDL finds others like them by asking what they can do; these are
+/// read even when they do not answer, without the touchpad and the motion.
+const PS5_PADS: &CStr = c"0x1b1c/0x3a27=PS5,0x1b1c/0x3a29=PS5";
+
 fn text(p: *const c_char) -> Option<String> {
     (!p.is_null()).then(|| unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()).filter(|s| !s.is_empty())
 }
@@ -115,7 +120,7 @@ impl Sdl {
     /// `split_joycons`: each Joy-Con is a controller of its own, held sideways, rather than SDL
     /// joining a left and a right one into one controller.
     pub fn init(split_joycons: bool) -> Result<Sdl, String> {
-        let hints: [(*const c_char, &CStr); 8] = [
+        let hints: [(*const c_char, &CStr); 9] = [
             // There is no window to have focus; controllers must be read while a game has it.
             (SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, c"1"),
             // Full reports from PlayStation controllers on Bluetooth, which carry everything.
@@ -130,6 +135,7 @@ impl Sdl {
             (SDL_HINT_JOYSTICK_HIDAPI_COMBINE_JOY_CONS, combine(split_joycons)),
             // Added to SDL's built-in list, not in its place.
             (SDL_HINT_JOYSTICK_WHEEL_DEVICES, WHEELS),
+            (SDL_HINT_GAMECONTROLLERTYPE, PS5_PADS),
         ];
         unsafe {
             for (name, value) in hints {
@@ -1130,6 +1136,22 @@ mod tests {
     }
 
     #[test]
+    fn ps5_pads_added_to_sdls_list_are_known_as_such() {
+        let ids: Vec<(u16, u16)> = PS5_PADS
+            .to_str()
+            .unwrap()
+            .split(',')
+            .map(|p| {
+                let (v, p) = p.strip_suffix("=PS5").unwrap().split_once('/').unwrap();
+                let hex = |s: &str| u16::from_str_radix(s.trim_start_matches("0x"), 16).unwrap();
+                (hex(v), hex(p))
+            })
+            .collect();
+        assert_eq!(ids, [(0x1b1c, 0x3a27), (0x1b1c, 0x3a29)]);
+        assert!(ids.iter().all(|&(v, p)| crate::models::lookup(v, p).is_some_and(|m| m.2 == crate::extras::Family::DualSense)));
+    }
+
+    #[test]
     fn the_g29_is_mapped_alike_on_linux_and_macos() {
         let lines: Vec<&str> = MAPPINGS.lines().filter(|l| l.starts_with(G29)).collect();
         assert_eq!(lines.len(), 2);
@@ -1245,7 +1267,7 @@ mod tests {
         let scuf = |guid: &str| mapping(guid).unwrap_or_default();
         assert!(scuf("0300135f1c1b0000173a000000000000").contains("a:b1,b:b0,lefttrigger:a2,"));
         assert!(scuf("030012341c1b0000173a000000000000").contains("lefttrigger:b8,"));
-        // Its other modes, and the unknown Corsair 3a28 of the same report, get nothing from it.
+        // Its other modes, and the SCUF Omega of the same report (3a28), get nothing from it.
         for guid in ["0300135f1c1b00001b3a000000000000", "0300135f1c1b0000283a000000000000", "0300135f1c1b0000393a000000000000"] {
             assert!(!scuf(guid).contains("SCUF"), "{guid}");
         }

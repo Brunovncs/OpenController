@@ -3415,6 +3415,88 @@
    ]
   },
   {
+   "id": "1b1c:3a27",
+   "name": "SCUF Omega (PS5 mode wired)",
+   "family": "DualSense",
+   "layout": null,
+   "models": [
+    "SCUF (Corsair) Omega"
+   ],
+   "reported": [],
+   "modes": [
+    "PS5 mode, usb"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://github.com/TheCodingCarson/Scuf-Omega-PS5-for-PC"
+   ]
+  },
+  {
+   "id": "1b1c:3a28",
+   "name": "SCUF Omega (PC mode wired)",
+   "family": "Xbox",
+   "layout": null,
+   "models": [
+    "SCUF (Corsair) Omega"
+   ],
+   "reported": [
+    "SCUF OMEGA WIRELESS CONTROLLER"
+   ],
+   "modes": [
+    "PC mode, usb"
+   ],
+   "confidence": [
+    "likely"
+   ],
+   "sources": [
+    "https://github.com/accola88/everhub",
+    "https://github.com/hifihedgehog/PadForge/issues/326"
+   ]
+  },
+  {
+   "id": "1b1c:3a29",
+   "name": "SCUF Omega (PS5 mode with receiver)",
+   "family": "DualSense",
+   "layout": null,
+   "models": [
+    "SCUF (Corsair) Omega"
+   ],
+   "reported": [
+    "SCUF OMEGA WIRELESS RECEIVER"
+   ],
+   "modes": [
+    "PS5 mode, 2.4 GHz receiver"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "https://github.com/TheCodingCarson/Scuf-Omega-PS5-for-PC",
+    "OpenController site request, 2026-12-23"
+   ]
+  },
+  {
+   "id": "1b1c:3a2a",
+   "name": "SCUF Omega (PC mode with receiver)",
+   "family": "Xbox",
+   "layout": null,
+   "models": [
+    "SCUF (Corsair) Omega"
+   ],
+   "reported": [],
+   "modes": [
+    "PC mode, 2.4 GHz receiver"
+   ],
+   "confidence": [
+    "likely"
+   ],
+   "sources": [
+    "https://github.com/accola88/everhub"
+   ]
+  },
+  {
    "id": "1b1c:3a39",
    "name": "SCUF Valor Pro",
    "family": "Xbox",
