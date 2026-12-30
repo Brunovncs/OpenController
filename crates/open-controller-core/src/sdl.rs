@@ -1150,6 +1150,20 @@ mod tests {
         // "GreenAsia Inc. USB Joystick", four axes, from a report; other 0e8f:0003 keep SDL's line.
         assert!(mapping("03005f2d8f0e00000300000000000000").is_some_and(|m| m.contains("rightx:a2,righty:a3,")));
         assert!(mapping("030000008f0e00000300000000000000").is_some_and(|m| m.contains("righty:a5,")));
+        // The SCUF Valor Pro Wireless over Bluetooth, under both names Windows gave it in a report.
+        for guid in ["0300135f1c1b0000173a000000000000", "030012341c1b0000173a000000000000"] {
+            assert!(mapping(guid).is_some_and(|m| m.contains("lefttrigger:b8,") && m.contains("rightx:a3,righty:a4,")));
+        }
+        // An owner's own layout wins over the list's, and only for the name it was made under.
+        let own = c"0300135f1c1b0000173a000000000000,Mine,a:b1,b:b0,lefttrigger:a2,platform:Windows,";
+        assert!(unsafe { SDL_AddGamepadMapping(own.as_ptr()) } >= 0);
+        let scuf = |guid: &str| mapping(guid).unwrap_or_default();
+        assert!(scuf("0300135f1c1b0000173a000000000000").contains("a:b1,b:b0,lefttrigger:a2,"));
+        assert!(scuf("030012341c1b0000173a000000000000").contains("lefttrigger:b8,"));
+        // Its other modes, and the unknown Corsair 3a28 of the same report, get nothing from it.
+        for guid in ["0300135f1c1b00001b3a000000000000", "0300135f1c1b0000283a000000000000", "0300135f1c1b0000393a000000000000"] {
+            assert!(!scuf(guid).contains("SCUF"), "{guid}");
+        }
         // The 2563:0555 Twin USB Joystick as a Windows report saw it, its name's crc in the GUID.
         assert!(mapping("0300aa28632500005505000000000000").is_some_and(|m| m.contains("a:b2,b:b1,")));
     }

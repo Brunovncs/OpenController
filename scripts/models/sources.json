@@ -3372,6 +3372,49 @@
    ]
   },
   {
+   "id": "1b1c:3a17",
+   "name": "SCUF Valor Pro Wireless (Bluetooth)",
+   "family": "Other",
+   "layout": null,
+   "models": [
+    "SCUF (Corsair) Valor Pro Wireless"
+   ],
+   "reported": [
+    "Scuf_Gaming SCUF_Valor_Pro_WL",
+    "axis 16 button gamepad with hat switch"
+   ],
+   "modes": [
+    "bluetooth"
+   ],
+   "confidence": [
+    "confirmed"
+   ],
+   "sources": [
+    "OpenController report, 2026-12-19"
+   ]
+  },
+  {
+   "id": "1b1c:3a1b",
+   "name": "SCUF Valor Pro Wireless",
+   "family": "Xbox",
+   "layout": null,
+   "models": [
+    "SCUF (Corsair) Valor Pro Wireless"
+   ],
+   "reported": [
+    "Controller (SCUF Valor Pro Wireless High Speed Controller)"
+   ],
+   "modes": [
+    "XInput (xusb22)"
+   ],
+   "confidence": [
+    "likely"
+   ],
+   "sources": [
+    "https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/issues/2997"
+   ]
+  },
+  {
    "id": "1b1c:3a39",
    "name": "SCUF Valor Pro",
    "family": "Xbox",

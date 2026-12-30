@@ -1111,6 +1111,8 @@ const TABLE: &[Model] = &[
     m(0x1a34, 0xf705, Family::GameCube, "HuiJia GameCube controller adapter").drawing("gamecube"),
     m(0x1b1c, 0x3a03, Family::Xbox, "SCUF Valor Pro"),
     m(0x1b1c, 0x3a0b, Family::Xbox, "SCUF Valor Pro"),
+    m(0x1b1c, 0x3a17, Family::Other, "SCUF Valor Pro Wireless (Bluetooth)").shown("SCUF Valor Pro Wireless"),
+    m(0x1b1c, 0x3a1b, Family::Xbox, "SCUF Valor Pro Wireless"),
     m(0x1b1c, 0x3a39, Family::Xbox, "SCUF Valor Pro"),
     m(0x1c59, 0x0024, Family::Other, "THEC64 Joystick").layout(Art::Retro),
     m(0x1c59, 0x0026, Family::Other, "THEC64 Gamepad").layout(Art::Retro),

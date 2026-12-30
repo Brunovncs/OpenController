@@ -922,3 +922,7 @@ xinput,XInput Controller,a:b0,b:b1,back:b6,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,
 # then makes its GUID from the name, misses its own 2dc8:301b line and leaves L4 and R4 (b2, b5)
 # out. This is that line, under the GUID a report saw.
 0500a76938426974446f20556c746900,8BitDo Ultimate 2C Wireless,a:b0,b:b1,back:b10,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,dpup:h0.1,guide:b12,leftshoulder:b6,leftstick:b13,lefttrigger:a5,leftx:a0,lefty:a1,paddle1:b5,paddle2:b2,rightshoulder:b7,rightstick:b14,righttrigger:a4,rightx:a2,righty:a3,start:b11,x:b3,y:b4,platform:Linux,
+# SCUF Valor Pro Wireless over Bluetooth, which Windows lists as a plain joystick. From a report
+# whose owner mapped every part; the name's CRC is left as zeros, as Windows first gives it another
+# name. L2 and R2 are the buttons it sends for them, as in most pads with this layout.
+030000001c1b0000173a000000000000,SCUF Valor Pro Wireless,a:b0,b:b1,back:b10,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,dpup:h0.1,guide:b12,leftshoulder:b6,leftstick:b13,lefttrigger:b8,leftx:a0,lefty:a1,rightshoulder:b7,rightstick:b14,righttrigger:b9,rightx:a3,righty:a4,start:b11,x:b3,y:b4,platform:Windows,

@@ -7,6 +7,7 @@ plays with OpenController, and whether settings carry over.
 
 - A button that switches profiles now also switches back from a profile with native mode. Before, only the window or the tray icon could.
 - Report a problem now also says whether a game asked for rumble and which effects the triggers have, to find out why a controller does not shake.
+- SCUF Valor Pro Wireless: its buttons and sticks work over Bluetooth on Windows without mapping them yourself.
 
 Settings carry over.
 
