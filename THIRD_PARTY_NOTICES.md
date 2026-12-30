@@ -681,11 +681,11 @@ choice of licenses, OpenController uses it under the first one that applies.
 | [yeslogic-fontconfig-sys](https://github.com/yeslogic/fontconfig-rs) | 6.0.1 | MIT |
 | [yoke](https://github.com/unicode-org/icu4x) | 0.8.3 | Unicode-3.0 |
 | [yoke-derive](https://github.com/unicode-org/icu4x) | 0.8.4 | Unicode-3.0 |
-| [zbus](https://github.com/z-galaxy/zbus/) | 5.19.0 | MIT |
+| [zbus](https://github.com/z-galaxy/zbus/) | 5.19.2 | MIT |
 | [zbus-lockstep](https://github.com/luukvanderduim/zbus-lockstep) | 0.5.2 | MIT |
 | [zbus-lockstep-macros](https://github.com/luukvanderduim/zbus-lockstep) | 0.5.2 | MIT |
-| [zbus_macros](https://github.com/z-galaxy/zbus/) | 5.19.0 | MIT |
-| [zbus_names](https://github.com/z-galaxy/zbus/) | 4.3.4 | MIT |
+| [zbus_macros](https://github.com/z-galaxy/zbus/) | 5.19.2 | MIT |
+| [zbus_names](https://github.com/z-galaxy/zbus/) | 4.3.5 | MIT |
 | [zbus_xml](https://github.com/z-galaxy/zbus/) | 5.2.1 | MIT |
 | [zcheapstr](https://github.com/z-galaxy/zcheapstr/) | 1.1.0 | MIT |
 | [zed-font-kit](https://github.com/servo/font-kit) | 0.14.1-zed | MIT OR Apache-2.0 |
@@ -706,6 +706,6 @@ choice of licenses, OpenController uses it under the first one that applies.
 | [zune-core](https://github.com/etemesi254/zune-image) | 0.5.3 | MIT OR Apache-2.0 OR Zlib |
 | zune-inflate | 0.2.54 | MIT OR Apache-2.0 OR Zlib |
 | [zune-jpeg](https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg) | 0.5.15 | MIT OR Apache-2.0 OR Zlib |
-| [zvariant](https://github.com/z-galaxy/zbus/) | 5.15.0 | MIT |
-| [zvariant_derive](https://github.com/z-galaxy/zbus/) | 5.15.0 | MIT |
-| [zvariant_utils](https://github.com/z-galaxy/zbus/) | 4.2.0 | MIT |
+| [zvariant](https://github.com/z-galaxy/zbus/) | 5.15.2 | MIT |
+| [zvariant_derive](https://github.com/z-galaxy/zbus/) | 5.15.1 | MIT |
+| [zvariant_utils](https://github.com/z-galaxy/zbus/) | 4.2.1 | MIT |
