@@ -44,6 +44,10 @@ formatting, and the changelog rules when `CHANGELOG.md` or `README.md` is staged
 seconds and runs no clippy. On Windows it uses the GNU toolchain; set `OC_TOOLCHAIN` to pick
 another (empty for the default).
 
+A bug fix comes with a test that fails without it. `crates/open-controller-core/src/engine/replay.rs`
+runs the whole engine with pretend controllers and a timeline, which is enough for most of what users
+report: players, receivers, profiles, reconnecting, lights.
+
 ## Rules the build or CI enforces
 
 - **Interface text.** Every user-facing string is a field of a `Text` struct in
@@ -77,6 +81,13 @@ another (empty for the default).
 - Tests that load SDL's `gamecontrollerdb.txt` cannot run in parallel: SDL's mapping list breaks
   with two threads. Add such checks to `lines_for_one_firmware_by_its_name` in `sdl.rs` instead
   of a new test.
+- SDL's hints belong to the whole process. A test that reads or sets one holds the lock the code uses
+  (`ONE_AT_A_TIME` in `hidtap.rs`), or it fails now and then when another test changes it.
+- A test that forces a race needs a deadline and pauses between tries, or it can starve the other
+  thread and hang.
+- Repeating a command to a controller can freeze it: the light sent every 5 seconds over Bluetooth
+  froze the DualShock 4 in 1.0.4. Give a retry a limit, and stop it when the controller answers
+  (`DS4_WAKES`).
 - Code that compiles on every target, examples included, must not assume C types: `wchar_t` is
   `u16` on Windows and `u32` elsewhere, and `c_char` is unsigned on ARM. An example written for
   Windows only breaks the Linux ARM job (`clippy --all-targets -D warnings`); gate it with `cfg`.
