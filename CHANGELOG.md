@@ -13,6 +13,9 @@ plays with OpenController, and whether settings carry over.
 - BEITONG Pangu: known by name on its receiver.
 - SCUF Omega in PS5 mode: known by name, with the cable or its receiver, and read like a DualSense.
 - Wii Remote and Wii U Pro Controller: connecting one over Bluetooth with OpenController already open now works. Before, on Windows and macOS, it only showed up if it was connected before the app started.
+- DualShock 4 over Bluetooth: when it connects with its own blue light and a touchpad that does nothing, OpenController now wakes it up by itself. Before, you had to change what games see it as and back.
+- ShanWan pads named Twin USB Joystick (2563:0555): the right stick is no longer turned a quarter.
+- Light brightness: 5 % and 10 % join the levels.
 
 Settings carry over.
 

@@ -1397,7 +1397,7 @@ impl MainView {
         ));
         let palette = self.palette_view(key, &t, cx);
         let mut levels = div().flex().gap(px(4.)).p(px(3.)).rounded(px(radius::CONTROL)).bg(t.control);
-        for (i, level) in [25u8, 50, 75, 100].into_iter().enumerate() {
+        for (i, level) in [5u8, 10, 25, 50, 75, 100].into_iter().enumerate() {
             let on = p.brightness == level;
             levels = levels.child(
                 div()
@@ -1405,7 +1405,7 @@ impl MainView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .w(px(56.))
+                    .w(px(48.))
                     .h(px(28.))
                     .rounded(px(radius::CHIP))
                     .cursor_pointer()
@@ -1483,6 +1483,7 @@ impl MainView {
                             div()
                                 .flex()
                                 .items_center()
+                                .flex_wrap()
                                 .justify_between()
                                 .gap(px(12.))
                                 .pt(px(16.))

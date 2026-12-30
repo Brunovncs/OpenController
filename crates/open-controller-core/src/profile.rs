@@ -754,7 +754,7 @@ impl Profiles {
                 }
             }
             Edit::Light(l) => self.active_mut().light = l,
-            Edit::Brightness(b) => self.active_mut().brightness = b.clamp(10, 100),
+            Edit::Brightness(b) => self.active_mut().brightness = b.clamp(MIN_BRIGHTNESS, 100),
             Edit::LowBatteryFlash(on) => self.active_mut().low_battery_flash = on,
             Edit::Gyro(g) => self.active_mut().gyro = clean_gyro(g),
             // A stick cannot both press the d-pad and be moved by the d-pad, the triggers or L1
@@ -857,7 +857,7 @@ impl Profiles {
         }
         for p in &mut self.list {
             p.name = clean_name(&p.name);
-            p.brightness = p.brightness.clamp(10, 100);
+            p.brightness = p.brightness.clamp(MIN_BRIGHTNESS, 100);
             p.gyro = clean_gyro(p.gyro);
             p.sticks = clean_sticks(p.sticks);
             p.pressure = settle_pressure(Pressure::default(), clean_pressure(p.pressure));
@@ -969,10 +969,15 @@ fn clean_pressure(p: Pressure) -> Pressure {
     }
 }
 
+/// The dimmest a light goes, in percent.
+const MIN_BRIGHTNESS: u8 = 5;
+
 /// The colour a light bar shows for `light`, with the player's colours SDL and the consoles use.
 pub fn light_color(light: Light, brightness: u8, player: Option<u8>, battery: Option<u8>) -> [u8; 3] {
     const PLAYERS: [[u8; 3]; 4] = [[0x00, 0x00, 0x40], [0x40, 0x00, 0x00], [0x00, 0x40, 0x00], [0x20, 0x00, 0x20]];
-    let scale = |c: [u8; 3]| c.map(|v| (u16::from(v) * u16::from(brightness.clamp(10, 100)) / 100) as u8);
+    // A colour never dims to nothing: whatever is lit in it stays lit.
+    let percent = u16::from(brightness.clamp(MIN_BRIGHTNESS, 100));
+    let scale = |c: [u8; 3]| c.map(|v| (u16::from(v) * percent / 100).max(u16::from(v.min(1))) as u8);
     match light {
         Light::Player => PLAYERS[usize::from(player.unwrap_or(0)) % PLAYERS.len()],
         Light::Color(c) => scale(c),
@@ -1537,6 +1542,8 @@ mod tests {
     fn light_colors() {
         assert_eq!(light_color(Light::Player, 100, Some(1), None), [0x40, 0, 0]);
         assert_eq!(light_color(Light::Color([200, 100, 0]), 50, None, None), [100, 50, 0]);
+        assert_eq!(light_color(Light::Color([200, 10, 0]), 5, None, None), [10, 1, 0]);
+        assert_eq!(light_color(Light::Color([200, 100, 0]), 0, None, None), [10, 5, 0], "never under 5 %");
         assert_eq!(light_color(Light::Battery, 100, None, Some(10)), [255, 0, 0]);
         assert_eq!(light_color(Light::Battery, 100, None, Some(100)), [0, 255, 0]);
         assert_eq!(light_color(Light::Off, 100, Some(0), Some(50)), [0, 0, 0]);

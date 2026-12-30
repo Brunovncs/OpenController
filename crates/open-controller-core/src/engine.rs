@@ -104,6 +104,12 @@ const LOW_BATTERY: u8 = 15;
 /// an animated light changes at every pass, and each report holds the controller's input up while
 /// it is written.
 const DS4_LIGHT_GAP: Duration = Duration::from_millis(100);
+/// How often, and how many times at most, a DualShock 4 over Bluetooth that has not told its battery
+/// is sent its light again. It connects with simple reports, no touchpad or battery in them, until
+/// the first output report it gets, and SDL sends that one once: when it is lost, the controller
+/// keeps its own blue light. Few times, as the same light sent without end stops its input (1.0.4).
+const DS4_WAKE_GAP: Duration = Duration::from_millis(1500);
+const DS4_WAKES: u8 = 3;
 /// A report the bus refused is sent again after this.
 const RESEND_PAUSE: Duration = Duration::from_millis(10);
 /// How long the bus may refuse the reports of a controller it took reports for before it is taken
@@ -415,6 +421,8 @@ struct Phys {
     rumbles: u32,
     /// The colour last sent to a DualShock 4 with the rumble in one report, and when.
     ds4_light: Option<([u8; 3], Instant)>,
+    /// How many times it was sent its light again to leave its simple reports (`DS4_WAKES`).
+    ds4_wakes: u8,
     motion: MotionState,
     /// Its joystick by its own numbering, read only while a report on it is open.
     raw: RawInput,
@@ -2037,6 +2045,7 @@ impl Core {
             rumbled: None,
             rumbles: 0,
             ds4_light: None,
+            ds4_wakes: 0,
             motion: MotionState::default(),
             raw: RawInput::default(),
             repeat: None,
@@ -2574,11 +2583,14 @@ impl Core {
             // is OpenController's, as a game playing with the controller itself would have its
             // rumble stopped, and never during a rumble of OpenController's own. Only when it
             // changes: a DualShock 4 over Bluetooth sent the same light again and again stops
-            // sending its input within a minute (1.0.4).
+            // sending its input within a minute (1.0.4). One still in its simple reports is the
+            // exception, a few times.
+            let asleep = p.link == Link::Bluetooth && p.power == Power::Unknown && p.ds4_wakes < DS4_WAKES;
+            let wake = asleep && p.ds4_light.is_some_and(|(_, at)| now.duration_since(at) >= DS4_WAKE_GAP);
             if p.model.family == Family::DualShock4
                 && let Kind::Slot(s) = p.kind
                 && !slot_native(s)
-                && p.ds4_light.is_none_or(|(c, at)| c != color && now.duration_since(at) >= DS4_LIGHT_GAP)
+                && (wake || p.ds4_light.is_none_or(|(c, at)| c != color && now.duration_since(at) >= DS4_LIGHT_GAP))
                 && p.flydigi.knock.is_none()
                 && !self.identify.iter().any(|&(d, _)| d == id)
             {
@@ -2586,6 +2598,10 @@ impl Core {
                 let (low, high) = target(s).filter(|t| t.rumble_to == Some(id)).map_or((0, 0), |t| t.rumble);
                 p.pad.set_ds4_light(color, mapping::motor(low), mapping::motor(high));
                 p.ds4_light = Some((color, now));
+                if wake {
+                    p.ds4_wakes += 1;
+                    p.led_sends = p.led_sends.saturating_add(1);
+                }
             }
         }
         for line in first_lit {

@@ -1283,7 +1283,9 @@ mod tests {
             assert!(!scuf(guid).contains("SCUF"), "{guid}");
         }
         // The 2563:0555 Twin USB Joystick as a Windows report saw it, its name's crc in the GUID.
-        assert!(mapping("0300aa28632500005505000000000000").is_some_and(|m| m.contains("a:b2,b:b1,")));
+        assert!(
+            mapping("0300aa28632500005505000000000000").is_some_and(|m| m.contains("a:b2,b:b1,") && m.contains("rightx:a2,righty:a3,"))
+        );
     }
 
     /// Wheels read through the kernel's driver, as reports from Linux saw them: the name's CRC and

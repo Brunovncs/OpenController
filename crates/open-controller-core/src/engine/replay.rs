@@ -31,6 +31,8 @@ struct Spec {
     xbox: bool,
     /// It has a light bar.
     light_bar: bool,
+    /// It has not told its battery: over Bluetooth, a DualShock 4 still in its simple reports.
+    no_battery: bool,
     /// What it holds as it comes.
     state: PadState,
 }
@@ -46,6 +48,7 @@ impl Default for Spec {
             guid: String::new(),
             xbox: false,
             light_bar: false,
+            no_battery: false,
             state: PadState::default(),
         }
     }
@@ -168,7 +171,8 @@ impl Pad for FakePad {
         SdlConnection::Wired
     }
     fn power(&self) -> Power {
-        Power::Wired
+        let world = self.world.borrow();
+        if world.pads.get(&self.id).is_some_and(|(s, _)| s.no_battery) { Power::Unknown } else { Power::Wired }
     }
     fn flydigi_type(&self) -> Option<u8> {
         None
@@ -722,6 +726,39 @@ fn a_dualshock_4_gets_its_light_only_when_it_changes() {
     // Sent again and again, the same light stops a DualShock 4 over Bluetooth sending its input.
     r.play(r#"[{"Wait": 20000}]"#);
     assert_eq!((sent(&r, 1), sent(&r, 2)), (1, 1), "never again while it is the same");
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_dualshock_4_left_in_its_simple_reports_gets_its_light_again_a_few_times() {
+    let bluetooth = r"\\?\HID#{00001124-0000-1000-8000-00805f9b34fb}_VID&0002054c_PID&09cc";
+    let connect = |path: &str| {
+        format!(
+            r#"[{{"Connect": {{"id": 1, "pad": {{"vendor": 1356, "product": 2508, "serial": "aa:bb:cc:dd:ee:01", "path": {path:?}, "light_bar": true, "no_battery": true}}}}}}, {{"Wait": 100}}]"#
+        )
+    };
+    let sent = |r: &Replay| r.world.borrow().ds4_lights.len();
+    // Its first light was lost, and so is every other: it is left alone after three more.
+    let mut r = Replay::new();
+    r.play(&connect(bluetooth));
+    assert_eq!(sent(&r), 1);
+    r.play(r#"[{"Wait": 1600}]"#);
+    assert_eq!(sent(&r), 2, "again after a second and a half");
+    r.play(r#"[{"Wait": 60000}]"#);
+    assert_eq!(sent(&r), 4, "three times and no more");
+    // The second one arrives, and with it the battery.
+    let mut r = Replay::new();
+    r.play(&connect(bluetooth));
+    r.play(r#"[{"Wait": 1600}]"#);
+    r.world.borrow_mut().pads.get_mut(&1).unwrap().0.no_battery = false;
+    r.world.borrow_mut().events.push_back(Event::Battery(1));
+    r.play(r#"[{"Wait": 60000}]"#);
+    assert_eq!(sent(&r), 2, "not again once it is awake");
+    // Over the cable it is never in them.
+    let mut r = Replay::new();
+    r.play(&connect(""));
+    r.play(r#"[{"Wait": 60000}]"#);
+    assert_eq!(sent(&r), 1);
 }
 
 #[cfg(not(target_os = "macos"))]
