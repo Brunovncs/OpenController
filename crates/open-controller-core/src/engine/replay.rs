@@ -613,6 +613,75 @@ fn a_profile_kept_native_lets_go_of_the_controller_while_its_game_is_open() {
 
 #[cfg(not(target_os = "macos"))]
 #[test]
+fn a_button_switches_to_a_native_profile_and_back() {
+    use crate::binding::{Action, Chord};
+    use crate::profile::{Edit, take_switches};
+    // The switches asked for are kept for the whole process: only this test takes them.
+    let mut r = Replay::new();
+    r.play(r#"[{"Foreground": "game.exe"}, {"Connect": {"id": 1, "pad": {"serial": "aa:bb:cc:dd:ee:77"}}}, {"Wait": 50}]"#);
+    let s = r.slot_of(1).expect("a slot");
+    let store = r.core.phys[&1].model.store.clone();
+    let mut profiles = Profiles::default();
+    profiles.apply(Edit::Bind { button: 17, action: Some(Action::Keys(Chord { mods: 0, key: 0x4D })) });
+    profiles.apply(Edit::Add("Native".into()));
+    profiles.apply(Edit::NativeProfile(true));
+    profiles.apply(Edit::AddProgram(1, "other.exe".into()));
+    profiles.apply(Edit::Select(0));
+    profiles.apply(Edit::Bind { button: 16, action: Some(Action::NextProfile) });
+    r.core.command(Command::SetProfiles(store.clone(), profiles.clone()), r.now);
+    r.play(r#"[{"Wait": 50}]"#);
+    assert!(r.serial(s).is_some(), "an Xbox controller first");
+
+    let hold = |r: &mut Replay, buttons: u64| r.play(&format!(r#"[{{"Hold": {{"id": 1, "buttons": {buttons}}}}}, {{"Wait": 50}}]"#));
+    // What the resident process does with the switches asked for (`Control::step_profile`).
+    let switch = |r: &mut Replay, p: &mut Profiles| {
+        let asked = take_switches().into_iter().filter(|(x, _)| *x == store).count();
+        for _ in 0..asked {
+            let program = r.core.foreground.clone();
+            p.apply(Edit::Select((p.in_use(&program) + 1) % p.list.len()));
+            p.picked_for = Some(program.into());
+            r.core.command(Command::SetProfiles(store.clone(), p.clone()), r.now);
+        }
+        r.play(r#"[{"Wait": 50}]"#);
+        asked
+    };
+    for _ in 0..3 {
+        hold(&mut r, 1 << 16);
+        assert_eq!(switch(&mut r, &mut profiles), 1);
+        assert_eq!(r.role(s), Some(Role::KeptNative));
+        assert!(r.plugged().is_empty(), "games see the controller itself");
+        r.play(r#"[{"Wait": 500}]"#);
+        assert_eq!(switch(&mut r, &mut profiles), 0, "still held from the switch: not a new press");
+        hold(&mut r, 0);
+        hold(&mut r, 1 << 17);
+        assert!(r.core.held.is_empty(), "a key is not typed over a game that reads the controller");
+        hold(&mut r, 0);
+        assert_eq!(switch(&mut r, &mut profiles), 0);
+        hold(&mut r, 1 << 16);
+        assert_eq!(switch(&mut r, &mut profiles), 1, "the way back");
+        assert!(r.serial(s).is_some(), "an Xbox controller again");
+        hold(&mut r, 0);
+        assert_eq!(switch(&mut r, &mut profiles), 0);
+    }
+
+    // Native because a program of that profile is in front: the switch wins over it there.
+    r.play(r#"[{"Running": ["other.exe"]}, {"Foreground": "other.exe"}, {"Wait": 50}]"#);
+    assert_eq!(r.role(s), Some(Role::KeptNative));
+    hold(&mut r, 1 << 16);
+    assert_eq!(switch(&mut r, &mut profiles), 1);
+    assert!(r.serial(s).is_some());
+    hold(&mut r, 0);
+
+    // Native for every profile: a switch would change nothing the user sees.
+    profiles.apply(Edit::Native(true));
+    r.core.command(Command::SetProfiles(store.clone(), profiles.clone()), r.now);
+    hold(&mut r, 1 << 16);
+    assert_eq!(switch(&mut r, &mut profiles), 0);
+    assert_eq!(r.role(s), Some(Role::KeptNative));
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
 fn a_dualshock_4_gets_its_light_only_when_it_changes() {
     let mut r = Replay::new();
     let bluetooth = r"\\?\HID#{00001124-0000-1000-8000-00805f9b34fb}_VID&0002054c_PID&09cc";

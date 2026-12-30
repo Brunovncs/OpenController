@@ -3,6 +3,12 @@
 Each release's section here is its release notes on GitHub. It says what changed for someone who
 plays with OpenController, and whether settings carry over.
 
+## Unreleased
+
+- A button that switches profiles now also switches back from a profile with native mode. Before, only the window or the tray icon could.
+
+Settings carry over.
+
 ## 1.0.6
 
 - Windows: installing the requirements, checking for updates and sending a report work again on PCs whose Windows comes with curl 8.8.0. They failed with "the connection failed" even with the internet working. If that is your case, download this version from the site, since the update inside the app fails too.

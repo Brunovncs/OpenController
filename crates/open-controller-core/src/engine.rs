@@ -2437,6 +2437,7 @@ impl Core {
     /// the macros of the buttons just pressed. Held keys follow the buttons' state rather than
     /// their release, which can come from another connection of the controller than the press.
     fn type_keys(&mut self, s: Owner, dev: DeviceId, before: u64, after: u64) {
+        self.switch_profiles(dev, before, after);
         let bindings = self.phys.get(&dev).and_then(|p| p.resolved.profile.as_deref()).map(|p| &p.bindings);
         let mut i = 0;
         while i < self.held.len() {
@@ -2461,16 +2462,27 @@ impl Core {
                     self.held.push((s, button, *c));
                 }
                 Action::Macro(steps) if before & 1 << button == 0 => self.keyboard.play(steps.clone(), dev),
-                // The resident process makes the switch; a snapshot wakes it to.
-                Action::NextProfile | Action::PreviousProfile if before & 1 << button == 0 => {
-                    if let Some(p) = self.phys.get(&dev) {
-                        crate::profile::ask_switch(&p.model.store, *action == Action::NextProfile);
-                    }
-                    self.changed = true;
-                }
                 _ => {}
             }
         }
+    }
+
+    /// Asks for the profile switches of the buttons just pressed. The resident process makes
+    /// them; a snapshot wakes it to.
+    fn switch_profiles(&mut self, dev: DeviceId, before: u64, after: u64) {
+        let Some(p) = self.phys.get(&dev) else { return };
+        let Some(profile) = p.resolved.profile.as_deref() else { return };
+        for (&button, action) in &profile.bindings {
+            if action.switches_profile() && after & !before & 1 << button != 0 {
+                crate::profile::ask_switch(&p.model.store, *action == Action::NextProfile);
+                self.changed = true;
+            }
+        }
+    }
+
+    /// Whether another profile could make the slot's controller, kept native now, an Xbox one.
+    fn native_by_profile(&self, s: SlotId) -> bool {
+        self.slots.get(&s).is_some_and(|x| self.profiles.get(&x.model.store).is_some_and(|p| !p.always_native(x.model.form)))
     }
 
     /// Gives each light bar the colour its profile asks for: the player's, a chosen one, the
@@ -2886,6 +2898,8 @@ impl Core {
                 match kind {
                     Kind::Slot(s) if mapped => self.type_keys(Owner::Slot(s), id, before.buttons, after.buttons),
                     Kind::Native => self.type_keys(Owner::Device(id), id, before.buttons, after.buttons),
+                    // A button that switched to a native profile switches back from it.
+                    Kind::Slot(s) if self.native_by_profile(s) => self.switch_profiles(id, before.buttons, after.buttons),
                     _ => {}
                 }
             }

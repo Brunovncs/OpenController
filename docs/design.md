@@ -457,8 +457,10 @@ the window a settings key to switch back with, and keeps key bindings from firin
 one question, `is_native(slot)`, asked wherever it would touch the slot: plugging a virtual
 controller in (and taking back one that finishes plugging after the switch), hiding, the light,
 the player number, the gyro, rumble, swapping players, identifying, forwarding input and typing
-keys. The snapshot shows the slot as `KeptNative`. A native controller that leaves is dropped at
-once, as there is no virtual controller to keep for it.
+keys. A button that switches profiles is the one exception: when a profile keeps the controller
+native, and not the switch for all of them, it still works, or there would be no way back from the
+controller. The snapshot shows the slot as `KeptNative`. A native controller that leaves is
+dropped at once, as there is no virtual controller to keep for it.
 
 Going native, in this order: rumble stops and the gyro is turned off while the controller is
 still ours, the virtual controller gets a neutral report and is unplugged, and every device of the
