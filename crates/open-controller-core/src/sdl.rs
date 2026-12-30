@@ -1261,6 +1261,9 @@ mod tests {
             SDL_free(m.cast());
             s
         };
+        // Before an owner's own layout goes in, below.
+        let wrong = crate::testbench::reports::wrong_layouts(&crate::testbench::reports::reports(), mapping);
+        assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
         // Only the Microntek firmware of 0079:0006, from a report.
         assert!(mapping("0300be79790000000600000000000000").is_some());
         assert!(mapping("03000000790000000600000000000000").is_none());
@@ -1303,6 +1306,8 @@ mod tests {
             SDL_free(m.cast());
             s
         };
+        let wrong = crate::testbench::reports::wrong_layouts(&crate::testbench::reports::reports(), mapping);
+        assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
         assert!(mapping("0300f04c6d0400004fc2000011010000").is_some_and(|m| m.contains("Logitech G29,") && m.contains("guide:b24,")));
         assert!(
             mapping("03009b966d0400009ac2000011010000")

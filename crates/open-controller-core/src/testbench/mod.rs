@@ -6,6 +6,8 @@
 //!
 //! See README.md beside this file for how to add a controller.
 
+pub mod reports;
+
 use crate::extras;
 use crate::mapping::{PadState, axis, button};
 use serde::Deserialize;

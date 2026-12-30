@@ -27,6 +27,8 @@ struct Spec {
     /// Its device path; `fake/<id>` when left out.
     path: String,
     guid: String,
+    /// What SDL says of its connection: `wired` when left out, `wireless` or `unknown`.
+    connection: String,
     /// SDL takes it for an Xbox controller.
     xbox: bool,
     /// It has a light bar.
@@ -46,6 +48,7 @@ impl Default for Spec {
             serial: None,
             path: String::new(),
             guid: String::new(),
+            connection: String::new(),
             xbox: false,
             light_bar: false,
             no_battery: false,
@@ -170,7 +173,11 @@ impl Pad for FakePad {
         Form::Gamepad
     }
     fn connection(&self) -> SdlConnection {
-        SdlConnection::Wired
+        match self.spec.connection.as_str() {
+            "wireless" => SdlConnection::Wireless,
+            "unknown" => SdlConnection::Unknown,
+            _ => SdlConnection::Wired,
+        }
     }
     fn power(&self) -> Power {
         let world = self.world.borrow();
@@ -892,6 +899,56 @@ fn an_xinput_controller_keeps_a_name_and_nothing_else() {
     assert_eq!(pad.name, "Couch pad");
     assert!(matches!(pad.role, Role::Native { .. }), "still left to games as it is: {:?}", pad.role);
     assert!(r.plugged().is_empty(), "no virtual controller for it");
+}
+
+/// Every controller of `testbench/reports.json` meets the whole engine: it is known for what it is,
+/// and games get it the way they should, with A as A.
+#[test]
+fn controllers_from_users_reports_are_still_known() {
+    let mut bad = Vec::new();
+    for reported in crate::testbench::reports::reports() {
+        let want = &reported.expect;
+        let (vendor, product) = reported.ids();
+        let xinput = device::is_xinput_path(&reported.path);
+        // For an XInput controller the engine asks Windows for the name of what is plugged in now.
+        let name = if xinput { "Controller".into() } else { reported.name.clone() };
+        let pad = Spec {
+            name,
+            vendor,
+            product,
+            guid: reported.guid.clone(),
+            path: reported.path.clone(),
+            connection: reported.connection.clone(),
+            xbox: xinput,
+            ..Spec::default()
+        };
+        let mut r = Replay::new();
+        r.step(Step::Connect { id: 1, pad });
+        r.step(Step::Wait(50));
+        r.step(Step::Hold { id: 1, buttons: A });
+        r.step(Step::Wait(50));
+        let pads = r.snapshot().pads;
+        let [pad] = pads.as_slice() else {
+            bad.push(format!("{}: listed {} times", reported.what, pads.len()));
+            continue;
+        };
+        let mut differs = |what: &str, got: String, want: String| {
+            if got != want {
+                bad.push(format!("{}: {what} {got}, want {want}", reported.what));
+            }
+        };
+        differs("name", pad.name.clone(), want.name.clone());
+        differs("family", format!("{:?}", pad.family), format!("{:?}", want.family));
+        differs("link", format!("{:?}", pad.links), format!("{:?}", [want.link]));
+        // Whether it is left as it is depends on the system, and macOS leaves them all.
+        if reported.is_here() && cfg!(not(target_os = "macos")) {
+            differs("native", matches!(pad.role, Role::Native { .. }).to_string(), want.native.to_string());
+            let shown: Vec<Option<Report>> = r.plugged().into_iter().map(|s| r.shows(s)).collect();
+            let games = if want.native { vec![] } else { vec![Some(holding(A))] };
+            differs("games see", format!("{shown:?}"), format!("{games:?}"));
+        }
+    }
+    assert!(bad.is_empty(), "\n{}", bad.join("\n"));
 }
 
 #[test]

@@ -1,0 +1,351 @@
+[
+  {
+    "what": "BETAFPV LiteRadio (drone radio), usb",
+    "os": "macos",
+    "id": "0483:572b",
+    "guid": "0300cfcf830400002b57000000020000",
+    "name": "STMicroelectronics BETAFPV Joystick",
+    "path": "",
+    "connection": "unknown",
+    "axes": 8,
+    "buttons": 0,
+    "hats": 0,
+    "expect": {
+      "name": "STMicroelectronics BETAFPV Joystick",
+      "family": "Other",
+      "link": "Unknown",
+      "native": true,
+      "layout": "none"
+    }
+  },
+  {
+    "what": "Deltaco GAM-198, xinput",
+    "os": "windows",
+    "id": "413d:2131",
+    "guid": "0300fa673d4100003121000000017801",
+    "name": "XInput Controller",
+    "path": "XInput#0",
+    "connection": "unknown",
+    "axes": 6,
+    "buttons": 11,
+    "hats": 1,
+    "expect": {
+      "name": "Deltaco GAM-198",
+      "family": "SwitchPro",
+      "link": "Unknown",
+      "native": true,
+      "layout": "a:b0,b:b1,back:b6,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,dpup:h0.1,guide:b10,leftshoulder:b4,leftstick:b8,lefttrigger:a2,leftx:a0,lefty:a1,rightshoulder:b5,rightstick:b9,righttrigger:a5,rightx:a3,righty:a4,start:b7,x:b2,y:b3"
+    }
+  },
+  {
+    "what": "DragonRise generic board (PC Twin Shock), usb",
+    "os": "windows",
+    "id": "0079:0006",
+    "guid": "0300be79790000000600000000000000",
+    "name": "Microntek USB Joystick",
+    "path": "\\\\?\\HID#VID_0079&PID_0006",
+    "connection": "unknown",
+    "axes": 4,
+    "buttons": 12,
+    "hats": 1,
+    "expect": {
+      "name": "DragonRise generic PCB (PC Twin Shock)",
+      "family": "Other",
+      "link": "Unknown",
+      "native": false,
+      "layout": "a:b2,b:b1,back:b8,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,dpup:h0.1,leftshoulder:b4,leftstick:b10,lefttrigger:b6,leftx:a0,lefty:a1,rightshoulder:b5,rightstick:b11,righttrigger:b7,rightx:a2,righty:a3,start:b9,x:b3,y:b0"
+    }
+  },
+  {
+    "what": "Flydigi Apex 2, receiver-xinput",
+    "os": "windows",
+    "id": "045e:028e",
+    "guid": "0300ba665e0400008e02000004017801",
+    "name": "XInput Controller",
+    "path": "XInput#1",
+    "connection": "unknown",
+    "axes": 6,
+    "buttons": 11,
+    "hats": 1,
+    "expect": {
+      "name": "Xbox 360 Wired",
+      "family": "Xbox",
+      "link": "Unknown",
+      "native": true,
+      "layout": "a:b0,b:b1,back:b6,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,dpup:h0.1,guide:b10,leftshoulder:b4,leftstick:b8,lefttrigger:a2,leftx:a0,lefty:a1,rightshoulder:b5,rightstick:b9,righttrigger:a5,rightx:a3,righty:a4,start:b7,x:b2,y:b3"
+    }
+  },
+  {
+    "what": "Flydigi Apex 2, usb-android",
+    "os": "windows",
+    "id": "04b4:2412",
+    "guid": "03009381b40400001224000003036801",
+    "name": "Flydigi Apex 2",
+    "path": "\\\\?\\HID#VID_04B4&PID_2412&MI_02",
+    "connection": "wired",
+    "axes": 6,
+    "buttons": 15,
+    "hats": 1,
+    "expect": {
+      "name": "Flydigi Apex 2",
+      "family": "Flydigi",
+      "link": "Usb",
+      "native": false,
+      "layout": "a:b0,b:b1,back:b4,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,dpup:h0.1,guide:b5,leftshoulder:b9,leftstick:b7,lefttrigger:a4,leftx:a0,lefty:a1,paddle1:b11,paddle2:b12,paddle3:b13,paddle4:b14,rightshoulder:b10,rightstick:b8,righttrigger:a5,rightx:a2,righty:a3,start:b6,x:b2,y:b3"
+    }
+  },
+  {
+    "what": "Flydigi Apex 2, receiver-android",
+    "os": "windows",
+    "id": "04b4:2411",
+    "guid": "030029c4b40400001124000000000000",
+    "name": "Flydigi Vader 2",
+    "path": "\\\\?\\HID#VID_04B4&PID_2411&MI_00",
+    "connection": "unknown",
+    "axes": 6,
+    "buttons": 20,
+    "hats": 1,
+    "expect": {
+      "name": "Flydigi Vader 2",
+      "family": "Flydigi",
+      "link": "Unknown",
+      "native": false,
+      "layout": "a:b0,b:b1,back:b10,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,dpup:h0.1,leftshoulder:b6,leftstick:b12,lefttrigger:b8,leftx:a0,lefty:a1,misc1:b14,paddle1:b4,paddle2:b5,paddle3:b16,paddle4:b17,rightshoulder:b7,rightstick:b13,righttrigger:b9,rightx:a3,righty:a4,start:b11,x:b2,y:b3"
+    }
+  },
+  {
+    "what": "Flydigi Apex 2, bluetooth",
+    "os": "windows",
+    "id": "1915:0040",
+    "guid": "0300c13c151900004000000000000000",
+    "name": "Flydigi Vader 2",
+    "path": "\\\\?\\HID#{00001812-0000-1000-8000-00805F9B34FB}_DEV_VID&021915_PID&0040_REV&0001_xxxxxxxxxxxx",
+    "connection": "unknown",
+    "axes": 6,
+    "buttons": 23,
+    "hats": 1,
+    "expect": {
+      "name": "Flydigi Vader 2",
+      "family": "Flydigi",
+      "link": "Bluetooth",
+      "native": false,
+      "layout": "a:b27,b:b26,back:b19,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,dpup:h0.1,guide:b6,leftshoulder:b23,leftstick:b17,lefttrigger:b21,leftx:a0,lefty:a1,rightshoulder:b22,rightstick:b16,righttrigger:b20,rightx:a3,righty:a4,start:b18,x:b25,y:b24",
+      "known_wrong": [
+        "a:b27",
+        "b:b26",
+        "leftshoulder:b23",
+        "x:b25",
+        "y:b24"
+      ]
+    }
+  },
+  {
+    "what": "Flydigi Vader 5 Pro, receiver",
+    "os": "windows",
+    "id": "37d7:2401",
+    "guid": "0300fa67d73700000124000001007801",
+    "name": "XInput Controller",
+    "path": "XInput#0",
+    "connection": "unknown",
+    "axes": 6,
+    "buttons": 11,
+    "hats": 1,
+    "expect": {
+      "name": "Flydigi Vader 4 Pro / 5 Pro",
+      "family": "Flydigi",
+      "link": "Unknown",
+      "native": true,
+      "layout": "a:b0,b:b1,back:b6,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,dpup:h0.1,guide:b10,leftshoulder:b4,leftstick:b8,lefttrigger:a2,leftx:a0,lefty:a1,rightshoulder:b5,rightstick:b9,righttrigger:a5,rightx:a3,righty:a4,start:b7,x:b2,y:b3"
+    }
+  },
+  {
+    "what": "Flydigi Vader 5 Pro, receiver",
+    "os": "windows",
+    "id": "37d7:2401",
+    "guid": "03003989d73700000124000001006815",
+    "name": "Flydigi Vader 5 Pro",
+    "path": "\\\\?\\HID#VID_37D7&PID_2401&MI_01",
+    "connection": "wireless",
+    "axes": 6,
+    "buttons": 20,
+    "hats": 1,
+    "expect": {
+      "name": "Flydigi Vader 5 Pro",
+      "family": "Flydigi",
+      "link": "Wireless",
+      "native": false,
+      "layout": "a:b0,b:b1,back:b4,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,dpup:h0.1,guide:b5,leftshoulder:b9,leftstick:b7,lefttrigger:a4,leftx:a0,lefty:a1,misc2:b15,misc3:b16,misc4:b17,misc5:b18,misc6:b19,paddle1:b11,paddle2:b12,paddle3:b13,paddle4:b14,rightshoulder:b10,rightstick:b8,righttrigger:a5,rightx:a2,righty:a3,start:b6,x:b2,y:b3"
+    }
+  },
+  {
+    "what": "Flydigi Vader 5S, windows-xinput",
+    "os": "windows",
+    "id": "045e:02ff",
+    "guid": "0300fa675e040000ff02000000007801",
+    "name": "XInput Controller",
+    "path": "XInput#0",
+    "connection": "unknown",
+    "axes": 6,
+    "buttons": 11,
+    "hats": 1,
+    "expect": {
+      "name": "Xbox Wireless Controller",
+      "family": "Xbox",
+      "link": "Unknown",
+      "native": true,
+      "layout": "a:b0,b:b1,back:b6,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,dpup:h0.1,guide:b10,leftshoulder:b4,leftstick:b8,lefttrigger:a2,leftx:a0,lefty:a1,rightshoulder:b5,rightstick:b9,righttrigger:a5,rightx:a3,righty:a4,start:b7,x:b2,y:b3"
+    }
+  },
+  {
+    "what": "Flydigi Vader 5S, linux-xpad",
+    "os": "linux",
+    "id": "37d7:2801",
+    "guid": "03008665d73700000128000001010000",
+    "name": "Generic X-Box pad",
+    "path": "/dev/input/event9999",
+    "connection": "unknown",
+    "axes": 6,
+    "buttons": 11,
+    "hats": 1,
+    "expect": {
+      "name": "Flydigi Vader 5S",
+      "family": "Xbox",
+      "link": "Unknown",
+      "native": false,
+      "layout": "none"
+    }
+  },
+  {
+    "what": "Logitech Driving Force GT, usb-native",
+    "os": "linux",
+    "id": "046d:c29a",
+    "guid": "03009b966d0400009ac2000011010000",
+    "name": "Driving Force GT",
+    "path": "/dev/input/event9999",
+    "connection": "unknown",
+    "axes": 3,
+    "buttons": 21,
+    "hats": 1,
+    "expect": {
+      "name": "Driving Force GT",
+      "family": "Other",
+      "link": "Unknown",
+      "native": false,
+      "layout": "a:b0,b:b2,back:b8,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,dpup:h0.1,guide:b20,leftshoulder:b5,leftstick:b11,lefttrigger:a2~,leftx:a0,misc2:b6,misc3:b7,misc4:b15,misc5:b18,misc6:b14,rightshoulder:b4,rightstick:b10,righttrigger:a1~,start:b9,x:b1,y:b3"
+    }
+  },
+  {
+    "what": "PowerA Nintendo Switch wired controller, usb",
+    "os": "linux",
+    "id": "20d6:a713",
+    "guid": "030035c9d620000013a7000000016800",
+    "name": "PowerA NSW wired controller",
+    "path": "/dev/hidraw9999",
+    "connection": "wired",
+    "axes": 6,
+    "buttons": 16,
+    "hats": 1,
+    "expect": {
+      "name": "PowerA NSW wired controller",
+      "family": "SwitchPro",
+      "link": "Usb",
+      "native": false,
+      "layout": "a:b0,b:b1,back:b4,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,dpup:h0.1,guide:b5,leftshoulder:b9,leftstick:b7,lefttrigger:a4,leftx:a0,lefty:a1,misc1:b11,rightshoulder:b10,rightstick:b8,righttrigger:a5,rightx:a2,righty:a3,start:b6,x:b2,y:b3"
+    }
+  },
+  {
+    "what": "SCUF Valor Pro Wireless, bluetooth",
+    "os": "windows",
+    "id": "1b1c:3a17",
+    "guid": "0300135f1c1b0000173a000000000000",
+    "name": "Scuf_Gaming SCUF_Valor_Pro_WL",
+    "path": "\\\\?\\HID#{00001812-0000-1000-8000-00805F9B34FB}_DEV_VID&021B1C_PID&3A17_REV&0100_xxxxxxxxxxxx",
+    "connection": "unknown",
+    "axes": 6,
+    "buttons": 16,
+    "hats": 1,
+    "expect": {
+      "name": "SCUF Valor Pro Wireless",
+      "family": "Other",
+      "link": "Bluetooth",
+      "native": false,
+      "layout": "a:b0,b:b1,back:b10,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,dpup:h0.1,guide:b12,leftshoulder:b6,leftstick:b13,lefttrigger:b8,leftx:a0,lefty:a1,rightshoulder:b7,rightstick:b14,righttrigger:b9,rightx:a3,righty:a4,start:b11,x:b3,y:b4"
+    }
+  },
+  {
+    "what": "ShanWan BM-763 KAP-G7, bluetooth",
+    "os": "windows",
+    "id": "1949:0402",
+    "guid": "0300e7b3491900000204000000000000",
+    "name": "ShanWan_BM-763 KAP-G7",
+    "path": "\\\\?\\HID#{00001812-0000-1000-8000-00805F9B34FB}_DEV_VID&011949_PID&0402_REV&0000_xxxxxxxxxxxx&COL03",
+    "connection": "unknown",
+    "axes": 6,
+    "buttons": 15,
+    "hats": 1,
+    "expect": {
+      "name": "ShanWan_BM-763 KAP-G7",
+      "family": "Other",
+      "link": "Bluetooth",
+      "native": false,
+      "layout": "a:b0,b:b1,back:b10,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,dpup:h0.1,leftshoulder:b6,leftstick:b13,lefttrigger:b8,leftx:a0,lefty:a1,rightshoulder:b7,rightstick:b14,righttrigger:b9,rightx:a3,righty:a4,start:b11,x:b3,y:b4"
+    }
+  },
+  {
+    "what": "Twin USB Joystick (ShanWan), usb",
+    "os": "windows",
+    "id": "2563:0555",
+    "guid": "030003c5632500005505000000000000",
+    "name": "Twin USB Joystick",
+    "path": "\\\\?\\HID#VID_2563&PID_0555&COL01",
+    "connection": "unknown",
+    "axes": 4,
+    "buttons": 12,
+    "hats": 1,
+    "expect": {
+      "name": "Twin USB Joystick (ShanWan PC pad)",
+      "family": "Ps2Adapter",
+      "link": "Unknown",
+      "native": false,
+      "layout": "a:b2,b:b1,back:b8,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,dpup:h0.1,leftshoulder:b6,leftstick:b10,lefttrigger:b4,leftx:a0,lefty:a1,rightshoulder:b7,rightstick:b11,righttrigger:b5,rightx:a2,righty:a3,start:b9,x:b3,y:b0"
+    }
+  },
+  {
+    "what": "Sony DualSense, bluetooth",
+    "os": "windows",
+    "id": "054c:0ce6",
+    "guid": "050057564c050000e60c000000006800",
+    "name": "DualSense Wireless Controller",
+    "path": "\\\\?\\HID#{00001124-0000-1000-8000-00805f9b34fb}_VID&0002054c_PID&0ce6",
+    "connection": "wireless",
+    "axes": 6,
+    "buttons": 13,
+    "hats": 1,
+    "expect": {
+      "name": "DualSense Wireless Controller",
+      "family": "DualSense",
+      "link": "Bluetooth",
+      "native": false,
+      "layout": "a:b0,b:b1,back:b4,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,dpup:h0.1,guide:b5,leftshoulder:b9,leftstick:b7,lefttrigger:a4,leftx:a0,lefty:a1,misc1:b12,rightshoulder:b10,rightstick:b8,righttrigger:a5,rightx:a2,righty:a3,start:b6,touchpad:b11,x:b2,y:b3"
+    }
+  },
+  {
+    "what": "Sony DualShock 4, bluetooth-v2",
+    "os": "windows",
+    "id": "054c:09cc",
+    "guid": "05008fe54c050000cc09000000006800",
+    "name": "PS4 Controller",
+    "path": "\\\\?\\HID#{00001124-0000-1000-8000-00805f9b34fb}_VID&0002054c_PID&09cc",
+    "connection": "wireless",
+    "axes": 6,
+    "buttons": 12,
+    "hats": 1,
+    "expect": {
+      "name": "DualShock 4",
+      "family": "DualShock4",
+      "link": "Bluetooth",
+      "native": false,
+      "layout": "a:b0,b:b1,back:b4,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,dpup:h0.1,guide:b5,leftshoulder:b9,leftstick:b7,lefttrigger:a4,leftx:a0,lefty:a1,rightshoulder:b10,rightstick:b8,righttrigger:a5,rightx:a2,righty:a3,start:b6,touchpad:b11,x:b2,y:b3"
+    }
+  }
+]

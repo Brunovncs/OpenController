@@ -51,6 +51,27 @@ parts its `owns` claims, and must leave the rest as SDL had them.
 The test `the_bench_catches_the_apex_2_bug_and_a_gap_in_a_file` keeps the bench honest: a decoder
 that reads the Apex 2's wheel as triggers, as SDL 3.4 did, must fail it.
 
+## Controllers from reports
+
+`reports.json` is for every controller somebody reported, whoever reads it. An entry holds what the
+system showed of it (ids, GUID, name, path, how many axes, buttons and hats) and, in `expect`, what
+OpenController must make of that:
+
+| Field | What |
+|---|---|
+| `name`, `family`, `link` | How the window shows it. |
+| `native` | Whether games get it as it is, with no virtual controller. |
+| `layout` | SDL's mapping for its GUID, or `none`. Checked on the system it was reported from. |
+| `known_wrong` | Fields that read a part the controller does not have, until somebody finds the right ones. |
+
+`expect` is what should happen, not what the report showed: often the report is there because it was
+wrong. XInput controllers all share SDL's one layout, so theirs is not checked. When one of these
+tests fails after an update of SDL or of `gamecontrollerdb.txt`, look at the difference before
+changing the file: somebody plays with that controller.
+
+It does not replace the real controller: SDL's drivers are not run, only what SDL and OpenController
+decide from the ids.
+
 ## Adding a controller
 
 1. Collect what is known (see `scripts/research/README.md`): SDL's driver for it, the maker's app,
