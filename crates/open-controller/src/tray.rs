@@ -18,7 +18,7 @@ use crate::{Control, Msg, autostart};
 use open_controller_core::i18n::{Text, fill};
 use open_controller_core::ipc::{Pref, ToTray};
 use open_controller_core::profile::Edit;
-use open_controller_core::{Role, Snapshot};
+use open_controller_core::{PadKey, Role, Snapshot};
 
 /// What a click in the menu asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,6 +32,8 @@ pub enum Action {
         store: String,
         index: usize,
     },
+    /// Turns a Bluetooth controller off.
+    PowerOff(PadKey),
 }
 
 impl Action {
@@ -50,6 +52,7 @@ impl Action {
                 // The menu checked what was clicked on its own: it is made again from what is in use.
                 c.post(Msg::Prefs);
             }
+            Action::PowerOff(key) => c.apply(ToTray::PowerOff(key)),
         }
     }
 }
@@ -64,6 +67,8 @@ pub struct Pad {
     pub player: Option<String>,
     pub profiles: Vec<String>,
     pub in_use: usize,
+    /// The controller to turn off, for one its page has Turn off for.
+    pub off: Option<PadKey>,
 }
 
 impl Pad {
@@ -81,7 +86,7 @@ impl Pad {
                     None => p.name.clone(),
                 };
                 let profiles = p.profiles.list.iter().enumerate().map(|(i, x)| profile_name(text, &x.name, i)).collect();
-                Some(Pad { store: p.store.clone()?, label, player, profiles, in_use: p.in_use })
+                Some(Pad { store: p.store.clone()?, label, player, profiles, in_use: p.in_use, off: p.can_power_off.then_some(p.key) })
             })
             .collect()
     }
@@ -129,6 +134,7 @@ mod tests {
             player: player.map(str::to_string),
             profiles: profiles.iter().map(|p| p.to_string()).collect(),
             in_use,
+            off: None,
         }
     }
 

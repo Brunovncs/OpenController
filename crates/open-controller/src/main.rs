@@ -452,7 +452,7 @@ fn save_when_changed(control: Arc<Control>, changed: Receiver<()>) {
 }
 
 /// What the tray shows of the controllers, as a number that changes when it does: each one's
-/// name, player and profiles, and the one in use.
+/// name, player and profiles, the one in use, and whether it can be turned off.
 fn tray_view(s: &Snapshot) -> u64 {
     use open_controller_core::Role;
     use std::hash::{Hash, Hasher};
@@ -462,7 +462,7 @@ fn tray_view(s: &Snapshot) -> u64 {
             Role::Virtual { player } | Role::Waiting { player, .. } | Role::Native { player } => player,
             _ => None,
         };
-        (&p.name, player, &p.store, p.in_use).hash(&mut h);
+        (&p.name, player, &p.store, p.in_use, p.can_power_off.then_some(p.key)).hash(&mut h);
         p.profiles.list.iter().for_each(|x| x.name.hash(&mut h));
     }
     s.pads.len().hash(&mut h);

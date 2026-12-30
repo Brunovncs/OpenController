@@ -3,16 +3,54 @@
 
 use super::{Action, Pad, autostart_label, status_lines};
 use crate::{Control, autostart};
-use open_controller_core::Snapshot;
 use open_controller_core::i18n::{self, Lang, Text};
 use open_controller_core::ipc::Prefs;
+use open_controller_core::{PadKey, Snapshot};
 use std::sync::Arc;
-use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
+use tray_icon::menu::{CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 /// How a profile's item is told apart in the menu: this, its number, a colon and where its
 /// controller's settings are kept.
 const PROFILE_ID: &str = "profile:";
+/// How the item that turns a controller off is told apart: this and the controller's key.
+const OFF_ID: &str = "off:";
+
+/// What a controller's submenu holds: its profiles, and Turn off under a line where it can be.
+struct PadItems {
+    profiles: Vec<CheckMenuItem>,
+    off: Option<(PredefinedMenuItem, MenuItem)>,
+}
+
+impl PadItems {
+    fn of(pad: &Pad, text: &Text) -> PadItems {
+        let off =
+            pad.off.map(|key| (PredefinedMenuItem::separator(), MenuItem::with_id(off_id(key), menu_text(text.turn_off), true, None)));
+        PadItems { profiles: profile_items(pad), off }
+    }
+
+    fn all(&self) -> impl Iterator<Item = &dyn IsMenuItem> {
+        let profiles = self.profiles.iter().map(|i| i as &dyn IsMenuItem);
+        profiles.chain(self.off.iter().flat_map(|(line, off)| [line as &dyn IsMenuItem, off]))
+    }
+}
+
+fn off_id(key: PadKey) -> String {
+    match key {
+        PadKey::Slot(n) => format!("{OFF_ID}slot:{n}"),
+        PadKey::Device(n) => format!("{OFF_ID}device:{n}"),
+    }
+}
+
+fn off_key(id: &str) -> Option<PadKey> {
+    let (kind, n) = id.strip_prefix(OFF_ID)?.split_once(':')?;
+    let n = n.parse().ok()?;
+    match kind {
+        "slot" => Some(PadKey::Slot(n)),
+        "device" => Some(PadKey::Device(n)),
+        _ => None,
+    }
+}
 
 pub struct Tray {
     icon: TrayIcon,
@@ -25,8 +63,8 @@ pub struct Tray {
     quit: MenuItem,
     /// The language the menu is in, as the preferences last had it.
     lang: Lang,
-    /// A submenu for each controller with its profiles, after Open, and the line under them.
-    pad_menus: Vec<(Submenu, Vec<CheckMenuItem>)>,
+    /// A submenu for each controller, after Open, and the line under them.
+    pad_menus: Vec<(Submenu, PadItems)>,
     pad_line: Option<PredefinedMenuItem>,
     /// What the menu and the tooltip show of the controllers, and the language it is written in.
     shown: Option<(usize, Vec<Pad>, Lang)>,
@@ -63,6 +101,8 @@ impl Tray {
                 && let Ok(index) = i.parse()
             {
                 Action::SelectProfile { store: store.to_string(), index }
+            } else if let Some(key) = off_key(&e.id.0) {
+                Action::PowerOff(key)
             } else {
                 return;
             };
@@ -139,11 +179,11 @@ impl Tray {
             // Only checks and names changed: the submenus stay, so one open is not closed.
             for ((menu, items), pad) in self.pad_menus.iter_mut().zip(&pads) {
                 menu.set_text(menu_text(&pad.label));
-                for item in items.drain(..) {
-                    let _ = menu.remove(&item);
+                for item in items.all() {
+                    let _ = menu.remove(item);
                 }
-                *items = profile_items(pad);
-                for item in items.iter() {
+                *items = PadItems::of(pad, text);
+                for item in items.all() {
                     let _ = menu.append(item);
                 }
             }
@@ -162,8 +202,8 @@ impl Tray {
         let mut at = 2;
         for pad in &pads {
             let menu = Submenu::new(menu_text(&pad.label), true);
-            let items = profile_items(pad);
-            for item in &items {
+            let items = PadItems::of(pad, text);
+            for item in items.all() {
                 let _ = menu.append(item);
             }
             if self.menu.insert(&menu, at).is_ok() {
@@ -221,4 +261,18 @@ fn light_taskbar() -> bool {
         )
     };
     ok == 0 && data != 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn turning_off_asks_for_the_controller_its_item_was_made_for() {
+        for key in [PadKey::Slot(3), PadKey::Device(12)] {
+            assert_eq!(off_key(&off_id(key)), Some(key));
+        }
+        assert_eq!(off_key("profile:0:off:slot:3"), None, "a profile's item is not one");
+        assert_eq!(off_key("off:slot:"), None);
+    }
 }

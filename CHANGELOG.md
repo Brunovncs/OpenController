@@ -6,6 +6,7 @@ plays with OpenController, and whether settings carry over.
 ## Unreleased
 
 - Hide a controller from the window: click the eye on it. Hidden at the top shows it again, greyed out, to bring it back. Virtual touch screens that Windows lists as controllers start hidden.
+- Turn off a Bluetooth controller from the tray icon, in its menu on Windows and Linux. It is there for the controllers with the Turn off button on their page.
 - A button that switches profiles now also switches back from a profile with native mode. Before, only the window or the tray icon could.
 - Report a problem now also says whether a game asked for rumble and which effects the triggers have, to find out why a controller does not shake.
 - Report a problem also lists the other controllers connected, which are hidden in the window, and your version of Linux or macOS.

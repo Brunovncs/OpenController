@@ -157,7 +157,7 @@ impl ksni::Tray for Item {
     }
 }
 
-/// Open; each controller with its profiles; hiding the originals and starting at sign-in; Quit.
+/// Open; each controller with its profiles and turning it off; hiding the originals and starting at sign-in; Quit.
 /// A click checks or picks what it was on right away, and the main thread makes the menu again
 /// from what is in use once the action is done.
 fn menu(v: &View) -> Vec<MenuItem<Item>> {
@@ -175,7 +175,11 @@ fn menu(v: &View) -> Vec<MenuItem<Item>> {
             }),
             options: pad.profiles.iter().map(|name| RadioItem { label: label(name), ..Default::default() }).collect(),
         };
-        items.push(SubMenu { label: label(&pad.label), submenu: vec![profiles.into()], ..Default::default() }.into());
+        let mut submenu = vec![profiles.into()];
+        if let Some(key) = pad.off {
+            submenu.extend([MenuItem::Separator, standard(text.turn_off, Action::PowerOff(key))]);
+        }
+        items.push(SubMenu { label: label(&pad.label), submenu, ..Default::default() }.into());
     }
     if !v.pads.is_empty() {
         items.push(MenuItem::Separator);
@@ -222,6 +226,7 @@ fn label(s: &str) -> String {
 mod tests {
     use super::*;
     use crossbeam_channel::Receiver;
+    use open_controller_core::PadKey;
 
     fn served(pads: Vec<Pad>) -> (Item, Receiver<Action>) {
         let (actions, clicks) = unbounded();
@@ -236,6 +241,7 @@ mod tests {
             player: Some("Player 1".into()),
             profiles: vec!["Default".into(), "Racing_wheel".into()],
             in_use: 0,
+            off: None,
         }
     }
 
@@ -283,6 +289,20 @@ mod tests {
         (profiles.select)(&mut item, 1);
         assert_eq!(item.view.pads[0].in_use, 1);
         assert_eq!(clicks.try_recv(), Ok(Action::SelectProfile { store: "model:054c:0ce6".into(), index: 1 }));
+    }
+
+    #[test]
+    fn a_controller_that_can_be_turned_off_has_it_under_its_profiles() {
+        let mut pad = dualsense();
+        pad.off = Some(PadKey::Slot(2));
+        let (mut item, clicks) = served(vec![pad, dualsense()]);
+        let items = menu(&item.view);
+        let (MenuItem::SubMenu(first), MenuItem::SubMenu(second)) = (&items[2], &items[3]) else { panic!("two submenus: {items:?}") };
+        assert_eq!(labels(&first.submenu), ["radio 0", "--", i18n::text(Lang::En).turn_off]);
+        assert_eq!(labels(&second.submenu), ["radio 0"], "one on a cable is not offered it");
+        let MenuItem::Standard(off) = &first.submenu[2] else { panic!("turn off: {:?}", first.submenu) };
+        (off.activate)(&mut item);
+        assert_eq!(clicks.try_recv(), Ok(Action::PowerOff(PadKey::Slot(2))));
     }
 
     #[test]
