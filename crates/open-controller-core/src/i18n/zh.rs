@@ -461,7 +461,7 @@ pub const ZH: Text = Text {
     report_model: "手柄型号",
     report_model_placeholder: "品牌和型号，例如 Redragon Darkflame G820",
     report_message: "遇到了什么问题？",
-    report_message_placeholder: "例如：背键没有反应，或左右摇杆输入颠倒",
+    report_message_placeholder: "例如：在《艾尔登法环》中没有震动，或背键没有反应",
     report_message_empty: "写一句遇到的问题会很有帮助。再次点击“发送”即可直接发送。",
     report_email: "回复邮箱",
     report_optional: "可选",

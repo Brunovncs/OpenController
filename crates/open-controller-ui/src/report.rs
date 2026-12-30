@@ -19,10 +19,12 @@ use open_controller_core::i18n::{Lang, Text, fill};
 use open_controller_core::ipc::ToTray;
 use open_controller_core::keyboard;
 use open_controller_core::mapping::{self, HidBytes, RawInput, axis};
+use open_controller_core::models;
 use open_controller_core::net::NetError;
 use open_controller_core::platform::VirtualDriver;
 use open_controller_core::rating::{self, Rating};
 use open_controller_core::report::{self, Diagnosis, Submission};
+use open_controller_core::unlisted::{self, Unlisted};
 use open_controller_core::{Driver, PadKey, PadView, Role, Snapshot};
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
@@ -441,7 +443,41 @@ fn program_lines(running: &[String], allowed: Option<&[String]>) -> Vec<String> 
     out
 }
 
-pub fn compose(r: &Report, diagnosis: Option<&Diagnosis>, snapshot: &Snapshot, lang: &str) -> String {
+/// Whether the first screen leaves the controller out, by the eye on its tile: not to be read as
+/// hidden from games.
+fn hidden_in_window(pad: &PadView, unlisted: &Unlisted) -> &'static str {
+    match unlisted.has(pad) {
+        false => "no",
+        true if unlisted::starts_off(pad) => "yes, as it starts",
+        true => "yes, by the user",
+    }
+}
+
+/// The controllers connected besides the one reported: the one with the problem is sometimes
+/// another, and a second listing of the same one shows here. By their model: a name given in the
+/// window can be a person's.
+fn other_lines(pads: &[PadView], reported: PadKey, unlisted: &Unlisted) -> Vec<String> {
+    let lines: Vec<String> = pads
+        .iter()
+        .filter(|p| p.key != reported)
+        .map(|p| {
+            let model = models::lookup(p.vendor, p.product).map(|row| row.3);
+            let name = model.unwrap_or(if p.profiles.name.is_some() { "renamed by the user" } else { &p.name });
+            format!(
+                "{:04x}:{:04x} \"{name}\" · role: {:?} · links: {:?} · hidden from games: {} · hidden in the window: {}",
+                p.vendor,
+                p.product,
+                p.role,
+                p.links,
+                if p.hidden { "yes" } else { "no" },
+                hidden_in_window(p, unlisted)
+            )
+        })
+        .collect();
+    if lines.is_empty() { vec!["none".into()] } else { lines }
+}
+
+pub fn compose(r: &Report, diagnosis: Option<&Diagnosis>, snapshot: &Snapshot, unlisted: &Unlisted, lang: &str) -> String {
     let p = &r.pad;
     let mut s = String::new();
     let _ = writeln!(
@@ -465,6 +501,7 @@ pub fn compose(r: &Report, diagnosis: Option<&Diagnosis>, snapshot: &Snapshot, l
     let _ = writeln!(s, "USB id: {:04x}:{:04x}", p.vendor, p.product);
     let _ = writeln!(s, "Family: {:?} · form: {:?} · drawn as: {} · rating: {:?}", p.family, p.form, art::look(p).key(), rating_of(p));
     let _ = writeln!(s, "Role: {:?} · links: {:?} · power: {:?} · hidden: {}", p.role, p.links, p.power, p.hidden);
+    let _ = writeln!(s, "Hidden in the window: {}", hidden_in_window(p, unlisted));
     if p.own_mapping {
         let _ = writeln!(s, "Buttons: through a mapping its owner made in the window");
     }
@@ -624,6 +661,10 @@ pub fn compose(r: &Report, diagnosis: Option<&Diagnosis>, snapshot: &Snapshot, l
             let _ = writeln!(s, "{line}");
         }
     }
+    let _ = writeln!(s, "\n== Other controllers connected");
+    for line in other_lines(&snapshot.pads, r.id.key, unlisted) {
+        let _ = writeln!(s, "{line}");
+    }
     if let Some(d) = diagnosis {
         let _ = writeln!(s, "\n== Other programs");
         for line in program_lines(&d.programs, d.hidhide_allowed.as_deref()) {
@@ -752,11 +793,11 @@ impl MainView {
         d.facts.mapping.clone().filter(|_| pad.role != Role::Unmapped)
     }
 
-    fn report_text(&self, cx: &Context<Self>) -> String {
+    pub(crate) fn report_text(&self, cx: &Context<Self>) -> String {
         let Some(r) = &self.report else { return String::new() };
         let m = self.model.read(cx);
         let d = m.diagnosis.as_ref().filter(|(k, _)| *k == r.id.key).and_then(|(_, d)| d.as_deref());
-        compose(r, d, &m.snapshot, m.lang().name())
+        compose(r, d, &m.snapshot, &m.unlisted, m.lang().name())
     }
 
     fn send_report(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1164,6 +1205,23 @@ mod tests {
         assert_eq!(rumble_lines(&none), vec!["From games: none asked for since it arrived".to_string()]);
         let native = report::RumbleFacts { ours: false, ..r };
         assert_eq!(rumble_lines(&native)[0], "From games: not through OpenController, no virtual controller");
+    }
+
+    #[test]
+    fn the_other_controllers_go_by_their_model() {
+        use crate::demo::pad;
+        use open_controller_core::device::Brand;
+        use open_controller_core::extras::Family;
+        let mut ds = pad(PadKey::Slot(1), "Ana's controller", Brand::PlayStation, Family::DualSense, (0x054C, 0x0CE6));
+        ds.profiles.name = Some("Ana's controller".into());
+        let mut unknown = pad(PadKey::Slot(2), "Ana's other one", Brand::Other, Family::Other, (0x1234, 0x5678));
+        unknown.profiles.name = Some("Ana's other one".into());
+        let vjoy = pad(PadKey::Slot(3), "vJoy Device", Brand::Other, Family::Other, (0x1234, 0xBEAD));
+        let pads = [ds, unknown, vjoy];
+        let lines = other_lines(&pads, PadKey::Slot(9), &Unlisted::default());
+        assert!(lines.len() == 3 && !lines.concat().contains("Ana"), "{lines:?}");
+        assert!(lines[1].contains("renamed by the user") && lines[2].starts_with("1234:bead \"vJoy Device\""), "{lines:?}");
+        assert_eq!(other_lines(&pads[..1], PadKey::Slot(1), &Unlisted::default()), ["none"]);
     }
 
     #[test]

@@ -1227,8 +1227,10 @@ impl Core {
                     }
                     None => self.unmapped.get(&d).map(|u| (self.sdl.joystick_facts(d), Diagnosis::default(), u.path.clone())),
                 });
-                let _ = reply
-                    .send(found.map(|(facts, extra, path)| (Diagnosis { facts, log: self.log.iter().cloned().collect(), ..extra }, path)));
+                // How long it all took to go wrong: the lines before count from the same start.
+                let asked = format!("{:>8.1}s  report opened", self.started.elapsed().as_secs_f32());
+                let log = self.log.iter().cloned().chain([asked]).collect();
+                let _ = reply.send(found.map(|(facts, extra, path)| (Diagnosis { facts, log, ..extra }, path)));
                 return;
             }
             Command::SetVirtualDriver(_) if !DRIVER_CHOICE => {}
@@ -1827,6 +1829,8 @@ impl Core {
             return self.add_unmapped(id);
         }
         self.unmapped.remove(&id);
+        // Read first: one that goes away while it opens takes its name along.
+        let (name, vendor, product) = self.sdl.joystick_info(id);
         let Some(pad) = self.sdl.open(id) else {
             // Still starting, or held by another program for a moment: it is tried again, less
             // and less often, for as long as SDL lists it.
@@ -1837,7 +1841,8 @@ impl Core {
                     u.1 = at + u.2;
                 }
                 None => {
-                    self.note(format!("could not open controller {id}: {}", crate::sdl::error()));
+                    let error = crate::sdl::error();
+                    self.note(format!("could not open controller {id}, {vendor:04x}:{product:04x} \"{name}\": {error}"));
                     self.unopened.push((id, at + OPEN_RETRY, OPEN_RETRY));
                 }
             }

@@ -8,6 +8,7 @@ plays with OpenController, and whether settings carry over.
 - Hide a controller from the window: click the eye on it. Hidden at the top shows it again, greyed out, to bring it back. Virtual touch screens that Windows lists as controllers start hidden.
 - A button that switches profiles now also switches back from a profile with native mode. Before, only the window or the tray icon could.
 - Report a problem now also says whether a game asked for rumble and which effects the triggers have, to find out why a controller does not shake.
+- Report a problem also lists the other controllers connected, which are hidden in the window, and your version of Linux or macOS.
 - SCUF Valor Pro Wireless: its buttons and sticks work over Bluetooth on Windows without mapping them yourself.
 - BEITONG Pangu: known by name on its receiver.
 - SCUF Omega in PS5 mode: known by name, with the cable or its receiver, and read like a DualSense.

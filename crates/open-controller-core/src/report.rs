@@ -128,6 +128,11 @@ pub const CONTROLLER_PROGRAMS: &[&str] = &[
     "betterjoy.exe",
     "inputmapper.exe",
     "parsecd.exe",
+    // Wii Remotes and Wii U Pro Controllers, and the makers' own app for SCUF.
+    "touchmote.exe",
+    "wiinusoft.exe",
+    "wiinupro.exe",
+    "icue.exe",
 ];
 #[cfg(not(windows))]
 pub const CONTROLLER_PROGRAMS: &[&str] = &["steam", "antimicrox", "inputplumber", "joycond"];
@@ -199,7 +204,8 @@ pub struct Submission {
     pub report: String,
 }
 
-/// The system's name and version, such as `Windows 11 (10.0.26200)`.
+/// The system's name and version, such as `Windows 11 (10.0.26200)`, `Linux (Ubuntu 22.04.5 LTS,
+/// kernel 6.8.0)` or `macOS (12.7.6, Darwin 21.6.0)`.
 pub fn system() -> String {
     #[cfg(windows)]
     {
@@ -209,16 +215,38 @@ pub fn system() -> String {
     }
     #[cfg(not(windows))]
     {
-        let uname = |a: &str| {
-            crate::proc::hidden("uname")
-                .arg(a)
+        let ask = |program: &str, arg: &str| {
+            crate::proc::hidden(program)
+                .arg(arg)
                 .output()
                 .ok()
                 .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
                 .unwrap_or_default()
         };
-        format!("{} {}", uname("-s"), uname("-r")).trim().to_string()
+        let kernel = ask("uname", "-r");
+        if cfg!(target_os = "macos") {
+            return unix_name("macOS", &ask("sw_vers", "-productVersion"), &format!("Darwin {kernel}"));
+        }
+        // Inside a Flatpak, `/etc` is the runtime's and the system's own file is here.
+        let release = ["/run/host/os-release", "/etc/os-release"].iter().find_map(|p| std::fs::read_to_string(p).ok());
+        unix_name(&ask("uname", "-s"), &release.map(|r| distribution(&r)).unwrap_or_default(), &format!("kernel {kernel}"))
     }
+}
+
+#[cfg_attr(windows, allow(dead_code))]
+fn unix_name(name: &str, version: &str, kernel: &str) -> String {
+    if version.is_empty() { format!("{name} ({kernel})") } else { format!("{name} ({version}, {kernel})") }
+}
+
+/// A Linux distribution's name and version, from its `os-release` file.
+#[cfg_attr(windows, allow(dead_code))]
+fn distribution(release: &str) -> String {
+    let value = |key: &str| {
+        let line = release.lines().find_map(|l| l.trim().strip_prefix(key)?.strip_prefix('='))?;
+        Some(line.trim().trim_matches(['"', '\'']).to_string()).filter(|v| !v.is_empty())
+    };
+    // Kept short: the whole name has to fit in the website's field.
+    value("PRETTY_NAME").or_else(|| value("NAME")).unwrap_or_default().chars().take(40).collect()
 }
 
 /// From what `ver` prints, "Microsoft Windows [Version 10.0.26200.1234]" in the system's language,
@@ -334,5 +362,16 @@ mod tests {
         assert_eq!(windows_name("\r\nMicrosoft Windows [versão 10.0.26200.6584]\r\n"), "Windows 11 (10.0.26200.6584)");
         assert_eq!(windows_name("Microsoft Windows [Version 10.0.19045.5737]"), "Windows 10 (10.0.19045.5737)");
         assert_eq!(windows_name(""), "Windows");
+    }
+
+    #[test]
+    fn linux_and_macos_say_which_version() {
+        let ubuntu = "NAME=\"Ubuntu\"\nVERSION_ID=\"22.04\"\nPRETTY_NAME=\"Ubuntu 22.04.5 LTS\"\n";
+        assert_eq!(unix_name("Linux", &distribution(ubuntu), "kernel 6.8.0"), "Linux (Ubuntu 22.04.5 LTS, kernel 6.8.0)");
+        assert_eq!(distribution("NAME=Arch\nPRETTY_NAME=\n"), "Arch");
+        assert_eq!(unix_name("Linux", &distribution("ID=x"), "kernel 6.8.0"), "Linux (kernel 6.8.0)");
+        assert_eq!(unix_name("macOS", "12.7.6", "Darwin 21.6.0"), "macOS (12.7.6, Darwin 21.6.0)");
+        // What the website keeps of it.
+        assert!(!system().is_empty() && system().len() <= 80, "{}", system());
     }
 }

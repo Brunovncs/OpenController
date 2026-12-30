@@ -7,6 +7,8 @@ use gpui::{AppContext, Entity, FocusHandle, Focusable, Modifiers, TestAppContext
 use open_controller_core::PadKey;
 use open_controller_core::binding::{Action, Chord, Step, modifier};
 use open_controller_core::extras::LEFT_PADDLE1;
+use open_controller_core::ipc::ToTray;
+use open_controller_core::unlisted;
 
 const PAD: PadKey = PadKey::Slot(1);
 
@@ -201,4 +203,28 @@ fn the_eye_hides_a_controller_and_brings_it_back(cx: &mut TestAppContext) {
     click("eye-0", cx);
     assert_eq!(hidden(cx), []);
     assert!(cx.debug_bounds("hidden").is_none());
+}
+
+#[gpui::test]
+fn a_report_tells_the_other_controllers_and_which_are_hidden_in_the_window(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    let report = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        view.update(cx, |v, cx| v.report_text(cx))
+    };
+    view.update_in(cx, |v, window, cx| v.open_report(PAD, false, window, cx));
+    let text = report(cx);
+    assert!(text.contains("\nHidden in the window: no\n"), "{text}");
+    let others = text.split("== Other controllers connected\n").nth(1).unwrap().split("\n\n").next().unwrap().to_string();
+    assert_eq!(others.lines().count(), 7, "every one but the reported: {others}");
+    assert!(!others.contains("8BitDo Ultimate 2 Wireless") && !others.contains("hidden in the window: yes"), "{others}");
+    let keys = view.read_with(cx, |v, cx| {
+        let pads = &v.model.read(cx).snapshot.pads;
+        [PAD, PadKey::Device(7)].map(|k| unlisted::key(pads.iter().find(|p| p.key == k).unwrap()))
+    });
+    view.update(cx, |v, cx| keys.map(|key| v.send(ToTray::Unlist { key, off: true }, cx)));
+    let text = report(cx);
+    assert!(text.contains("\nHidden in the window: yes, by the user\n"), "{text}");
+    let xbox = text.lines().find(|l| l.starts_with("045e:0b13 ")).unwrap();
+    assert!(xbox.ends_with("hidden from games: no · hidden in the window: yes, by the user"), "{xbox}");
 }
