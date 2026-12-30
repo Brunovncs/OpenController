@@ -8569,6 +8569,10 @@
    "why": "not a controller's id: SDL gives it on macOS to any controller Apple's GameController framework reads, which hides the real one"
   },
   {
+   "id": "0483:572b",
+   "why": "the id STMicroelectronics' tool gives any HID project, shared with unrelated devices; BETAFPV's drone radios (\"BETAFPV Joystick\") use it, with two axis orders under the same name"
+  },
+  {
    "id": "04b4:010a",
    "why": "Cypress's generic id, shared with unrelated devices"
   },
