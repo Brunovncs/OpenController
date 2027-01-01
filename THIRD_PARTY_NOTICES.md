@@ -681,10 +681,10 @@ choice of licenses, OpenController uses it under the first one that applies.
 | [yeslogic-fontconfig-sys](https://github.com/yeslogic/fontconfig-rs) | 6.0.1 | MIT |
 | [yoke](https://github.com/unicode-org/icu4x) | 0.8.3 | Unicode-3.0 |
 | [yoke-derive](https://github.com/unicode-org/icu4x) | 0.8.4 | Unicode-3.0 |
-| [zbus](https://github.com/z-galaxy/zbus/) | 5.19.2 | MIT |
+| [zbus](https://github.com/z-galaxy/zbus/) | 5.19.3 | MIT |
 | [zbus-lockstep](https://github.com/luukvanderduim/zbus-lockstep) | 0.5.2 | MIT |
 | [zbus-lockstep-macros](https://github.com/luukvanderduim/zbus-lockstep) | 0.5.2 | MIT |
-| [zbus_macros](https://github.com/z-galaxy/zbus/) | 5.19.2 | MIT |
+| [zbus_macros](https://github.com/z-galaxy/zbus/) | 5.19.3 | MIT |
 | [zbus_names](https://github.com/z-galaxy/zbus/) | 4.3.5 | MIT |
 | [zbus_xml](https://github.com/z-galaxy/zbus/) | 5.2.1 | MIT |
 | [zcheapstr](https://github.com/z-galaxy/zcheapstr/) | 1.1.0 | MIT |
