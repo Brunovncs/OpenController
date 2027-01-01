@@ -43,7 +43,6 @@ ReleaseDate: $date
 AppsAndFeaturesEntries:
 - DisplayName: OpenController
   Publisher: Brunovncs
-  DisplayVersion: $version
   ProductCode: '{6F3C2A1E-8B4D-4E7A-9C51-2D0B7A4F9E13}_is1'
 Installers:
 - Architecture: x64
