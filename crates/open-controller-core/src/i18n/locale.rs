@@ -9,6 +9,7 @@ pub fn of(locale: &str) -> Lang {
     match lang.as_str() {
         "pt" => Lang::Pt,
         "zh" => Lang::ZhCn,
+        "ru" => Lang::Ru,
         _ => Lang::En,
     }
 }

@@ -64,3 +64,18 @@ pub const ZH: Text = Text {
     list: "支持的手柄",
     list_url: "https://opencontroller.com.br/zh/controllers",
 };
+
+pub const RU: Text = Text {
+    title: "Нет подключённых геймпадов",
+    body: "Подключите геймпад, и он появится здесь автоматически.",
+    cable_title: "Кабель или ресивер",
+    cable_body: "Подключите геймпад или его USB-адаптер в порт USB.",
+    bluetooth_title: "Bluetooth",
+    bluetooth_body: "Переведите геймпад в режим сопряжения и подключите к компьютеру.",
+    bluetooth_settings: "Настройки Bluetooth",
+    not_showing: "Не отображается?",
+    help: "Что делать",
+    help_url: "https://opencontroller.com.br",
+    list: "Поддерживаемые геймпады",
+    list_url: "https://opencontroller.com.br",
+};

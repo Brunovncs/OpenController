@@ -16,3 +16,8 @@ pub const PT: Text = Text {
 
 pub const ZH: Text =
     Text { swap_with: "与 {} 交换玩家", fixed: "这个手柄的玩家编号由 Windows 自己分配，无法交换。" };
+
+pub const RU: Text = Text {
+    swap_with: "Поменять игрока местами с {}",
+    fixed: "Windows сама назначает номер этому геймпаду, поэтому его слот нельзя поменять.",
+};

@@ -50,3 +50,16 @@ pub const ZH: Text = Text {
     restore: "还原",
     close: "关闭",
 };
+
+pub const RU: Text = Text {
+    home: "Главная",
+    back: "Назад",
+    rename_profile: "Переименовать профиль",
+    delete_profile: "Удалить профиль",
+    remove_program: "Удалить программу",
+    dismiss: "Закрыть",
+    minimize: "Свернуть",
+    maximize: "Развернуть",
+    restore: "Восстановить",
+    close: "Закрыть",
+};

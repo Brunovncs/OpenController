@@ -13,3 +13,5 @@ pub const EN: Text = Text { hide: "Hide", show: "Show", hidden: "Hidden ({})" };
 pub const PT: Text = Text { hide: "Ocultar", show: "Mostrar", hidden: "Ocultos ({})" };
 
 pub const ZH: Text = Text { hide: "隐藏", show: "显示", hidden: "已隐藏 ({})" };
+
+pub const RU: Text = Text { hide: "Скрыть", show: "Показать", hidden: "Скрытые ({})" };

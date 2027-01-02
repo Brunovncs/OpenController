@@ -653,6 +653,7 @@ fn forced_lang() -> Option<Lang> {
         "en" => Some(Lang::En),
         "pt" => Some(Lang::Pt),
         "zh" | "zh-cn" | "zh-CN" => Some(Lang::ZhCn),
+        "ru" | "ru-ru" | "ru-RU" => Some(Lang::Ru),
         _ => None,
     }
 }

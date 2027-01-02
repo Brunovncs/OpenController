@@ -20,3 +20,8 @@ pub const ZH: Text = Text {
     reinstall_restart: "已卸载。请重启 Windows，然后回到这里重新安装。",
     reinstall_finish: "Windows 已重启。请重新安装以完成。",
 };
+
+pub const RU: Text = Text {
+    reinstall_restart: "Удалено. Перезагрузите Windows и вернитесь сюда, чтобы установить снова.",
+    reinstall_finish: "Windows перезагружена. Установите снова для завершения.",
+};

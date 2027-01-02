@@ -36,3 +36,11 @@ pub const ZH: Text = Text {
     help: "帮助",
     help_url: "https://opencontroller.com.br/zh/help/xinput-mode",
 };
+
+pub const RU: Text = Text {
+    chip: "Режим XInput",
+    notice: "Геймпад работает в режиме XInput: Windows передаёт его играм напрямую. Чтобы переназначать кнопки, убрать дрифт стиков или настроить триггеры, переключите геймпад в режим D-input или Switch.",
+    short: "Режим XInput. Для настройки переключите в режим D-input или Switch.",
+    help: "Справка",
+    help_url: "https://opencontroller.com.br",
+};
