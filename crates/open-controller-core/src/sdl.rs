@@ -1119,10 +1119,10 @@ mod tests {
     /// The Logitech G29 as SDL's Logitech wheel driver reads it, any firmware: SDL leaves wheels
     /// without a mapping on purpose.
     const G29: &str = "030000006d0400004fc2000000006800";
-    /// The Logitech G29 through the kernel's driver on Linux, any firmware.
+    /// The Logitech G29 through the kernel's driver on Linux, any firmware, and through DirectInput.
     const G29_EVDEV: &str = "030000006d0400004fc2000000000000";
     /// The Logitech Driving Force GT as SDL's Logitech wheel driver reads it, and through the
-    /// kernel's driver on Linux, any firmware.
+    /// kernel's driver on Linux, any firmware, or DirectInput.
     const DFGT: [&str; 2] = ["030000006d0400009ac2000000006800", "030000006d0400009ac2000000000000"];
     /// The 8BitDo Ultimate 2C Wireless over Bluetooth on Linux when it comes with no ids, its GUID
     /// made from its name.
@@ -1163,7 +1163,7 @@ mod tests {
     }
 
     #[test]
-    fn the_g29_is_mapped_alike_on_linux_and_macos() {
+    fn the_g29_has_the_same_buttons_everywhere_and_its_own_pedals_on_windows() {
         let lines: Vec<&str> = MAPPINGS.lines().filter(|l| l.starts_with(G29)).collect();
         assert_eq!(lines.len(), 2);
         assert!(lines[0].ends_with("platform:Linux,") && lines[1].ends_with("platform:Mac OS X,"));
@@ -1180,17 +1180,22 @@ mod tests {
         assert!(!b.contains(":a1,") && !b.contains(":b12,"), "{b}");
         // The kernel's driver numbers the axes and buttons the same way.
         let evdev: Vec<&str> = MAPPINGS.lines().filter(|l| l.starts_with(G29_EVDEV)).collect();
-        assert_eq!(evdev.len(), 1);
-        assert!(evdev[0].ends_with("platform:Linux,"));
-        assert_eq!(body(evdev[0]), Some(b));
+        assert_eq!(evdev.len(), 2);
+        assert!(evdev[0].ends_with("platform:Linux,") && evdev[1].ends_with("platform:Windows,"));
+        assert_eq!(body(evdev[0]), Some(b.clone()));
+        // Logitech's driver on Windows has the same buttons, but the throttle and the brake on a1 and
+        // a2 and the clutch on a3.
+        let windows = b.replace("righttrigger:a2~,lefttrigger:a3~,", "righttrigger:a1~,lefttrigger:a2~,");
+        assert_ne!(windows, b);
+        assert_eq!(body(evdev[1]), Some(windows));
     }
 
     #[test]
-    fn the_driving_force_gt_is_mapped_alike_by_both_drivers() {
+    fn the_driving_force_gt_is_mapped_alike_everywhere() {
         let lines: Vec<&str> = MAPPINGS.lines().filter(|l| DFGT.iter().any(|g| l.starts_with(g))).collect();
-        assert_eq!(lines.len(), 3);
+        assert_eq!(lines.len(), 4);
         let platforms: Vec<&str> = lines.iter().filter_map(|l| l.rsplit_once("platform:").map(|(_, p)| p)).collect();
-        assert_eq!(platforms, ["Linux,", "Mac OS X,", "Linux,"]);
+        assert_eq!(platforms, ["Linux,", "Mac OS X,", "Linux,", "Windows,"]);
         let body = |l: &str| l.split_once(',').and_then(|(_, b)| b.rsplit_once("platform:").map(|(b, _)| b.to_string()));
         assert!(lines.iter().all(|l| body(l) == body(lines[0])));
         let b = body(lines[0]).unwrap();
@@ -1288,6 +1293,15 @@ mod tests {
         // The 2563:0555 Twin USB Joystick as a Windows report saw it, its name's crc in the GUID.
         assert!(
             mapping("0300aa28632500005505000000000000").is_some_and(|m| m.contains("a:b2,b:b1,") && m.contains("rightx:a2,righty:a3,"))
+        );
+        // The G29 under the name Windows reports had it, and under another: its log had it with and
+        // without the maker in front. The Driving Force GT under any.
+        for guid in ["0300f04c6d0400004fc2000000000000", "030012346d0400004fc2000000000000"] {
+            assert!(mapping(guid).is_some_and(|m| m.contains("righttrigger:a1~,lefttrigger:a2~,") && m.contains("guide:b24,")), "{guid}");
+        }
+        assert!(
+            mapping("030012346d0400009ac2000000000000")
+                .is_some_and(|m| m.contains("righttrigger:a1~,lefttrigger:a2~,") && m.contains("guide:b20,"))
         );
     }
 

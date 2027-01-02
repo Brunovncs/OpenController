@@ -1024,7 +1024,10 @@
     "A user's report from OpenController 0.8.21 on Linux 7.0 (November 2026): 046d:c24f through the kernel's driver, GUID 0300f04c6d0400004fc2000011010000, 4 axes, 25 buttons, 1 hat, pedals at rest at the top of their range",
     "https://github.com/libsdl-org/SDL/blob/release-2.26.0/src/joystick/SDL_gamecontrollerdb.h",
     "https://www.overtake.gg/threads/anyone-muck-around-with-their-own-usb-hid-and-get-the-clutch-to-work.189256/",
-    "https://list.winehq.org/hyperkitty/list/wine-gitlab@list.winehq.org/thread/5KS3E2UQKUAYNFE3ZHVYWPSGGOLXP56Z/"
+    "https://list.winehq.org/hyperkitty/list/wine-gitlab@list.winehq.org/thread/5KS3E2UQKUAYNFE3ZHVYWPSGGOLXP56Z/",
+    "Two users' reports from OpenController 1.0.6 on Windows 10 and 11 (January 2027): 046d:c24f through DirectInput with Logitech's driver, GUID 0300f04c6d0400004fc2000000000000, 4 axes, 25 buttons, 1 hat",
+    "https://github.com/RetroBat-Official/retrobat/blob/HEAD/system/tools/gamecontrollerdb.txt",
+    "https://github.com/shiido-dev/g29-vice"
    ]
   },
   {
@@ -1049,7 +1052,8 @@
     "https://github.com/sonik-br/lgff_wheel_adapter/blob/main/pico_lgff_wheel_adapter/reports.h",
     "https://github.com/sonik-br/lgff_wheel_adapter/blob/main/pico_lgff_wheel_adapter/usb_descriptors.h",
     "https://github.com/torvalds/linux/blob/master/drivers/hid/hid-lg.c",
-    "A user's report from OpenController 0.9.13 on Linux 7.0 (December 2026): 046d:c29a through the kernel's driver, GUID 03009b966d0400009ac2000011010000, 3 axes, 21 buttons, 1 hat, pedals at rest at the top of their range"
+    "A user's report from OpenController 0.9.13 on Linux 7.0 (December 2026): 046d:c29a through the kernel's driver, GUID 03009b966d0400009ac2000011010000, 3 axes, 21 buttons, 1 hat, pedals at rest at the top of their range",
+    "https://github.com/RetroBat-Official/retrobat/blob/HEAD/system/tools/gamecontrollerdb.txt"
    ]
   },
   {

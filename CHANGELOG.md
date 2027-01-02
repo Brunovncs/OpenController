@@ -11,6 +11,7 @@ plays with OpenController, and whether settings carry over.
 - Report a problem now also says whether a game asked for rumble and which effects the triggers have, to find out why a controller does not shake.
 - Report a problem also lists the other controllers connected, which are hidden in the window, and your version of Linux or macOS.
 - SCUF Valor Pro Wireless: its buttons and sticks work over Bluetooth on Windows without mapping them yourself.
+- Logitech G29 and Driving Force GT: on Windows, the drawing now turns with the wheel and shows the pedals. They are still left to racing games as they are. To play a gamepad game with one, turn off Native mode on its page: the wheel steers as the left stick and the pedals are the triggers.
 - BEITONG Pangu: known by name on its receiver.
 - SCUF Omega in PS5 mode: known by name, with the cable or its receiver, and read like a DualSense.
 - Wii Remote and Wii U Pro Controller: connecting one over Bluetooth with OpenController already open now works. Before, on Windows and macOS, it only showed up if it was connected before the app started.

@@ -235,6 +235,25 @@
     }
   },
   {
+    "what": "Logitech G29 Driving Force, usb-native",
+    "os": "windows",
+    "id": "046d:c24f",
+    "guid": "0300f04c6d0400004fc2000000000000",
+    "name": "Logitech G29 Driving Force Racing Wheel",
+    "path": "\\\\?\\HID#VID_046D&PID_C24F&MI_00",
+    "connection": "unknown",
+    "axes": 4,
+    "buttons": 25,
+    "hats": 1,
+    "expect": {
+      "name": "Logitech G29 Driving Force Racing Wheel",
+      "family": "Other",
+      "link": "Unknown",
+      "native": false,
+      "layout": "a:b0,b:b2,back:b8,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,dpup:h0.1,guide:b24,leftshoulder:b5,leftstick:b11,lefttrigger:a2~,leftx:a0,misc2:b6,misc3:b7,misc4:b19,misc5:b20,misc6:b23,rightshoulder:b4,rightstick:b10,righttrigger:a1~,start:b9,x:b1,y:b3"
+    }
+  },
+  {
     "what": "PowerA Nintendo Switch wired controller, usb",
     "os": "linux",
     "id": "20d6:a713",
